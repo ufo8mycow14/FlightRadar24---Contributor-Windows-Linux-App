@@ -8,7 +8,7 @@ import time
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (
-    QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton, QScrollArea,
+    QApplication, QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton, QScrollArea,
     QSizePolicy, QToolButton, QVBoxLayout, QWidget,
 )
 
@@ -384,6 +384,9 @@ class NativeAircraftDetails(QWidget):
             QWidget#aircraftDetails QLabel#detailMessage { color: #b8ccda; font-size: 11px; }
             QPushButton#closeAircraft { background: #253f51; color: #dceaf3; border: 1px solid #446176; border-radius: 5px; padding: 0; font: 18px 'Segoe UI'; }
             QPushButton#closeAircraft:hover { background: #35596f; }
+            QToolButton#copyAircraftSummary { background: #21394f; color: #dceaf3; border: 1px solid #446176; border-radius: 5px; padding: 4px 8px; font: 11px 'Segoe UI'; }
+            QToolButton#copyAircraftSummary:hover { background: #2c506e; }
+            QToolButton#copyAircraftSummary:disabled { background: #162635; color: #6c8093; border-color: #2f4558; }
             QFrame#flightMetric, QFrame#positionSummary, QFrame#historySection { background: #142635; border: 1px solid #2b465a; border-radius: 7px; }
             QWidget#aircraftDetails QLabel#metricCaption { color: #b1c8d7; font-size: 11px; }
             QWidget#aircraftDetails QLabel#metricValue { color: #ffffff; font-size: 24px; font-weight: 600; }
@@ -395,7 +398,7 @@ class NativeAircraftDetails(QWidget):
             QFrame#broadcastSection { background: #142635; border: 1px solid #2b465a; border-radius: 5px; }
             QFrame#broadcastSection QToolButton { background: transparent; color: #d4e4ee; border: none; padding: 10px 8px; text-align: left; font: 11px 'Segoe UI'; }
             QFrame#broadcastSection QToolButton:hover { background: #213c50; }
-            QFrame#broadcastSection QToolButton:focus, QPushButton#closeAircraft:focus { border: 2px solid #8be1db; }
+            QFrame#broadcastSection QToolButton:focus, QPushButton#closeAircraft:focus, QToolButton#copyAircraftSummary:focus { border: 2px solid #8be1db; }
             QWidget#aircraftDetails QLabel#broadcastName { color: #afc7d7; font-size: 11px; }
             QWidget#aircraftDetails QLabel#broadcastValue { color: #eff5f9; font-size: 12px; }
             QWidget#aircraftDetails QScrollArea { background: #10202e; border: none; }
@@ -421,6 +424,14 @@ class NativeAircraftDetails(QWidget):
         titlebox.addWidget(self.callsign)
         titlebox.addWidget(self.subtitle)
         headline.addLayout(titlebox, 1)
+        self.copy_button = QToolButton()
+        self.copy_button.setObjectName("copyAircraftSummary")
+        self.copy_button.setText("Copy")
+        self.copy_button.setAccessibleName("Copy local aircraft summary")
+        self.copy_button.setToolTip("Copy local receiver summary to clipboard (excludes station coordinates and Flightradar24 API data)")
+        self.copy_button.setEnabled(False)
+        self.copy_button.clicked.connect(self.copy_summary)
+        headline.addWidget(self.copy_button, 0, Qt.AlignmentFlag.AlignTop)
         close = QPushButton("×")
         close.setObjectName("closeAircraft")
         close.setFixedSize(30, 30)
@@ -577,6 +588,38 @@ class NativeAircraftDetails(QWidget):
         self.error_message = ""
         self._render()
 
+    def copy_summary(self):
+        row = self.snapshot
+        if not row or row.get("source") == "fr24-api":
+            return ""
+        icao = str(row.get("icao") or "Unknown")
+        callsign = str(row.get("callsign") or "").strip() or "—"
+        alt_key = self._choose_field(("altitude_baro", "altitude_gnss", "altitude_unspecified", "altitude"))
+        alt_text = _fmt_number(row.get(alt_key), "ft") if _present(row.get(alt_key)) else "Not received"
+        spd_text = _fmt_number(row.get("groundspeed"), "kt", 1) if _present(row.get("groundspeed")) else "Not received"
+        trk_key = self._choose_field(("track", "true_track"))
+        trk_text = _fmt_number(row.get(trk_key), "°", 1) if _present(row.get(trk_key)) else "Not received"
+        vr_key = self._choose_field(("vertical_rate", "baro_vertical_rate", "gnss_vertical_rate", "inertial_vertical_rate", "vertical_rate_unspecified"))
+        vr_text = _fmt_number(row.get(vr_key), "ft/min") if _present(row.get(vr_key)) else "Not received"
+        squawk = str(row.get("squawk") or "Not received")
+        state = _display("on_ground", row.get("on_ground"), "ground", row) if _present(row.get("on_ground")) else "Not received"
+        lines = [
+            f"Aircraft: {callsign} (ICAO24 {icao})",
+            f"Source: {row.get('data_source') or 'Local receiver'}",
+            f"Flight state: {state}",
+            f"Altitude: {alt_text}",
+            f"Ground speed: {spd_text}",
+            f"Track: {trk_text}",
+            f"Vertical rate: {vr_text}",
+            f"Squawk: {squawk}",
+        ]
+        summary = "\n".join(lines)
+        app = QApplication.instance()
+        if app is not None:
+            app.clipboard().setText(summary)
+        self.message.setText("Copied local receiver summary to clipboard.")
+        return summary
+
     def _field_age(self, key):
         stamp = (self.snapshot.get("field_times") or {}).get(key)
         if isinstance(stamp, (int, float)) and not isinstance(stamp, bool) and math.isfinite(stamp):
@@ -634,6 +677,13 @@ class NativeAircraftDetails(QWidget):
 
     def _render(self):
         row = self.snapshot
+        local_available = bool(row) and row.get("source") != "fr24-api"
+        self.copy_button.setEnabled(local_available)
+        self.copy_button.setToolTip(
+            "Copy local receiver summary to clipboard (excludes station coordinates and Flightradar24 API data)"
+            if local_available else
+            "Summary copy is available for local receiver aircraft only"
+        )
         icao = str(row.get("icao", ""))
         callsign = row.get("callsign")
         self.callsign.setText(str(callsign).strip() if _present(callsign) else icao or "Aircraft details")

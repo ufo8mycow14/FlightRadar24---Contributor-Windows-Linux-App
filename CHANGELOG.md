@@ -1,10 +1,18 @@
 # Changes
 
-## 0.10.1 — unreleased
+## 0.11.0
+
+- **Map-viewport bounds & API browser workflow.** Added one-click **Use current map view** / **Use map view** bounds fill in both Flightradar24 API display settings and the on-demand API browser (computing the uncovered Airspace viewport in decimal `north,south,west,east`), added `Ctrl+Return` query execution and `Ctrl+F` / **Next** in-memory response search in the API browser, and kept geographic bounds editable even when the live overlay is turned off.
+- **Display-source filters & accurate FR24 ground/count display.** Airspace filters and saved presets (`Ctrl+Shift+F`) now support **Local receiver only** and **Flightradar24 API** sources while keeping alert rules strictly scoped to local receiver traffic. Normalised FR24 API `onground` (`0`/`1`) state so grounded API aircraft show `On ground · FR24 API` and match ground/airborne filters, and fixed the Airspace aircraft count denominator when API aircraft are displayed (`X / Y aircraft shown (Z FR24 API)`).
+- **Local aircraft summary copy, keyboard navigation & accessibility.** Added a privacy-safe **Copy** action in Aircraft details for local receiver aircraft (excluding station coordinates and FR24 API fields), `Enter` on aircraft rows to centre the map, `F5` refresh for Statistics/Logs, high-contrast checkbox/radio indicators, escaped `&` tab labels (`Receiver & settings`, `Data & settings`, `Logs & diagnostics`, `Storage & alerts`), balanced top-bar status sizing, and explicit accessible names across all interactive controls and tables.
+- **Performance optimisations.** Cached the immutable 119,716-fix worldwide waypoint catalogue (~963 ms to ~0.18 ms on load, cutting cold window startup by ~60%), cached and indexed the 5,282-airport OurAirports reference (~212 ms to ~13 ms across 12 searches) and offline help topics (~139 ms to ~59 ms), replaced generic `deepcopy` in FR24 display merges (~58% faster), and batched diff-only cell updates in the 1 Hz Airspace table (~42% faster).
+- **Installer & documentation parity.** Published the complete `0.11.0` Windows x64 installer, portable archive, source archive, corresponding-source bundle and `SHA256SUMS.txt` (including the 0.10.0–0.10.1 Flightradar24 API display/browser and Pi24 profile tools), synchronised single-interface `0BDA:2832` USB setup documentation in `Setup-Info.txt` and offline help, and updated outbound HTTP `User-Agent` / loopback server version strings.
+
+## 0.10.1 — source release
 
 - Edit the Pi24 feeder profile in the native Flightradar24 settings and export it without the sharing key. The Windows receiver still opens its RTL-SDR directly; the FR24 uploader still consumes the decoded stream. Saving a profile does not enable direct DVB-T in the uploader or override the service's MLAT decision.
 
-## 0.10.0 — unreleased
+## 0.10.0 — source release
 
 - Added an optional Flightradar24 API live map overlay with light/full data, a user-selected geographic area, result cap, refresh interval and protected API token. Local receiver positions take priority; a matched unpositioned receiver row can display a clearly labelled FR24 position without changing receiver data. Unmatched API aircraft show provider attribution.
 - Added a read-only browser for documented API live and historic positions, events, summaries, tracks, airports, airlines, counts and account usage. Requests are user initiated and display endpoint credit estimates.

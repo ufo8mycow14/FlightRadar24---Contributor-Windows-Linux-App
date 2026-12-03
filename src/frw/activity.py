@@ -19,6 +19,7 @@ import time
 import urllib.request
 import uuid
 from pathlib import Path
+from . import __version__
 from .aircraft import distance_nm
 from .features import FeatureSettings, matches, validate_endpoint
 
@@ -414,7 +415,7 @@ def deliver_event(event, config, secrets):
         else:
             try:
                 url = validate_endpoint(secrets.get('webhook_url', ''))
-                headers = {'User-Agent': 'FlightRadar24-Community/0.3.0'}
+                headers = {'User-Agent': f'FlightRadar24-Community/{__version__}'}
                 if secrets.get('webhook_token'):
                     headers['Authorization'] = 'Bearer ' + secrets['webhook_token']
                 kind = delivery['webhook_kind']

@@ -51,8 +51,8 @@
           ],
           [
             "Installer USB IDs",
-            "0BDA:2832, 0BDA:2838; SDR interface 0",
-            "Automatic WinUSB installation is restricted to these IDs. It leaves composite parents and secondary interfaces alone."
+            "0BDA:2832, 0BDA:2838; SDR interface 0 or single-interface 0BDA:2832",
+            "Automatic WinUSB installation is restricted to composite Realtek 0BDA:2832/0BDA:2838 SDR interface 0 and single-interface 0BDA:2832 devices. It leaves composite parents and secondary interfaces alone."
           ],
           [
             "Other radios",
@@ -371,7 +371,7 @@
       {
         "heading": "More broadcast fields",
         "paragraphs": [
-          "Expand the detail groups for available barometric/GNSS measurements, indicated/true airspeed, headings, selected altitude/heading, emergency state, integrity and capability fields. Data source and ages help distinguish fresh measurements from old observations.",
+          "Expand the detail groups for available barometric/GNSS measurements, indicated/true airspeed, headings, selected altitude/heading, emergency state, integrity and capability fields. Data source and ages help distinguish fresh measurements from old observations. For local receiver aircraft, choose Copy in the details header to copy a compact telemetry summary without coordinates or API fields.",
           "Recent altitude and speed charts use only received session history and show gaps. Unknown values stay unavailable; lost reception is marked.",
           "These transmissions do not supply an airline database, registration, model, aircraft age, photo, route, scheduled times or confirmed departure/destination. None is invented. Not all aircraft transmit every supported field."
         ]
@@ -392,7 +392,7 @@
       {
         "heading": "Build a filter",
         "steps": [
-          "Open Airspace → Filters. Set only the conditions you need; blank numeric values mean any.",
+          "Open Airspace → Filters (or press Ctrl+Shift+F). Set only the conditions you need; blank numeric values mean any.",
           "For the dummy example, set Callsigns to DEMO* and Maximum altitude to 10000 feet. In Practice, only DEMO101 matches.",
           "Optionally name the preset, such as Low demo aircraft, and Apply. Select saved presets from the Airspace list.",
           "Use Clear filters to show all aircraft. The Filters dialog can remove a named preset."
@@ -428,8 +428,8 @@
           ],
           [
             "Category / source / flight state",
-            "Light / ADS-B / airborne",
-            "Category uses received text; source and state use their selected values."
+            "Light / ADS-B / Local receiver only / Flightradar24 API / airborne",
+            "Category uses received text; Airspace filters can isolate Local receiver only, Flightradar24 API, or specific receiver sources, while alert rules evaluate local receiver sources only."
           ],
           [
             "Position / emergency",
@@ -1401,7 +1401,7 @@
       {
         "heading": "Set up the live aircraft overlay",
         "steps": [
-          "Open View → Flightradar24 API settings or Receiver & settings → Flightradar24. Enter the API token from your separate Flightradar24 API subscription, choose light or full positions, set a geographic area, a maximum result count and a refresh interval, then save. The receiver sharing key is a different credential and does not unlock API access.",
+          "Open View → Flightradar24 API settings or Receiver & settings → Flightradar24. Enter the API token from your separate Flightradar24 API subscription, choose light or full positions, set a geographic area (or choose Use current map view to copy the uncovered Airspace viewport), a maximum result count and a refresh interval, then save. The receiver sharing key is a different credential and does not unlock API access.",
           "The overlay starts off. Live requests run only while enabled and the program is open, and pause during recorded I/Q playback or while the on-demand browser is open. The minimum refresh interval is 15 seconds; manual lookups share this interval, and provider cooldowns can require a longer wait. Choose an area, result cap and interval that fit the account. Smaller result sets and less frequent requests generally use fewer credits. Settings show refresh frequency and an indicative upper-bound credit estimate; the on-demand browser shows endpoint credit costs. Actual credit use depends on the data returned and your Flightradar24 plan and current pricing.",
           "Windows protects the API token with DPAPI for the signed-in user. Linux stores it in a file restricted to the profile owner. The field stays blank for an existing saved token; replace or remove it using the API settings.",
           "Data provided by Flightradar24. Access is subject to your subscription and Flightradar24 API terms. The API may reject requests when a subscription does not include that endpoint or the account has insufficient credits."
@@ -1417,7 +1417,7 @@
       {
         "heading": "Browse the documented API",
         "steps": [
-          "Open View → Browse Flightradar24 API data. Choose a documented live or historic position, count, event, summary, track, airport, airline or usage endpoint, enter its supported query fields and review the displayed credit estimate before selecting Run query. Queries are on demand; browsing does not run a background refresh. A manual query shares the configured minimum request interval, and provider cooldowns may require a longer wait. Automatic map polling pauses while this browser is open and resumes after it closes.",
+          "Open View → Browse Flightradar24 API data. Choose a documented live or historic position, count, event, summary, track, airport, airline or usage endpoint, enter its supported query fields (choose Use map view on geographic endpoints to fill the current Airspace bounds) and review the displayed credit estimate before selecting Run query (Ctrl+Return). Use Find in response (Ctrl+F) and Next to search within large responses. Queries are on demand; browsing does not run a background refresh. A manual query shares the configured minimum request interval, and provider cooldowns may require a longer wait. Automatic map polling pauses while this browser is open and resumes after it closes.",
           "A permission or account-credit error applies to that API endpoint or account. Follow the Flightradar24 API documentation and subscription information for endpoint access, prices, credit use and terms.",
           "Data provided by Flightradar24. Responses are displayed in the open browser window and cleared when it closes. Live map API positions remain in memory and are cleared when the program closes."
         ]

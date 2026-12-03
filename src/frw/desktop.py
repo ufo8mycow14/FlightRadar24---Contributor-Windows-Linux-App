@@ -207,14 +207,14 @@ class FlightRadarWindow(QMainWindow):
         self.metrics.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         self.metrics.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         self.metrics.setMinimumWidth(0)
-        top_row.addWidget(self.metrics, 3)
+        top_row.addWidget(self.metrics, 4)
         self.feed_status = QLabel('Flightradar24 upload: stopped')
         self.feed_status.setObjectName('feedStatus')
         self.feed_status.setTextFormat(Qt.TextFormat.PlainText)
         self.feed_status.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         self.feed_status.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         self.feed_status.setMinimumWidth(0)
-        top_row.addWidget(self.feed_status, 6)
+        top_row.addWidget(self.feed_status, 5)
         self.health = QLabel('Waiting for receiver status…')
         self.health.setTextFormat(Qt.TextFormat.PlainText)
         self.health.setObjectName('receiverStatus')
@@ -277,6 +277,11 @@ class FlightRadarWindow(QMainWindow):
         panel_layout.addLayout(header)
         find_shortcut = QShortcut(QKeySequence.StandardKey.Find, self)
         find_shortcut.activated.connect(self._find_aircraft)
+        if self.feature_model:
+            filter_shortcut = QShortcut(QKeySequence('Ctrl+Shift+F'), self)
+            filter_shortcut.activated.connect(self.edit_filters)
+        refresh_shortcut = QShortcut(QKeySequence('F5'), self)
+        refresh_shortcut.activated.connect(self._refresh_active_view)
         self._list_body = QWidget()
         body = QVBoxLayout(self._list_body)
         body.setContentsMargins(0, 0, 0, 0)
@@ -300,6 +305,7 @@ class FlightRadarWindow(QMainWindow):
             controls.addWidget(self.filter_status, 2)
             body.addLayout(controls)
         self.table = QTableWidget(0, 11)
+        self.table.setAccessibleName('Visible aircraft table')
         self._table_columns = ['callsign', 'icao', 'altitude', 'groundspeed', 'track',
                                'vertical_rate', 'squawk', 'distance', 'bearing', 'seen', 'position']
         self._update_table_headers()
@@ -317,6 +323,7 @@ class FlightRadarWindow(QMainWindow):
             self.table.setColumnWidth(column, width)
         self.table.itemSelectionChanged.connect(self._table_selected)
         self.table.itemDoubleClicked.connect(lambda item: self.map.focus_aircraft(self.selected))
+        self.table.itemActivated.connect(lambda item: self.map.focus_aircraft(self.selected))
         body.addWidget(self.table, 1)
         panel_layout.addWidget(self._list_body, 1)
         self._list_collapsed = False
@@ -336,7 +343,7 @@ class FlightRadarWindow(QMainWindow):
         self.pages.update_settings(self.config)
         self.pages.notice.connect(self.notice)
         self.pages.settingsChanged.connect(self._settings_changed)
-        self.tabs.addTab(self.pages, 'Receiver & settings')
+        self.tabs.addTab(self.pages, 'Receiver && settings')
         if self.feature_model:
             self.statistics_page=StatisticsPage(self.feature_model)
             self.alerts_page=AlertsPage(self.feature_model,lambda:self.show_page('features'))
@@ -344,7 +351,7 @@ class FlightRadarWindow(QMainWindow):
             self.tabs.insertTab(2,self.alerts_page,'Alerts')
             self.feature_preferences=FeaturePreferences(self.feature_model)
             self.pages.pages['features']=self.feature_preferences
-            self.pages.tabs.addTab(self.feature_preferences,'Storage & alerts')
+            self.pages.tabs.addTab(self.feature_preferences,'Storage && alerts')
         self.details = NativeAircraftDetails()
         self.details_panel = QFrame()
         self.details_panel.setObjectName('overlayPanel')
@@ -602,13 +609,15 @@ class FlightRadarWindow(QMainWindow):
         show_metrics = available >= 560
         self.feed_status.setVisible(show_feed)
         self.metrics.setVisible(show_metrics)
-        self.health.setMaximumWidth(240)
+        self.health.setMinimumWidth(150)
+        self.health.setMaximumWidth(230)
         if show_feed:
-            self.metrics.setMaximumWidth(max(120, int(available * 0.27)))
-            self.feed_status.setMaximumWidth(max(160, available - self.metrics.maximumWidth() - 270))
+            self.metrics.setMaximumWidth(max(220, int(available * 0.44)))
+            self.feed_status.setMaximumWidth(max(200, available - self.metrics.maximumWidth() - 255))
         elif show_metrics:
-            self.metrics.setMaximumWidth(max(160, available - 270))
+            self.metrics.setMaximumWidth(max(180, available - 255))
         self.top_status.adjustSize()
+        self.menuBar().setCornerWidget(self.top_status, Qt.Corner.TopRightCorner)
         self.menuBar().updateGeometry()
 
     def resizeEvent(self, event):
@@ -760,22 +769,39 @@ class FlightRadarWindow(QMainWindow):
         dialog.catalogChanged.connect(self.map.set_waypoint_catalog)
         dialog.exec()
 
+    def _make_fr24_dialog(self):
+        return Fr24Dialog(self.fr24_overlay, self, bounds_provider=self.map.visible_bounds)
+
     def open_api_settings(self):
         if not self._closing:
-            dialog = Fr24Dialog(self.fr24_overlay, self)
+            dialog = self._make_fr24_dialog()
             dialog.exec()
             dialog.deleteLater()
             self.poll()
 
+    def _make_fr24_catalog_dialog(self):
+        return Fr24CatalogDialog(self.fr24_overlay, self, bounds_provider=self.map.visible_bounds)
+
     def open_api_catalog(self):
         if not self._closing and not self._browsing_api:
-            dialog = Fr24CatalogDialog(self.fr24_overlay, self)
+            dialog = self._make_fr24_catalog_dialog()
             self._browsing_api = True
             try:
                 dialog.exec()
             finally:
                 dialog.deleteLater()
                 self._browsing_api = False
+
+    def _refresh_active_view(self):
+        if self._closing:
+            return
+        current = self.tabs.currentWidget()
+        if self.feature_model and current is self.statistics_page:
+            self.statistics_page.refresh()
+        elif current is self.pages and self.pages.tabs.currentWidget() is self.pages.pages.get('logs'):
+            self.pages.refresh_logs()
+        else:
+            self.poll()
 
     def choose_preset(self,index):
         criteria=self.preset_combo.itemData(index)
@@ -952,6 +978,7 @@ class FlightRadarWindow(QMainWindow):
                 pass
             self.feed_status.setText(f"Flightradar24: {feeder.get('state', 'stopped')}  ·  Upload: {upload}  ·  {transmission}  ·  MLAT: {mlat}")
             self.feed_status.setToolTip(self.feed_status.text())
+            self._layout_top_status()
             if status.get('error') or feeder.get('error'):
                 self._status_notice(status.get('error') or feeder.get('error'))
             self.pages.update_status(status)
@@ -988,80 +1015,124 @@ class FlightRadarWindow(QMainWindow):
         if self._display()['follow_selected'] and self.selected:
             self.map.focus_aircraft(self.selected)
         if self.feature_model:
-            self.filter_status.setText(f'{len(rows)} / {len(self.rows)} aircraft shown'+(' · '+describe(self.features['filter']) if self.features['filter_enabled'] else ' · All aircraft')+(' · Find: '+self._search_text.strip() if self._search_text.strip() else ''))
+            total_rows = self.rows if self._merged_rows is None else self._merged_rows
+            api_shown = sum(1 for r in rows if r.get('source') == 'fr24-api')
+            api_note = f' ({api_shown} FR24 API)' if api_shown else ''
+            self.filter_status.setText(f'{len(rows)} / {len(total_rows)} aircraft shown{api_note}'+(' · '+describe(self.features['filter']) if self.features['filter_enabled'] else ' · All aircraft')+(' · Find: '+self._search_text.strip() if self._search_text.strip() else ''))
+
+    _STYLE_ROLE = int(Qt.ItemDataRole.UserRole) + 1
+    _BRUSH_NONE = QBrush()
+    _BRUSH_RED_BG = QBrush(QColor('#5a1620'))
+    _BRUSH_RED_FG = QBrush(QColor('#ffd7db'))
+    _BRUSH_YELLOW_BG = QBrush(QColor('#514500'))
+    _BRUSH_YELLOW_FG = QBrush(QColor('#fff2a0'))
 
     def _update_table(self):
-        self.table.blockSignals(True)
-        rows=self.visible_rows()
+        rows = self.visible_rows()
         display = self._display()
         units = display['units']
         station = self._station()
         playback = self.last_status.get('input', self.config.get('receiver')) == 'iq-file'
-        self.table.setRowCount(len(rows))
-        selected_row = None
-        emergency_bg = QBrush(QColor('#5a1620'))
-        emergency_fg = QBrush(QColor('#ffd7db'))
-        for index, row in enumerate(rows):
-            result = distance_bearing(station, row)
-            emergency = is_emergency(row)
-            conflict = self.conflicts['alerts'].get(row.get('icao'))
-            if row.get('on_ground') is True:
-                position = 'On ground'
-            elif row.get('latitude') is not None and row.get('longitude') is not None:
-                position = 'Recorded' if playback else 'Live'
-            else:
-                position = 'Not received'
-            if conflict:
-                position = 'Estimated conflict · ' + conflict['level']
-            if row.get('source') == 'fr24-api':
-                position = 'FR24 API'
-            elif row.get('fr24_position'):
-                position = 'Receiver · FR24 position'
-            elif 'fr24_data' in row:
-                position += ' + FR24 info'
-            values = [
-                str(row.get('callsign') or '').strip() or '—',
-                '—' if str(row.get('icao', '')).startswith('FR24:') else str(row.get('icao') or ''),
-                format_altitude(row.get('altitude'), units),
-                format_speed(row.get('groundspeed'), units),
-                format_track(row.get('track')),
-                format_vertical_rate(row.get('vertical_rate'), units),
-                str(row.get('squawk') or '—'),
-                format_distance(result[0], units) if result else '—',
-                f'{display_bearing(result[1], display):03d}°' if result else '—',
-                format_seen(row.get('seen')),
-                position,
-            ]
-            for column, text in enumerate(values):
-                item = self.table.item(index, column)
-                if item is None:
-                    item = QTableWidgetItem()
-                    self.table.setItem(index, column, item)
-                item.setText(text)
-                item.setData(Qt.ItemDataRole.UserRole, row['icao'])
-                if emergency:
-                    item.setBackground(emergency_bg)
-                    item.setForeground(emergency_fg)
-                    item.setToolTip(emergency_text(row) + '. Shown as broadcast; not independently verified.'
-                                    + ('\n' + conflict['summary'] if conflict else ''))
-                elif conflict:
-                    item.setBackground(QBrush(QColor('#5a1620' if conflict['level'] == 'red' else '#514500')))
-                    item.setForeground(QBrush(QColor('#ffd7db' if conflict['level'] == 'red' else '#fff2a0')))
-                    item.setToolTip(conflict['summary'] + '\nEstimated from received data; not TCAS.')
+        style_role = self._STYLE_ROLE
+        user_role = Qt.ItemDataRole.UserRole
+        brush_none = self._BRUSH_NONE
+        brush_red_bg = self._BRUSH_RED_BG
+        brush_red_fg = self._BRUSH_RED_FG
+        brush_yel_bg = self._BRUSH_YELLOW_BG
+        brush_yel_fg = self._BRUSH_YELLOW_FG
+        was_enabled = self.table.updatesEnabled()
+        self.table.setUpdatesEnabled(False)
+        self.table.blockSignals(True)
+        try:
+            if self.table.rowCount() != len(rows):
+                self.table.setRowCount(len(rows))
+            selected_row = None
+            for index, row in enumerate(rows):
+                icao = row['icao']
+                result = distance_bearing(station, row)
+                emergency = is_emergency(row)
+                conflict = self.conflicts['alerts'].get(icao)
+                if row.get('on_ground') is True:
+                    position = 'On ground'
+                elif row.get('latitude') is not None and row.get('longitude') is not None:
+                    position = 'Recorded' if playback else 'Live'
                 else:
-                    item.setBackground(QBrush())
-                    item.setForeground(QBrush())
-                    item.setToolTip('')
-            if result:
-                self.table.item(index, 7).setToolTip('Great-circle distance from your antenna position.')
-                self.table.item(index, 8).setToolTip('Initial bearing from your antenna, in your chosen north reference (Display & units).')
-            if row['icao'] == self.selected:
-                selected_row = index
-        if selected_row is not None:
-            self.table.selectRow(selected_row)
-        else:
-            self.table.clearSelection()
-        self.table.blockSignals(False)
+                    position = 'Not received'
+                if conflict:
+                    position = 'Estimated conflict · ' + conflict['level']
+                if row.get('source') == 'fr24-api':
+                    position = 'On ground · FR24 API' if row.get('on_ground') is True else 'FR24 API'
+                elif row.get('fr24_position'):
+                    position = 'Receiver · FR24 position'
+                elif 'fr24_data' in row:
+                    position += ' + FR24 info'
+                values = (
+                    str(row.get('callsign') or '').strip() or '—',
+                    '—' if str(icao).startswith('FR24:') else str(icao or ''),
+                    format_altitude(row.get('altitude'), units),
+                    format_speed(row.get('groundspeed'), units),
+                    format_track(row.get('track')),
+                    format_vertical_rate(row.get('vertical_rate'), units),
+                    str(row.get('squawk') or '—'),
+                    format_distance(result[0], units) if result else '—',
+                    f'{display_bearing(result[1], display):03d}°' if result else '—',
+                    format_seen(row.get('seen')),
+                    position,
+                )
+                if emergency:
+                    style_tag = 'emg'
+                    bg_brush, fg_brush = brush_red_bg, brush_red_fg
+                    base_tip = (emergency_text(row) + '. Shown as broadcast; not independently verified.'
+                                + ('\n' + conflict['summary'] if conflict else ''))
+                elif conflict:
+                    is_red = conflict['level'] == 'red'
+                    style_tag = 'red' if is_red else 'yel'
+                    bg_brush = brush_red_bg if is_red else brush_yel_bg
+                    fg_brush = brush_red_fg if is_red else brush_yel_fg
+                    base_tip = conflict['summary'] + '\nEstimated from received data; not TCAS.'
+                else:
+                    style_tag = ''
+                    bg_brush = fg_brush = brush_none
+                    base_tip = ''
+                for column, text in enumerate(values):
+                    item = self.table.item(index, column)
+                    if item is None:
+                        item = QTableWidgetItem(text)
+                        item.setData(user_role, icao)
+                        item.setData(style_role, style_tag)
+                        if style_tag:
+                            item.setBackground(bg_brush)
+                            item.setForeground(fg_brush)
+                        tip = ('Great-circle distance from your antenna position.' if result and column == 7 else
+                               'Initial bearing from your antenna, in your chosen north reference (Display & units).' if result and column == 8 else
+                               base_tip)
+                        if tip:
+                            item.setToolTip(tip)
+                        self.table.setItem(index, column, item)
+                        continue
+                    if item.text() != text:
+                        item.setText(text)
+                    if item.data(user_role) != icao:
+                        item.setData(user_role, icao)
+                    if item.data(style_role) != style_tag:
+                        item.setData(style_role, style_tag)
+                        item.setBackground(bg_brush)
+                        item.setForeground(fg_brush)
+                    tip = ('Great-circle distance from your antenna position.' if result and column == 7 else
+                           'Initial bearing from your antenna, in your chosen north reference (Display & units).' if result and column == 8 else
+                           base_tip)
+                    if item.toolTip() != tip:
+                        item.setToolTip(tip)
+                if icao == self.selected:
+                    selected_row = index
+            if selected_row is not None:
+                if self.table.currentRow() != selected_row or not self.table.selectedItems():
+                    self.table.selectRow(selected_row)
+            elif self.table.selectedItems():
+                self.table.clearSelection()
+        finally:
+            self.table.blockSignals(False)
+            self.table.setUpdatesEnabled(was_enabled)
 
     def _table_selected(self):
         items = self.table.selectedItems()
@@ -1272,7 +1343,11 @@ def apply_desktop_style(app):
         QScrollBar:vertical, QScrollBar:horizontal { background: #0b141f; border: none; width: 12px; height: 12px; }
         QScrollBar::handle { background: #30485d; border-radius: 6px; min-height: 24px; min-width: 24px; }
         QScrollBar::handle:hover { background: #45647a; } QScrollBar::add-line, QScrollBar::sub-line { height: 0; width: 0; }
-        QCheckBox::indicator, QRadioButton::indicator { width: 16px; height: 16px; }
+        QCheckBox::indicator, QRadioButton::indicator { width: 16px; height: 16px; background: #0b141f; border: 1.5px solid #86a2bd; border-radius: 4px; }
+        QRadioButton::indicator { border-radius: 9px; }
+        QCheckBox::indicator:hover, QRadioButton::indicator:hover, QCheckBox::indicator:focus, QRadioButton::indicator:focus { border: 2px solid #79dbc8; }
+        QCheckBox::indicator:checked, QRadioButton::indicator:checked { background: #2f7de1; border: 1.5px solid #9ad0ff; }
+        QCheckBox::indicator:disabled, QRadioButton::indicator:disabled { background: #14202d; border: 1px solid #485d70; }
         QToolTip { background: #e8edf4; color: #14202e; border-radius: 4px; padding: 4px; }
     ''')
 def run_desktop(receiver, instance=None, on_ready=None, *, start_receiver=False):

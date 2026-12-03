@@ -4,8 +4,9 @@ from __future__ import annotations
 import json
 
 from PySide6.QtCore import QObject, QRunnable, Qt, QThreadPool, Signal
+from PySide6.QtGui import QKeySequence, QShortcut, QTextDocument
 from PySide6.QtWidgets import (QComboBox, QDialog, QFormLayout, QHBoxLayout, QLabel,
-    QLineEdit, QPlainTextEdit, QPushButton, QScrollArea, QVBoxLayout, QWidget)
+    QLineEdit, QPlainTextEdit, QPushButton, QScrollArea, QSizePolicy, QVBoxLayout, QWidget)
 
 from .fr24_catalog import BY_KEY, ENDPOINTS, MAX_RESPONSE_CHARS, make_query
 
@@ -30,11 +31,14 @@ class _QueryTask(QRunnable):
 class Fr24CatalogDialog(QDialog):
     """Issue one bounded API query at a time; render the complete response locally."""
 
-    def __init__(self, overlay, parent=None):
+    def __init__(self, overlay, parent=None, *, bounds_provider=None):
         super().__init__(parent)
         self.overlay = overlay
+        self._bounds_provider = bounds_provider
         self.fields = {}
+        self.map_bounds_button = None
         self.busy = False
+        self._closed = False
         self.pool = QThreadPool.globalInstance()
         self.signals = _ResultSignals()
         self.signals.done.connect(self._finished)
@@ -55,19 +59,35 @@ class Fr24CatalogDialog(QDialog):
         layout.addWidget(self.description)
         self.form_widget = QWidget()
         self.form = QFormLayout()
+        self.form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
         self.form_widget.setLayout(self.form)
         self.form_scroll = QScrollArea()
         self.form_scroll.setWidgetResizable(True)
+        self.form_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.form_scroll.setWidget(self.form_widget)
         layout.addWidget(self.form_scroll, 1)
         row = QHBoxLayout()
         self.run_button = QPushButton("Run query")
+        self.run_button.setToolTip("Run the selected API query (Ctrl+Return)")
         self.run_button.clicked.connect(self.run_query)
         self.status = QLabel("Ready")
         self.status.setTextFormat(Qt.TextFormat.PlainText)
         self.status.setWordWrap(True)
         row.addWidget(self.run_button)
         row.addWidget(self.status, 1)
+        self.find_edit = QLineEdit()
+        self.find_edit.setAccessibleName("Find text in API response")
+        self.find_edit.setPlaceholderText("Find in response… (Ctrl+F)")
+        self.find_edit.setClearButtonEnabled(True)
+        self.find_edit.setMinimumWidth(220)
+        self.find_edit.setMaximumWidth(280)
+        self.find_edit.returnPressed.connect(self.find_next)
+        self.find_edit.textChanged.connect(self._find_from_start)
+        self.find_button = QPushButton("Next")
+        self.find_button.setAccessibleName("Find next match in API response")
+        self.find_button.clicked.connect(self.find_next)
+        row.addWidget(self.find_edit)
+        row.addWidget(self.find_button)
         layout.addLayout(row)
         self.output = QPlainTextEdit()
         self.output.setReadOnly(True)
@@ -78,6 +98,11 @@ class Fr24CatalogDialog(QDialog):
         attribution = QLabel("Data provided by Flightradar24 API · API access requires a separate subscription and token.")
         attribution.setTextFormat(Qt.TextFormat.PlainText)
         layout.addWidget(attribution)
+        for seq in ("Ctrl+Return", "Ctrl+Enter"):
+            shortcut = QShortcut(QKeySequence(seq), self)
+            shortcut.activated.connect(self.run_query)
+        find_shortcut = QShortcut(QKeySequence.StandardKey.Find, self)
+        find_shortcut.activated.connect(self._focus_find)
         self._fields_changed()
 
     def _fields_changed(self, *_):
@@ -86,6 +111,7 @@ class Fr24CatalogDialog(QDialog):
         while self.form.rowCount():
             self.form.removeRow(0)
         self.fields.clear()
+        self.map_bounds_button = None
         spec = BY_KEY[self.endpoint.currentData()]
         self.description.setText(f"{spec.description}\nCost: {spec.credits}")
         for key, label, required in spec.fields:
@@ -98,7 +124,23 @@ class Fr24CatalogDialog(QDialog):
                 edit.setPlaceholderText("Required" if required else "Optional")
             edit.setAccessibleName(label)
             self.fields[key] = edit
-            self.form.addRow(label + (" *" if required else ""), edit)
+            if key == "bounds":
+                container = QWidget()
+                box = QHBoxLayout(container)
+                box.setContentsMargins(0, 0, 0, 0)
+                box.setSpacing(6)
+                box.addWidget(edit, 1)
+                btn = QPushButton("Use map view")
+                btn.setAccessibleName("Use current map view bounds")
+                btn.setToolTip("Fill North,South,West,East from the current Airspace map viewport")
+                btn.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Preferred)
+                btn.setEnabled(callable(self._bounds_provider))
+                btn.clicked.connect(self.use_current_map_bounds)
+                box.addWidget(btn)
+                self.map_bounds_button = btn
+                self.form.addRow(label + (" *" if required else ""), container)
+            else:
+                self.form.addRow(label + (" *" if required else ""), edit)
         try:
             settings = self.overlay.preferences()
         except Exception:
@@ -136,7 +178,49 @@ class Fr24CatalogDialog(QDialog):
         self.output.clear()
         self.pool.start(_QueryTask(self.overlay, path, params, self.signals))
 
+    def use_current_map_bounds(self):
+        if "bounds" not in self.fields or not callable(self._bounds_provider):
+            return
+        north, south, west, east = self._bounds_provider()
+        self.fields["bounds"].setText(",".join(format(v, ".7g") for v in (north, south, west, east)))
+
+    def _focus_find(self):
+        self.find_edit.setFocus()
+        self.find_edit.selectAll()
+
+    def _find_from_start(self, query):
+        cursor = self.output.textCursor()
+        cursor.movePosition(cursor.MoveOperation.Start)
+        self.output.setTextCursor(cursor)
+        if query.strip():
+            self.find_next()
+
+    def find_next(self):
+        needle = self.find_edit.text().strip()
+        if not needle or not self.output.toPlainText():
+            return False
+        if self.output.find(needle):
+            return True
+        cursor = self.output.textCursor()
+        cursor.movePosition(cursor.MoveOperation.Start)
+        self.output.setTextCursor(cursor)
+        found = self.output.find(needle)
+        if not found:
+            self.status.setText(f"No match for '{needle}' in current response.")
+        return found
+
+    def closeEvent(self, event):
+        self._closed = True
+        try:
+            self.signals.done.disconnect(self._finished)
+        except (RuntimeError, TypeError):
+            pass
+        self.output.clear()
+        super().closeEvent(event)
+
     def _finished(self, value, error):
+        if self._closed:
+            return
         self.busy = False
         self.endpoint.setEnabled(True)
         self.form_widget.setEnabled(True)

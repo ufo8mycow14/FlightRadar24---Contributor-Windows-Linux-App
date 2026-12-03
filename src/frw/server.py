@@ -4,6 +4,7 @@ import hmac, json, mimetypes, secrets, threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
+from . import __version__
 from .control import Controller
 
 class ControlServer(ThreadingHTTPServer):
@@ -21,7 +22,7 @@ class ControlServer(ThreadingHTTPServer):
     def url(self): return f'http://127.0.0.1:{self.server_port}/'
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = 'FlightRadar24/0.1'
+    server_version = f'FlightRadar24/{__version__}'
     def log_message(self, *args): pass
     def send_body(self, status, data, mime='application/json; charset=utf-8', filename=None):
         if isinstance(data,(dict,list)): data = json.dumps(data,allow_nan=False).encode('utf-8')

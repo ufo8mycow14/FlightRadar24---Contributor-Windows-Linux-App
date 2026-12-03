@@ -11,6 +11,7 @@ from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QPolygonF
 from PySide6.QtNetwork import QNetworkAccessManager, QNetworkDiskCache, QNetworkReply, QNetworkRequest
 from PySide6.QtWidgets import QComboBox, QHBoxLayout, QLabel, QPushButton, QToolTip, QVBoxLayout, QWidget
 
+from . import __version__
 from .native_details import NativeAircraftDetails
 from .aircraft_symbols import aircraft_symbol, symbol_radius
 from .native_symbols import draw_aircraft_symbol
@@ -147,7 +148,7 @@ class _MapCanvas(QWidget):
                 continue
             z, x, y = key
             request = QNetworkRequest(QUrl(f'https://tile.openstreetmap.org/{z}/{x}/{y}.png'))
-            request.setRawHeader(b'User-Agent', b'FlightRadar24-Windows/0.1 (native ADS-B receiver; QtNetwork)')
+            request.setRawHeader(b'User-Agent', f'FlightRadar24-Windows/{__version__} (native ADS-B receiver; QtNetwork)'.encode('ascii'))
             request.setRawHeader(b'Accept', b'image/png')
             request.setAttribute(QNetworkRequest.Attribute.CacheLoadControlAttribute,
                                  QNetworkRequest.CacheLoadControl.PreferCache)
@@ -904,6 +905,32 @@ class NativeMap(QWidget):
     def center_home(self):
         if self._station is not None:
             self.canvas.set_center(*self._station, zoom=9)
+
+    def visible_bounds(self) -> tuple[float, float, float, float]:
+        """Return (north, south, west, east) decimal degrees for the uncovered map viewport."""
+        canvas = self.canvas
+        world = max(256.0, float(canvas.world_size))
+        width = max(120.0, float(canvas.width()))
+        height = max(120.0, float(canvas.height()))
+        usable_bottom = max(60.0, height - float(canvas.bottom_reserved))
+        y_top = max(0.0, min(1.0, canvas.center.y() - (height / 2.0) / world))
+        y_bot = max(0.0, min(1.0, canvas.center.y() + (usable_bottom - height / 2.0) / world))
+        north = round(math.degrees(math.atan(math.sinh(math.pi * (1.0 - 2.0 * y_top)))), 3)
+        south = round(math.degrees(math.atan(math.sinh(math.pi * (1.0 - 2.0 * y_bot)))), 3)
+        north = max(-89.9, min(90.0, north))
+        south = max(-90.0, min(north - 0.01, south))
+        dx = (width / 2.0) / world
+        if 2.0 * dx >= 0.995:
+            west, east = -180.0, 180.0
+        else:
+            center_lon = ((canvas.center.x() % 1.0) * 360.0) - 180.0
+            half_lon = dx * 360.0
+            west = max(-180.0, round(center_lon - half_lon, 3))
+            east = min(180.0, round(center_lon + half_lon, 3))
+            if east <= west:
+                west = max(-180.0, min(179.9, west))
+                east = min(180.0, round(west + 0.01, 3))
+        return north, south, west, east
 
     def focus_aircraft(self, icao):
         for row in self.canvas.rows:

@@ -153,7 +153,7 @@ class FeatureModel(QObject):
         self.invoke('/api/features', payload, done)
 
 class FilterEditor(QWidget):
-    def __init__(self, criteria=None, parent=None):
+    def __init__(self, criteria=None, parent=None, *, include_display_sources=True):
         super().__init__(parent)
         self.controls = {}
         form = QFormLayout(self)
@@ -172,7 +172,12 @@ class FilterEditor(QWidget):
             control.setObjectName('filter_'+key)
             self.controls[key]=control
             form.addRow(title, control)
-        for key, title, choices in [('source','Data source',['any','ADS-B','Extended squitter (DF18)','Mode S','Mode S / Comm-B','SBS/BaseStation input']),
+        source_choices = (
+            ['any', 'Local receiver only', 'Flightradar24 API', 'ADS-B', 'Extended squitter (DF18)', 'Mode S', 'Mode S / Comm-B', 'SBS/BaseStation input']
+            if include_display_sources else
+            ['any', 'ADS-B', 'Extended squitter (DF18)', 'Mode S', 'Mode S / Comm-B', 'SBS/BaseStation input']
+        )
+        for key, title, choices in [('source','Data source',source_choices),
                                       ('state','Flight state',['any','airborne','ground'])]:
             control=QComboBox()
             for choice in choices:
@@ -264,19 +269,19 @@ class RuleDialog(QDialog):
             'cooldown_seconds':900,'include_playback':False})
         layout=QVBoxLayout(self)
         top=QFormLayout()
-        self.name=QLineEdit(self.rule['name']);self.name.setMaxLength(80)
+        self.name=QLineEdit(self.rule['name']);self.name.setMaxLength(80);self.name.setAccessibleName('Rule name')
         self.enabled=QCheckBox('Rule enabled');self.enabled.setChecked(self.rule['enabled'])
         top.addRow('Rule name',self.name);top.addRow(self.enabled)
         layout.addLayout(top)
         scroll=QScrollArea();scroll.setWidgetResizable(True)
-        self.editor=FilterEditor(self.rule['filter'])
+        self.editor=FilterEditor(self.rule['filter'], include_display_sources=False)
         scroll.setWidget(self.editor);layout.addWidget(scroll,1)
         channels=QHBoxLayout();self.channels={}
         for key,title in [('in_app','In-app history'),('sound','Sound'),('desktop','Desktop'),('email','Email'),('webhook','Webhook / phone')]:
             checkbox=QCheckBox(title);checkbox.setChecked(key in self.rule['channels'])
             self.channels[key]=checkbox;channels.addWidget(checkbox)
         layout.addLayout(channels)
-        form=QFormLayout();self.cooldown=QSpinBox();self.cooldown.setRange(30,86400);self.cooldown.setValue(self.rule['cooldown_seconds']);self.cooldown.setSuffix(' seconds')
+        form=QFormLayout();self.cooldown=QSpinBox();self.cooldown.setRange(30,86400);self.cooldown.setValue(self.rule['cooldown_seconds']);self.cooldown.setSuffix(' seconds');self.cooldown.setAccessibleName('Minimum repeat interval')
         form.addRow('Minimum repeat interval',self.cooldown)
         self.playback=QCheckBox('Also alert for recorded playback (clearly labelled)');self.playback.setChecked(self.rule['include_playback'])
         form.addRow(self.playback);layout.addLayout(form)
@@ -303,11 +308,11 @@ class AlertsPage(QWidget):
         self.master=QCheckBox('Enable aircraft alerts')
         self.master.clicked.connect(lambda checked:model.save({'alerts_enabled':checked}))
         header.addWidget(self.master);header.addStretch(1)
-        header.addWidget(button('Delivery & quiet hours',open_settings))
+        header.addWidget(button('Delivery && quiet hours',open_settings))
         header.addWidget(button('Test local alert',lambda:model.localTest.emit()))
         layout.addLayout(header)
         layout.addWidget(label('Watch specific aircraft or combine callsign, squawk, altitude, speed, range and other received fields. Alerts use all received traffic, including aircraft hidden by display filters. The application and receiver must be running.'))
-        self.rules=table(['Enabled','Rule','Matches','Channels','Cooldown'])
+        self.rules=table(['Enabled','Rule','Matches','Channels','Cooldown']);self.rules.setAccessibleName('Configured alert rules')
         self.rules.cellDoubleClicked.connect(lambda r,c:self.edit())
         layout.addWidget(self.rules,2)
         actions=QHBoxLayout()
@@ -315,7 +320,7 @@ class AlertsPage(QWidget):
             actions.addWidget(button(title,callback))
         actions.addStretch(1);layout.addLayout(actions)
         layout.addWidget(label('Recent alerts · expand the message by selecting a row. Delivery status confirms local/server acceptance, not whether a person read it.'))
-        self.recent=table(['Received','Rule','Aircraft','Data','Delivery'])
+        self.recent=table(['Received','Rule','Aircraft','Data','Delivery']);self.recent.setAccessibleName('Recent alert events')
         self.recent.itemSelectionChanged.connect(self.show_event)
         layout.addWidget(self.recent,2)
         self.message=label('No alerts in this app session. Retained alerts are available in Statistics → Alert history.')
@@ -439,10 +444,10 @@ class StatisticsPage(QWidget):
         chartrow=QHBoxLayout();self.traffic=BarChart('Decoded traffic','messages');self.aircraft=BarChart('Aircraft observed','unique addresses')
         chartrow.addWidget(self.traffic);chartrow.addWidget(self.aircraft);overview.addLayout(chartrow)
         self.coverage=BarChart('Maximum received range by bearing','NM');overview.addWidget(self.coverage)
-        self.sources=table(['Received source','Decoded messages']);self.sources.setMinimumHeight(160);overview.addWidget(self.sources)
+        self.sources=table(['Received source','Decoded messages']);self.sources.setAccessibleName('Decoded messages by source');self.sources.setMinimumHeight(160);overview.addWidget(self.sources)
         overview.addWidget(label('Counts describe only this receiver’s coverage. Unique aircraft means distinct ICAO24 addresses. An encounter is an address seen with no gap of 20 minutes. It is not a confirmed flight or airport movement. Empty chart intervals mean no stored reports, including when the receiver was off. Period boundaries are rounded to minutes.'))
         self.tabs.addTab(scroll,'Overview')
-        self.encounters=table(['ICAO24','Callsign','Callsign last seen','Days ago','Aircraft times seen','First received','Last received','Messages','Max altitude ft','Max speed kt','Closest NM','Source'])
+        self.encounters=table(['ICAO24','Callsign','Callsign last seen','Days ago','Aircraft times seen','First received','Last received','Messages','Max altitude ft','Max speed kt','Closest NM','Source']);self.encounters.setAccessibleName('Aircraft encounters')
         for column, tip in enumerate(['Latest reception of this callsign across aircraft. ≈ means the last associated encounter before exact callsign recording began.',
                                      'Local calendar days since that callsign was seen; 0 means today.',
                                      'Distinct encounters for this ICAO24 in all retained history for the selected source. A gap of at least 20 minutes starts another.'], 2):
@@ -450,10 +455,10 @@ class StatisticsPage(QWidget):
         self.tabs.addTab(self.encounters,'Aircraft encounters')
         airportbody=QWidget();airportlayout=QVBoxLayout(airportbody)
         airportlayout.addWidget(label('Aircraft encounters observed within each configured airport radius. These counts do not establish origin, destination, arrival or departure. Add airports worldwide with their coordinates below.'))
-        self.airports=table(['Airport','Name','Radius NM','Encounters nearby','Closest NM']);airportlayout.addWidget(self.airports)
+        self.airports=table(['Airport','Name','Radius NM','Encounters nearby','Closest NM']);self.airports.setAccessibleName('Monitored airport encounters');airportlayout.addWidget(self.airports)
         airportlayout.addWidget(button('Add airport to monitor…',self.add_airport))
         self.tabs.addTab(airportbody,'Airports')
-        self.alerts=table(['Received','Rule','ICAO24','Callsign','Delivery','Message'])
+        self.alerts=table(['Received','Rule','ICAO24','Callsign','Delivery','Message']);self.alerts.setAccessibleName('Retained alert history')
         self.tabs.addTab(self.alerts,'Alert history')
         self.period.currentIndexChanged.connect(self.refresh);self.mode.currentIndexChanged.connect(self.refresh)
         self.timer=QTimer(self);self.timer.setInterval(5000);self.timer.timeout.connect(self.refresh);self.timer.start()
@@ -517,6 +522,25 @@ class StatisticsPage(QWidget):
         except OSError as error:
             self.model.notice.emit(str(error),True)
 
+_AIRPORT_CATALOG_CACHE = None
+
+
+def _load_airport_catalog():
+    global _AIRPORT_CATALOG_CACHE
+    catalog_path = Path(__file__).parent / 'data/airports.json'
+    if not catalog_path.exists():
+        return [], ()
+    stat = catalog_path.stat()
+    key = (stat.st_mtime_ns, stat.st_size)
+    if _AIRPORT_CATALOG_CACHE is not None and _AIRPORT_CATALOG_CACHE[0] == key:
+        records, haystacks = _AIRPORT_CATALOG_CACHE[1]
+        return [dict(item) for item in records], haystacks
+    records = tuple(json.loads(catalog_path.read_text('utf-8')))
+    haystacks = tuple(' '.join(str(v) for v in item.values()).casefold() for item in records)
+    _AIRPORT_CATALOG_CACHE = (key, (records, haystacks))
+    return [dict(item) for item in records], haystacks
+
+
 class AirportDialog(QDialog):
     def __init__(self,airport=None,parent=None):
         super().__init__(parent)
@@ -525,11 +549,8 @@ class AirportDialog(QDialog):
         layout=QVBoxLayout(self);self.fields={};form=QFormLayout()
         self.search=QLineEdit();self.search.setPlaceholderText('Search bundled worldwide airports by code, name or city')
         self.search.setAccessibleName('Search airport reference')
-        layout.addWidget(self.search);self.results=QListWidget();self.results.setMaximumHeight(140);layout.addWidget(self.results)
-        self.catalog=[]
-        catalog=Path(__file__).parent/'data/airports.json'
-        if catalog.exists():
-            self.catalog=json.loads(catalog.read_text('utf-8'))
+        layout.addWidget(self.search);self.results=QListWidget();self.results.setAccessibleName('Matching airports');self.results.setMaximumHeight(140);layout.addWidget(self.results)
+        self.catalog, self._search_haystacks = _load_airport_catalog()
         self.search.textChanged.connect(self.search_airports)
         self.results.itemClicked.connect(self.choose)
         self.results.itemDoubleClicked.connect(self.choose_and_save)
@@ -552,9 +573,20 @@ class AirportDialog(QDialog):
         query=query.casefold().strip()
         if len(query)<2:
             return
-        self.found=[a for a in self.catalog if query in ' '.join(str(v) for v in a.values()).casefold()][:40]
-        for airport in self.found:
-            self.results.addItem(airport['code']+' · '+airport['name'])
+        found = []
+        haystacks = self._search_haystacks
+        catalog = self.catalog
+        if len(haystacks) == len(catalog):
+            for airport, hay in zip(catalog, haystacks):
+                if query in hay:
+                    found.append(airport)
+                    if len(found) == 40:
+                        break
+        else:
+            found = [a for a in catalog if query in ' '.join(str(v) for v in a.values()).casefold()][:40]
+        self.found = found
+        if found:
+            self.results.addItems([airport['code']+' · '+airport['name'] for airport in found])
 
     def choose(self,item):
         airport=self.found[self.results.row(item)]
@@ -585,10 +617,10 @@ class FeaturePreferences(QScrollArea):
         self.feedback=label('');layout.addWidget(self.feedback)
         model.notice.connect(lambda message,error:self.feedback.setText(message))
         displaybox=QGroupBox('Display & units');displayform=QFormLayout(displaybox)
-        self.display_units=QComboBox()
+        self.display_units=QComboBox();self.display_units.setAccessibleName('Units')
         for title,key in [('Aviation — feet, knots, nautical miles','aviation'),('Metric — metres, km/h, kilometres','metric')]:self.display_units.addItem(title,key)
         displayform.addRow('Units',self.display_units)
-        self.display_labels=QComboBox()
+        self.display_labels=QComboBox();self.display_labels.setAccessibleName('Map labels')
         for title,key in [('Callsign only','callsign'),('Callsign, altitude and speed','detailed'),('No labels','none'),('Custom fields','custom')]:self.display_labels.addItem(title,key)
         displayform.addRow('Map labels',self.display_labels)
         self.label_fields={}
@@ -607,10 +639,10 @@ class FeaturePreferences(QScrollArea):
         self.display_follow=QCheckBox('Keep the selected aircraft centred on the map');displayform.addRow(self.display_follow)
         self.display_cardinals=QCheckBox('Show compass and N/E/S/W cardinal labels');displayform.addRow(self.display_cardinals)
         self.display_flash=QCheckBox('Flash emergency aircraft red on the map (off = steady red)');displayform.addRow(self.display_flash)
-        self.display_north=QComboBox()
+        self.display_north=QComboBox();self.display_north.setAccessibleName('Bearing and compass reference')
         for title,key in [('True north','true'),('Magnetic north (uses the variation below)','magnetic')]:self.display_north.addItem(title,key)
         displayform.addRow('Bearing & compass reference',self.display_north)
-        self.display_variation=QDoubleSpinBox();self.display_variation.setRange(-30,30);self.display_variation.setDecimals(1);self.display_variation.setSingleStep(0.5);self.display_variation.setSuffix('° (east positive)')
+        self.display_variation=QDoubleSpinBox();self.display_variation.setAccessibleName('Magnetic variation at antenna');self.display_variation.setRange(-30,30);self.display_variation.setDecimals(1);self.display_variation.setSingleStep(0.5);self.display_variation.setSuffix('° (east positive)')
         displayform.addRow('Magnetic variation at my antenna',self.display_variation)
         displayform.addRow(button('Save display settings',self.save_display))
         displayform.addRow(label('Display choices change presentation only. Reception, uploading, filters, alerts and recorded history always use the values as broadcast. Altitude at or above 10,000 ft is also shown as an approximate flight level (FL). Metric values are converted from the broadcast feet/knots; nothing is re-measured. Distance and bearing need your antenna latitude/longitude in receiver settings. The background map is drawn with true north up; choosing Magnetic north rotates the compass, ring cardinals and table bearings by the variation you enter from a current chart for your location — the app does not calculate variation itself. Range rings are dotted every 50 units from your antenna.'))
@@ -620,12 +652,12 @@ class FeaturePreferences(QScrollArea):
         form.addRow(self.history)
         for key,title,limits,suffix in [('retention_days','Keep history for',(1,3650),' days'),('storage_mb','History database + journal budget',(8,4096),' MiB'),
             ('sample_seconds','Sample each aircraft at most once every',(5,300),' seconds'),('log_max_mb','Total diagnostic log budget',(1,1024),' MiB'),('log_days','Keep rotated logs for',(1,365),' days')]:
-            control=QSpinBox();control.setRange(*limits);control.setSuffix(suffix);self.fields[key]=control;form.addRow(title,control)
+            control=QSpinBox();control.setRange(*limits);control.setSuffix(suffix);control.setAccessibleName(title);self.fields[key]=control;form.addRow(title,control)
         form.addRow(label('The oldest history is removed when its age or size limit is reached. Part of the history budget is reserved for safe database writes. History is separate from logs; disabling file logging does not disable statistics. The map tile cache has its own fixed 64 MiB limit. Exports and manual backups are outside these budgets.'))
         layout.addWidget(storage)
         quiet=QGroupBox('Quiet hours · local computer time');quietform=QFormLayout(quiet)
         for key,title in [('quiet_start','Silence from (HH:MM)'),('quiet_end','Until (HH:MM)')]:
-            control=QLineEdit();control.setPlaceholderText('Leave both blank for no quiet hours');self.fields[key]=control;quietform.addRow(title,control)
+            control=QLineEdit();control.setPlaceholderText('Leave both blank for no quiet hours');control.setAccessibleName(title);self.fields[key]=control;quietform.addRow(title,control)
         quietform.addRow(label('During quiet hours, matching events are saved in the app without sound, desktop, email or webhook delivery.'))
         layout.addWidget(quiet)
         emailbox=QGroupBox('Email · your own SMTP account');emailform=QFormLayout(emailbox)
@@ -633,27 +665,28 @@ class FeaturePreferences(QScrollArea):
         for key,title in [('smtp_host','SMTP server'),('smtp_port','SMTP port'),('smtp_user','SMTP username'),('smtp_from','From address'),('email_to','Recipient address')]:
             control=QSpinBox() if key=='smtp_port' else QLineEdit()
             if key=='smtp_port':control.setRange(1,65535)
+            control.setAccessibleName(title)
             self.fields[key]=control;emailform.addRow(title,control)
-        self.tls=QComboBox();self.tls.addItem('STARTTLS (usually port 587)','starttls');self.tls.addItem('TLS from connection (usually 465)','ssl');emailform.addRow('Transport encryption',self.tls)
-        password=QLineEdit();password.setEchoMode(QLineEdit.EchoMode.Password);password.setPlaceholderText('Leave blank to keep the stored password');self.secrets['smtp_password']=password
+        self.tls=QComboBox();self.tls.setAccessibleName('Transport encryption');self.tls.addItem('STARTTLS (usually port 587)','starttls');self.tls.addItem('TLS from connection (usually 465)','ssl');emailform.addRow('Transport encryption',self.tls)
+        password=QLineEdit();password.setEchoMode(QLineEdit.EchoMode.Password);password.setPlaceholderText('Leave blank to keep the stored password');password.setAccessibleName('SMTP or app password');self.secrets['smtp_password']=password
         emailform.addRow('SMTP / app password',password)
         emailform.addRow(label('This app requires password/app-password SMTP authentication over verified TLS. Providers requiring OAuth only need a compatible SMTP relay. Your provider may impose limits or charges; the app adds no email subscription.'))
         layout.addWidget(emailbox)
         webhook=QGroupBox('Free webhook / phone options');webform=QFormLayout(webhook)
         self.webhook_enabled=QCheckBox('Enable HTTPS webhook delivery');webform.addRow(self.webhook_enabled)
-        self.webkind=QComboBox()
+        self.webkind=QComboBox();self.webkind.setAccessibleName('Webhook service format')
         for name,key in [('ntfy topic (phone push)','ntfy'),('Discord webhook','discord'),('Generic JSON webhook','json')]:self.webkind.addItem(name,key)
         webform.addRow('Service format',self.webkind)
         for key,title,hint in [('webhook_url','HTTPS topic / webhook URL','Leave blank to keep stored endpoint'),('webhook_token','Optional bearer token','Leave blank to keep stored token')]:
-            control=QLineEdit();control.setEchoMode(QLineEdit.EchoMode.Password);control.setPlaceholderText(hint);self.secrets[key]=control;webform.addRow(title,control)
+            control=QLineEdit();control.setEchoMode(QLineEdit.EchoMode.Password);control.setPlaceholderText(hint);control.setAccessibleName(title);self.secrets[key]=control;webform.addRow(title,control)
         webform.addRow(label('ntfy offers free phone subscriptions and self-hosting; Discord supports free channel webhooks. Service limits and mobile background behaviour vary. Subscribe to your topic on the receiving device. Public ntfy topics can be read by anyone who knows the name; use an authenticated/private topic for sensitive locations. Alerts send the displayed aircraft observations to your configured recipient/service.'))
         layout.addWidget(webhook)
         self.secret_state=label('');layout.addWidget(self.secret_state)
-        actions=QHBoxLayout();actions.addWidget(button('Save storage & delivery settings',self.save));actions.addWidget(button('Test local sound & desktop',lambda:model.localTest.emit()));actions.addWidget(button('Send external test',self.external_test));actions.addStretch(1);layout.addLayout(actions)
+        actions=QHBoxLayout();actions.addWidget(button('Save storage && delivery settings',self.save));actions.addWidget(button('Test local sound && desktop',lambda:model.localTest.emit()));actions.addWidget(button('Send external test',self.external_test));actions.addStretch(1);layout.addLayout(actions)
         self.clear_secrets=QCheckBox('Remove stored alert password, URL and token on next save');layout.addWidget(self.clear_secrets)
         layout.addWidget(label('External test sends a clearly labelled synthetic aircraft message to the saved enabled email/webhook destinations. Save changes first. The app must stay running for monitoring and alerts.'))
         airportbox=QGroupBox('Airports to monitor');airportlayout=QVBoxLayout(airportbox)
-        self.airport_table=table(['Code','Airport','Latitude','Longitude','Radius NM']);self.airport_table.setMinimumHeight(160);airportlayout.addWidget(self.airport_table)
+        self.airport_table=table(['Code','Airport','Latitude','Longitude','Radius NM']);self.airport_table.setAccessibleName('Monitored airports');self.airport_table.setMinimumHeight(160);airportlayout.addWidget(self.airport_table)
         airportbuttons=QHBoxLayout();airportbuttons.addWidget(button('Add airport…',self.add_airport));airportbuttons.addWidget(button('Edit selected',self.edit_airport));airportbuttons.addWidget(button('Remove selected',self.remove_airport));airportbuttons.addStretch(1);airportlayout.addLayout(airportbuttons)
         layout.addWidget(airportbox);layout.addStretch(1)
         model.changed.connect(self.update_config)

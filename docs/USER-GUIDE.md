@@ -1,6 +1,6 @@
 # FlightRadar24 user guide
 
-Version 0.10.1 · Kieran O'Rourke
+Version 0.11.0 · Kieran O'Rourke
 
 All example aircraft, coordinates and delivery addresses are dummy data. Practice never changes your live profile.
 
@@ -70,7 +70,7 @@ The intended receiver family is RTL2832U RTL-SDR with a suitable tuner for 1090 
 | --- | --- | --- |
 | RTL-SDR Blog V4 | Live reception tested on Windows x64 | This is the physically tested USB receiver. |
 | RTL2832U with R820T / R820T2 | Supported family; other models unverified | RTL-SDR Blog V3 and generic dongles need their own device/tuner check. |
-| Installer USB IDs | 0BDA:2832, 0BDA:2838; SDR interface 0 | Automatic WinUSB installation is restricted to these IDs. It leaves composite parents and secondary interfaces alone. |
+| Installer USB IDs | 0BDA:2832, 0BDA:2838; SDR interface 0 or single-interface 0BDA:2832 | Automatic WinUSB installation is restricted to composite Realtek 0BDA:2832/0BDA:2838 SDR interface 0 and single-interface 0BDA:2832 devices. It leaves composite parents and secondary interfaces alone. |
 | Other radios | Beast / AVR / decoded SBS input | A network or serial source can supply data even when its USB radio is unsupported. |
 
 ### Windows driver setup
@@ -235,7 +235,7 @@ Select an aircraft to inspect what the transmission actually contains. The detai
 
 ### More broadcast fields
 
-Expand the detail groups for available barometric/GNSS measurements, indicated/true airspeed, headings, selected altitude/heading, emergency state, integrity and capability fields. Data source and ages help distinguish fresh measurements from old observations.
+Expand the detail groups for available barometric/GNSS measurements, indicated/true airspeed, headings, selected altitude/heading, emergency state, integrity and capability fields. Data source and ages help distinguish fresh measurements from old observations. For local receiver aircraft, choose Copy in the details header to copy a compact telemetry summary without coordinates or API fields.
 
 Recent altitude and speed charts use only received session history and show gaps. Unknown values stay unavailable; lost reception is marked.
 
@@ -248,7 +248,7 @@ Display filters affect the map, radar, table and current-aircraft CSV. Reception
 
 ### Build a filter
 
-1. Open Airspace → Filters. Set only the conditions you need; blank numeric values mean any.
+1. Open Airspace → Filters (or press Ctrl+Shift+F). Set only the conditions you need; blank numeric values mean any.
 2. For the dummy example, set Callsigns to DEMO* and Maximum altitude to 10000 feet. In Practice, only DEMO101 matches.
 3. Optionally name the preset, such as Low demo aircraft, and Apply. Select saved presets from the Airspace list.
 4. Use Clear filters to show all aircraft. The Filters dialog can remove a named preset.
@@ -262,7 +262,7 @@ Display filters affect the map, radar, table and current-aircraft CSV. Reception
 | Squawks | 1200, 7700 | Exactly four octal digits each. |
 | Altitude / ground speed | 0–10000 ft / any kt | Optional minimum and maximum, inclusive. Missing/expired values do not match. |
 | Antenna distance | 50 NM | Requires receiver coordinates and a fresh aircraft position. |
-| Category / source / flight state | Light / ADS-B / airborne | Category uses received text; source and state use their selected values. |
+| Category / source / flight state | Light / ADS-B / Local receiver only / Flightradar24 API / airborne | Category uses received text; Airspace filters can isolate Local receiver only, Flightradar24 API, or specific receiver sources, while alert rules evaluate local receiver sources only. |
 | Position / emergency | Fresh position; emergency only | Emergency matches special squawks or decoded emergency states. |
 
 ### Why nothing matches
@@ -754,7 +754,7 @@ Connect an API subscription to the live map, or run bounded lookups against docu
 
 ### Set up the live aircraft overlay
 
-1. Open View → Flightradar24 API settings or Receiver & settings → Flightradar24. Enter the API token from your separate Flightradar24 API subscription, choose light or full positions, set a geographic area, a maximum result count and a refresh interval, then save. The receiver sharing key is a different credential and does not unlock API access.
+1. Open View → Flightradar24 API settings or Receiver & settings → Flightradar24. Enter the API token from your separate Flightradar24 API subscription, choose light or full positions, set a geographic area (or choose Use current map view to copy the uncovered Airspace viewport), a maximum result count and a refresh interval, then save. The receiver sharing key is a different credential and does not unlock API access.
 2. The overlay starts off. Live requests run only while enabled and the program is open, and pause during recorded I/Q playback or while the on-demand browser is open. The minimum refresh interval is 15 seconds; manual lookups share this interval, and provider cooldowns can require a longer wait. Choose an area, result cap and interval that fit the account. Smaller result sets and less frequent requests generally use fewer credits. Settings show refresh frequency and an indicative upper-bound credit estimate; the on-demand browser shows endpoint credit costs. Actual credit use depends on the data returned and your Flightradar24 plan and current pricing.
 3. Windows protects the API token with DPAPI for the signed-in user. Linux stores it in a file restricted to the profile owner. The field stays blank for an existing saved token; replace or remove it using the API settings.
 4. Data provided by Flightradar24. Access is subject to your subscription and Flightradar24 API terms. The API may reject requests when a subscription does not include that endpoint or the account has insufficient credits.
@@ -767,7 +767,7 @@ API positions and additional fields describe the data returned by the selected e
 
 ### Browse the documented API
 
-1. Open View → Browse Flightradar24 API data. Choose a documented live or historic position, count, event, summary, track, airport, airline or usage endpoint, enter its supported query fields and review the displayed credit estimate before selecting Run query. Queries are on demand; browsing does not run a background refresh. A manual query shares the configured minimum request interval, and provider cooldowns may require a longer wait. Automatic map polling pauses while this browser is open and resumes after it closes.
+1. Open View → Browse Flightradar24 API data. Choose a documented live or historic position, count, event, summary, track, airport, airline or usage endpoint, enter its supported query fields (choose Use map view on geographic endpoints to fill the current Airspace bounds) and review the displayed credit estimate before selecting Run query (Ctrl+Return). Use Find in response (Ctrl+F) and Next to search within large responses. Queries are on demand; browsing does not run a background refresh. A manual query shares the configured minimum request interval, and provider cooldowns may require a longer wait. Automatic map polling pauses while this browser is open and resumes after it closes.
 2. A permission or account-credit error applies to that API endpoint or account. Follow the Flightradar24 API documentation and subscription information for endpoint access, prices, credit use and terms.
 3. Data provided by Flightradar24. Responses are displayed in the open browser window and cleared when it closes. Live map API positions remain in memory and are cleared when the program closes.
 

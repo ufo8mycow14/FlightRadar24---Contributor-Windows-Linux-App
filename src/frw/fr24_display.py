@@ -83,13 +83,28 @@ def _safe_status(value):
     return value[:160] if isinstance(value, str) else ""
 
 
+_PRIMITIVE_TYPES = (str, int, float, bool, type(None))
+
+
+def _clone(value):
+    if type(value) in _PRIMITIVE_TYPES:
+        return value
+    if type(value) is dict:
+        return {k: (v if type(v) in _PRIMITIVE_TYPES else _clone(v)) for k, v in value.items()}
+    if type(value) is list:
+        return [v if type(v) in _PRIMITIVE_TYPES else _clone(v) for v in value]
+    if type(value) is tuple:
+        return tuple(v if type(v) in _PRIMITIVE_TYPES else _clone(v) for v in value)
+    return copy.deepcopy(value)
+
+
 def _api_only_row(record, key, received_at, now):
     fallback = received_at if _number(received_at) else now
     if not _number(fallback) or fallback < 946684800 or fallback > now + 86400:
         fallback = now
     stamp = _record_time(record, fallback, now)
     row = {"source": "fr24-api", "data_source": "Flightradar24 API",
-           "fr24_data": copy.deepcopy(record), "fr24_identity": key}
+           "fr24_data": _clone(record), "fr24_identity": key}
     address = _identity(record)
     row["icao"] = address if address else "FR24:" + key.removeprefix("id:")
     for source_key, target_key in _FIELD_MAP.items():
@@ -117,6 +132,14 @@ def _api_only_row(record, key, received_at, now):
                 continue
             value = str(value)[:64]
         row.setdefault(target_key, value)
+    for ground_key in ("on_ground", "onground"):
+        ground_val = record.get(ground_key)
+        if isinstance(ground_val, bool):
+            row["on_ground"] = ground_val
+            break
+        if isinstance(ground_val, int) and ground_val in (0, 1):
+            row["on_ground"] = bool(ground_val)
+            break
     lat, lon = row.get("latitude"), row.get("longitude")
     if _number(lat) and _number(lon) and -90 <= lat <= 90 and -180 <= lon <= 180:
         row["position_time"] = stamp
@@ -141,7 +164,7 @@ def merge_display_rows(local_rows: list, api_snapshot: dict, now=None) -> list:
     passed to receiver ingestion, persistence, alerting, statistics, or outputs.
     """
     now = time.time() if now is None else now
-    local = [copy.deepcopy(row) for row in local_rows]
+    local = [_clone(row) for row in local_rows]
     snapshot = api_snapshot if isinstance(api_snapshot, dict) else {}
     records = snapshot.get("records")
     if not isinstance(records, list):
@@ -171,16 +194,20 @@ def merge_display_rows(local_rows: list, api_snapshot: dict, now=None) -> list:
         index = by_address.get(address) if address else None
         if index is not None:
             matched = local[index]
-            api_row = _api_only_row(record, key, received_at, now)
-            matched["fr24_data"] = api_row["fr24_data"]
-            matched["fr24_received_at"] = received_at
-            if matched.get("latitude") is None and matched.get("longitude") is None and "position_time" in api_row:
-                matched["fr24_position"] = True
-                for field in ("latitude", "longitude", "position_time"):
-                    matched[field] = api_row[field]
-                for field in ("field_times", "field_ages", "field_sources"):
-                    matched[field] = {**(matched.get(field) or {}), **{
-                        axis: api_row[field][axis] for axis in ("latitude", "longitude")}}
+            if matched.get("latitude") is not None or matched.get("longitude") is not None:
+                matched["fr24_data"] = _clone(record)
+                matched["fr24_received_at"] = received_at
+            else:
+                api_row = _api_only_row(record, key, received_at, now)
+                matched["fr24_data"] = api_row["fr24_data"]
+                matched["fr24_received_at"] = received_at
+                if "position_time" in api_row:
+                    matched["fr24_position"] = True
+                    for field in ("latitude", "longitude", "position_time"):
+                        matched[field] = api_row[field]
+                    for field in ("field_times", "field_ages", "field_sources"):
+                        matched[field] = {**(matched.get(field) or {}), **{
+                            axis: api_row[field][axis] for axis in ("latitude", "longitude")}}
         else:
             row = _api_only_row(record, key, received_at, now)
             row["fr24_status"] = _safe_status(snapshot.get("status"))

@@ -11,20 +11,42 @@ from . import AUTHOR, PROJECT_URL, SOURCE_LICENSE, __version__
 from .config import DEFAULT
 
 
+_HELP_CACHE = None
+
+
+def _load_help():
+    global _HELP_CACHE
+    path = Path(__file__).with_name('data') / 'help.json'
+    stat = path.stat()
+    key = (stat.st_mtime_ns, stat.st_size)
+    if _HELP_CACHE is not None and _HELP_CACHE[0] == key:
+        return _HELP_CACHE[1]
+    parsed = tuple(json.loads(path.read_text(encoding='utf-8')))
+    indexed = tuple(
+        (item, item['title'].casefold(), json.dumps(item, ensure_ascii=False).casefold())
+        for item in parsed
+    )
+    by_id = {item['id']: item for item in parsed}
+    bundle = (parsed, indexed, by_id)
+    _HELP_CACHE = (key, bundle)
+    return bundle
+
+
 def topics():
-    return json.loads((Path(__file__).with_name('data') / 'help.json').read_text(encoding='utf-8'))
+    parsed, _, _ = _load_help()
+    return copy.deepcopy(list(parsed))
 
 
 def search_topics(query='', category='All topics'):
     words = re.findall(r'\w+', query.casefold())
+    _, indexed, _ = _load_help()
     results = []
-    for topic in topics():
+    for topic, title_cf, haystack in indexed:
         if category != 'All topics' and topic['category'] != category:
             continue
-        haystack = json.dumps(topic, ensure_ascii=False).casefold()
         if all(word in haystack for word in words):
-            score = sum(3 for word in words if word in topic['title'].casefold())
-            results.append((score, topic))
+            score = sum(3 for word in words if word in title_cf)
+            results.append((score, copy.deepcopy(topic)))
     return [topic for score, topic in sorted(results, key=lambda pair: -pair[0])]
 
 
@@ -43,7 +65,7 @@ def article_html(topic):
             for name, value, meaning in section['fields']:
                 parts.append(f'<tr><td><b>{esc(name)}</b></td><td>{esc(value)}</td><td>{esc(meaning)}</td></tr>')
             parts.append('</table>')
-    by_id = {item['id']: item for item in topics()}
+    _, _, by_id = _load_help()
     if topic.get('related'):
         parts.append('<h2>Related guides</h2>')
         parts.extend(f'<p><a href="help:{key}">{esc(by_id[key]["title"])}</a></p>' for key in topic['related'])

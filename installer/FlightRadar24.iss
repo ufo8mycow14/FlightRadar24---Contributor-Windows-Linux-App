@@ -7,7 +7,7 @@
   #define SetupOutput "..\work\installer-dist"
 #endif
 #ifndef AppVersion
-  #define AppVersion "0.10.1"
+  #define AppVersion "0.11.0"
 #endif
 #ifndef PublicRelease
   #define PublicRelease 0

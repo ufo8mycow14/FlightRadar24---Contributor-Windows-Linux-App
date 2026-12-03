@@ -15,6 +15,16 @@ from .display import DISPLAY_DEFAULT, validate_display
 FILTER_DEFAULT = dict(callsigns='', icaos='', squawks='', altitude_min=None, altitude_max=None,
                       speed_min=None, speed_max=None, distance_max=None, source='any',
                       state='any', category='', positioned=False, emergency=False)
+RECEIVER_SOURCES = (
+    'any',
+    'ADS-B',
+    'Extended squitter (DF18)',
+    'Mode S',
+    'Mode S / Comm-B',
+    'SBS/BaseStation input',
+)
+DISPLAY_ONLY_SOURCES = ('Local receiver only', 'Flightradar24 API')
+ALL_FILTER_SOURCES = RECEIVER_SOURCES + DISPLAY_ONLY_SOURCES
 CHANNELS = ('in_app', 'sound', 'desktop', 'email', 'webhook')
 FEATURE_DEFAULT = {
     'filter': copy.deepcopy(FILTER_DEFAULT), 'filter_enabled': False, 'presets': [],
@@ -59,7 +69,7 @@ def validate_filter(value):
         if c[prefix+'_min'] is not None and c[prefix+'_max'] is not None and c[prefix+'_min'] > c[prefix+'_max']:
             raise ConfigError(prefix + ': minimum must not exceed maximum.')
     c['distance_max'] = number(c['distance_max'], 0, 21600, 'Distance NM', optional=True)
-    if c['source'] not in ('any', 'ADS-B', 'Extended squitter (DF18)', 'Mode S', 'Mode S / Comm-B', 'SBS/BaseStation input'):
+    if c['source'] not in ALL_FILTER_SOURCES:
         raise ConfigError('Choose a supported data source.')
     if c['state'] not in ('any', 'airborne', 'ground'):
         raise ConfigError('Choose a flight state.')
@@ -93,7 +103,14 @@ def matches(row, criteria, station=None):
             dist = distance_nm(*station, row['latitude'], row['longitude'])
         if dist is None or dist > criteria['distance_max']:
             return False
-    if criteria.get('source', 'any') != 'any' and row.get('data_source') != criteria['source']:
+    source_filter = criteria.get('source', 'any')
+    if source_filter == 'Local receiver only':
+        if row.get('source') == 'fr24-api' or row.get('data_source') == 'Flightradar24 API':
+            return False
+    elif source_filter == 'Flightradar24 API':
+        if row.get('source') != 'fr24-api' and row.get('data_source') != 'Flightradar24 API':
+            return False
+    elif source_filter != 'any' and row.get('data_source') != source_filter:
         return False
     if criteria.get('state', 'any') != 'any' and row.get('on_ground') is not (criteria['state'] == 'ground'):
         return False
@@ -137,6 +154,8 @@ def validate_features(value):
         if not rule['name']:
             raise ConfigError('Name the alert rule.')
         rule['filter'] = validate_filter(rule['filter'])
+        if rule['filter']['source'] in DISPLAY_ONLY_SOURCES:
+            raise ConfigError('Alert rules evaluate local receiver traffic only; choose a receiver data source.')
         if not has_conditions(rule['filter']):
             raise ConfigError('An alert needs at least one matching condition.')
         if type(rule['enabled']) is not bool or type(rule['include_playback']) is not bool:

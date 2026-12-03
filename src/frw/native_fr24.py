@@ -1,17 +1,18 @@
 """Native preferences for the Flightradar24 live-data display API."""
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox,
-                              QDoubleSpinBox, QFormLayout, QLabel,
-                              QLineEdit, QPushButton, QScrollArea, QSpinBox, QVBoxLayout, QWidget)
+                              QDoubleSpinBox, QFormLayout, QHBoxLayout, QLabel,
+                              QLineEdit, QPushButton, QScrollArea, QSizePolicy, QSpinBox, QVBoxLayout, QWidget)
 from .config import ConfigError
 
 
 class Fr24Dialog(QDialog):
     """Edit API display settings without exposing a stored token."""
 
-    def __init__(self, overlay, parent=None):
+    def __init__(self, overlay, parent=None, *, bounds_provider=None):
         super().__init__(parent)
         self.overlay = overlay
+        self._bounds_provider = bounds_provider
         settings = overlay.preferences()
         self.setWindowTitle('Flightradar24 API display')
         self.setMinimumWidth(560)
@@ -19,6 +20,7 @@ class Fr24Dialog(QDialog):
         outer = QVBoxLayout(self)
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         content = QWidget()
         scroll.setWidget(content)
         outer.addWidget(scroll)
@@ -30,6 +32,7 @@ class Fr24Dialog(QDialog):
         layout.addWidget(self.enabled)
 
         form = QFormLayout()
+        form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
         self.token = QLineEdit()
         self.token.setMaxLength(4096)
         self.token.setEchoMode(QLineEdit.EchoMode.Password)
@@ -41,10 +44,12 @@ class Fr24Dialog(QDialog):
         self.token_status.setTextFormat(Qt.TextFormat.PlainText)
         form.addRow('', self.token_status)
         self.remove_token_button = QPushButton('Remove saved token')
+        self.remove_token_button.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Preferred)
         self.remove_token_button.setEnabled(self._has_token)
         form.addRow('', self.remove_token_button)
 
         self.endpoint = QComboBox()
+        self.endpoint.setAccessibleName('Data detail')
         self.endpoint.addItem('Light live positions · lower credit use', 'light')
         self.endpoint.addItem('Full live positions · higher credit use', 'full')
         index = self.endpoint.findData(settings.get('endpoint', 'full'))
@@ -52,6 +57,7 @@ class Fr24Dialog(QDialog):
         form.addRow('Data detail', self.endpoint)
 
         self.interval = QSpinBox()
+        self.interval.setAccessibleName('Refresh interval')
         self.interval.setRange(15, 3600)
         self.interval.setValue(int(settings.get('interval_seconds', 60)))
         self.interval.setSuffix(' seconds')
@@ -69,7 +75,19 @@ class Fr24Dialog(QDialog):
         if not bounds:
             bounds = dict(north=1, south=-1, west=-1, east=1)
         self.use_bounds.setChecked(has_bounds)
-        form.addRow('', self.use_bounds)
+        bounds_header = QWidget()
+        bounds_row = QHBoxLayout(bounds_header)
+        bounds_row.setContentsMargins(0, 0, 0, 0)
+        bounds_row.setSpacing(8)
+        bounds_row.addWidget(self.use_bounds)
+        self.map_bounds_button = QPushButton('Use current map view')
+        self.map_bounds_button.setAccessibleName('Use current map view bounds')
+        self.map_bounds_button.setToolTip('Fill North, South, West and East from the current Airspace map viewport')
+        self.map_bounds_button.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Preferred)
+        self.map_bounds_button.setEnabled(callable(bounds_provider))
+        bounds_row.addWidget(self.map_bounds_button)
+        bounds_row.addStretch(1)
+        form.addRow('', bounds_header)
         self.bounds = {}
         for key, title, low, high in (
             ('north', 'North latitude', -90, 90),
@@ -88,6 +106,7 @@ class Fr24Dialog(QDialog):
             form.addRow(title, control)
 
         self.limit = QSpinBox()
+        self.limit.setAccessibleName('Result cap')
         self.limit.setRange(1, 5000)
         self.limit.setValue(int(settings.get('limit', 20)))
         self.limit.setSuffix(' aircraft maximum')
@@ -112,6 +131,7 @@ class Fr24Dialog(QDialog):
 
         self.remove_token = False
         self.remove_token_button.clicked.connect(self._remove_saved_token)
+        self.map_bounds_button.clicked.connect(self._use_current_map_bounds)
         self.enabled.toggled.connect(self._set_enabled)
         self.use_bounds.toggled.connect(self._set_bounds_enabled)
         self.interval.valueChanged.connect(self._update_request_rate)
@@ -131,13 +151,20 @@ class Fr24Dialog(QDialog):
         self.resize(620, min(740, self.screen().availableGeometry().height() - 80))
 
     def _set_enabled(self, enabled):
-        for control in (self.endpoint, self.use_bounds):
-            control.setEnabled(enabled)
+        self.endpoint.setEnabled(enabled)
         self._set_bounds_enabled(self.use_bounds.isChecked())
 
     def _set_bounds_enabled(self, enabled):
         for control in self.bounds.values():
-            control.setEnabled(bool(enabled and self.enabled.isChecked()))
+            control.setEnabled(bool(enabled))
+
+    def _use_current_map_bounds(self):
+        if not callable(self._bounds_provider):
+            return
+        north, south, west, east = self._bounds_provider()
+        self.use_bounds.setChecked(True)
+        for key, val in (('north', north), ('south', south), ('west', west), ('east', east)):
+            self.bounds[key].setValue(float(val))
 
     def _update_request_rate(self):
         self.request_rate.setText(f"Up to {3600 / self.interval.value():.1f} requests per hour while enabled")

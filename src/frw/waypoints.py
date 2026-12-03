@@ -14,6 +14,8 @@ import re
 MAX_BYTES = 12 * 1024 * 1024
 MAX_POINTS = 150000
 BUNDLED = Path(__file__).parent / 'data/waypoints-worldwide.json'
+_IDENT_RE = re.compile(r'[A-Z0-9_-]{1,16}')
+_BUNDLED_CACHE = None
 
 
 @dataclass(frozen=True)
@@ -25,9 +27,15 @@ class Waypoint:
 
 def validate_points(rows):
     points, seen = [], set()
+    max_points = MAX_POINTS
+    ident_match = _IDENT_RE.fullmatch
+    isfinite = math.isfinite
+    make_wp = Waypoint
+    add_seen = seen.add
+    append_point = points.append
     for number, row in enumerate(rows, 1):
-        if number > MAX_POINTS:
-            raise ValueError(f'Waypoint files are limited to {MAX_POINTS:,} records.')
+        if number > max_points:
+            raise ValueError(f'Waypoint files are limited to {max_points:,} records.')
         try:
             ident, latitude, longitude = row
             if not isinstance(ident, str):
@@ -36,19 +44,20 @@ def validate_points(rows):
             if isinstance(latitude, bool) or isinstance(longitude, bool):
                 raise ValueError()
             latitude, longitude = float(latitude), float(longitude)
-            if (not re.fullmatch(r'[A-Z0-9_-]{1,16}', ident) or
-                    not math.isfinite(latitude) or not -90 <= latitude <= 90 or
-                    not math.isfinite(longitude) or not -180 <= longitude <= 180):
+            if (not ident_match(ident) or
+                    not isfinite(latitude) or not -90 <= latitude <= 90 or
+                    not isfinite(longitude) or not -180 <= longitude <= 180):
                 raise ValueError()
         except (TypeError, ValueError):
             raise ValueError(f'Invalid waypoint at record {number}; use an identifier and decimal latitude/longitude.') from None
-        point = Waypoint(ident, latitude, longitude)
+        point = make_wp(ident, latitude, longitude)
         if point not in seen:
-            seen.add(point)
-            points.append(point)
+            add_seen(point)
+            append_point(point)
     if not points:
         raise ValueError('The file contains no waypoints.')
-    return tuple(sorted(points, key=lambda p: (p.ident, p.latitude, p.longitude)))
+    points.sort(key=lambda p: (p.ident, p.latitude, p.longitude))
+    return tuple(points)
 
 
 def read_bounded(path):
@@ -94,9 +103,11 @@ class WaypointCatalog:
         self.cycle = str(document.get('cycle', 'Unspecified / unverified'))[:80]
         self.source = str(document.get('source', 'Local file'))[:256]
         self.historical = document.get('historical') is True
-        self.bins = defaultdict(list)
+        grouped = defaultdict(list)
+        floor = math.floor
         for point in self.points:
-            self.bins[(math.floor(point.latitude / 5), math.floor(((point.longitude + 180) % 360 - 180) / 5))].append(point)
+            grouped[(floor(point.latitude / 5), floor(((point.longitude + 180) % 360 - 180) / 5))].append(point)
+        self.bins = {key: tuple(items) for key, items in grouped.items()}
 
     def visible(self, west, south, east, north):
         """Bounds may be unwrapped across the dateline; each waypoint is returned once."""
@@ -166,28 +177,44 @@ def directional_waypoint(catalog, latitude, longitude, track_degrees, *,
     return candidates[0][1]
 
 
+def _bundled_catalog() -> WaypointCatalog:
+    global _BUNDLED_CACHE
+    stat = BUNDLED.stat()
+    key = (str(BUNDLED), stat.st_mtime_ns, stat.st_size, MAX_BYTES, MAX_POINTS)
+    if _BUNDLED_CACHE is not None and _BUNDLED_CACHE[0] == key:
+        return _BUNDLED_CACHE[1]
+    catalog = WaypointCatalog(json.loads(read_bounded(BUNDLED)))
+    _BUNDLED_CACHE = (key, catalog)
+    return catalog
+
+
 class WaypointStore:
     def __init__(self, directory):
         self.path = Path(directory) / 'waypoints.json'
         self.document = {'selected': 'bundled'}
+        self._imported_catalog = None
         self.error = ''
         try:
             if self.path.exists():
                 candidate = json.loads(read_bounded(self.path))
                 if candidate.get('selected') not in ('bundled', 'imported'):
                     raise ValueError('Invalid waypoint selection.')
+                imported_cat = None
                 if 'imported' in candidate:
-                    WaypointCatalog(candidate['imported'])
-                if candidate['selected'] == 'imported' and 'imported' not in candidate:
+                    imported_cat = WaypointCatalog(candidate['imported'])
+                if candidate['selected'] == 'imported' and imported_cat is None:
                     raise ValueError('Imported waypoint data is missing.')
                 self.document = candidate
+                self._imported_catalog = imported_cat
         except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
             self.error = 'Saved waypoint data could not be read; using the historical reference. ' + str(error)
 
     def catalog(self):
         if self.document['selected'] == 'imported':
-            return WaypointCatalog(self.document['imported'])
-        return WaypointCatalog(json.loads(read_bounded(BUNDLED)))
+            if self._imported_catalog is None:
+                self._imported_catalog = WaypointCatalog(self.document['imported'])
+            return self._imported_catalog
+        return _bundled_catalog()
 
     def save(self, document):
         raw = json.dumps(document, ensure_ascii=True)
@@ -197,6 +224,8 @@ class WaypointStore:
         temporary = self.path.with_suffix('.tmp')
         temporary.write_text(raw, encoding='utf-8')
         temporary.replace(self.path)
+        if document.get('imported') is not self.document.get('imported'):
+            self._imported_catalog = None
         self.document, self.error = document, ''
 
     def import_file(self, path, cycle=''):

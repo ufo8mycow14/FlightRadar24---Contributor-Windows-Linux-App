@@ -217,6 +217,7 @@ class UpdateDialog(QDialog):
         privacy.setWordWrap(True)
         layout.addWidget(privacy)
         self.progress = QProgressBar()
+        self.progress.setAccessibleName('Update download progress')
         layout.addWidget(self.progress)
         buttons = QHBoxLayout()
         self.save = QPushButton('Save preferences')
