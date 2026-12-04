@@ -15,6 +15,8 @@ import time
 import urllib.parse
 import urllib.request
 
+from . import __version__
+
 REPOSITORY = 'ufo8mycow14/FlightRadar24---Contributor-Windows-Linux-App'
 RELEASES_URL = 'https://api.github.com/repos/' + REPOSITORY + '/releases/latest'
 CHECK_INTERVAL = 12 * 60 * 60
@@ -46,8 +48,8 @@ class _Redirects(urllib.request.HTTPRedirectHandler):
 def _open(url):
     if not _trusted_url(url):
         raise ValueError('Untrusted update address.')
-    request = urllib.request.Request(url, headers={'User-Agent':'FlightRadar24-update-check',
-                                                   'Accept':'application/vnd.github+json'})
+    request = urllib.request.Request(url, headers={'User-Agent': f'FlightRadar24-update-check/{__version__}',
+                                                   'Accept': 'application/vnd.github+json'})
     return urllib.request.build_opener(_Redirects()).open(request, timeout=20)
 
 

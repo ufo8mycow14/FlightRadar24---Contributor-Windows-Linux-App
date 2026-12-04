@@ -89,17 +89,47 @@ def _prepare(icao, row, now):
     altitude_age = now - float(times['altitude_baro'])
     lat, lon, track = _destination(lat, lon, track, speed * _KNOTS_TO_NMPS * position_age)
     alt += vertical_rate * altitude_age / 60.0
+    track %= 360
+    lat_r, lon_r, tr_r = math.radians(lat), math.radians(lon), math.radians(track)
+    sin_lat, cos_lat = math.sin(lat_r), math.cos(lat_r)
+    sin_lon, cos_lon = math.sin(lon_r), math.cos(lon_r)
+    ecef = (cos_lat * cos_lon, cos_lat * sin_lon, sin_lat)
+    spd_nmps = speed * _KNOTS_TO_NMPS
+    ve = spd_nmps * math.sin(tr_r)
+    vn = spd_nmps * math.cos(tr_r)
+    vel = (
+        -ve * sin_lon - vn * sin_lat * cos_lon,
+        ve * cos_lon - vn * sin_lat * sin_lon,
+        vn * cos_lat,
+    )
     return {
         'icao': icao.upper(), 'callsign': str(row.get('callsign') or '').strip()[:32],
         'lat': lat, 'lon': lon, 'alt': alt, 'speed': speed,
-        'track': track % 360, 'vr': vertical_rate,
+        'track': track, 'vr': vertical_rate,
+        '_ecef': ecef, '_vel': vel,
+        '_xyz': (ecef[0] * _EARTH_NM, ecef[1] * _EARTH_NM, ecef[2] * _EARTH_NM),
     }
 
 
 def _ecef(aircraft):
     """Return the unit Earth-centered position vector for an aircraft."""
+    cached = aircraft.get('_ecef')
+    if cached is not None:
+        return cached
     lat, lon = math.radians(aircraft['lat']), math.radians(aircraft['lon'])
     return (math.cos(lat) * math.cos(lon), math.cos(lat) * math.sin(lon), math.sin(lat))
+
+
+def _vel_ecef(plane):
+    cached = plane.get('_vel')
+    if cached is not None:
+        return cached
+    lat, lon, tr = map(math.radians, (plane['lat'], plane['lon'], plane['track']))
+    sin_lat, cos_lat = math.sin(lat), math.cos(lat)
+    sin_lon, cos_lon = math.sin(lon), math.cos(lon)
+    ve = plane['speed'] * _KNOTS_TO_NMPS * math.sin(tr)
+    vn = plane['speed'] * _KNOTS_TO_NMPS * math.cos(tr)
+    return (-ve * sin_lon - vn * sin_lat * cos_lon, ve * cos_lon - vn * sin_lat * sin_lon, vn * cos_lat)
 
 
 def _dot(a, b):
@@ -112,39 +142,37 @@ def _cross(a, b):
 
 def _unit(v):
     magnitude = math.sqrt(_dot(v, v))
-    return tuple(x / magnitude for x in v) if magnitude > 1e-15 else None
+    return (v[0] / magnitude, v[1] / magnitude, v[2] / magnitude) if magnitude > 1e-15 else None
 
 
 def _common_tangent(a, b):
     """Project positions and local tangent velocities in a shared midpoint frame."""
     pa, pb = _ecef(a), _ecef(b)
-    normal = _unit(tuple(pa[i] + pb[i] for i in range(3)))
+    normal = _unit((pa[0] + pb[0], pa[1] + pb[1], pa[2] + pb[2]))
     if normal is None:  # Antipodes have no unique midpoint; use the first point's frame.
         normal = pa
     east = _unit((-normal[1], normal[0], 0.0))
     if east is None:  # At a pole, choose a stable tangent direction from aircraft A.
         east = _unit(_cross((0.0, 1.0, 0.0), normal)) or (1.0, 0.0, 0.0)
     north = _unit(_cross(normal, east))
-    positions = []
-    velocities = []
-    for plane, pos in ((a, pa), (b, pb)):
-        # Project the spherical chord into the common tangent plane.
-        delta = tuple((pos[i] - pa[i]) * _EARTH_NM for i in range(3))
-        positions.append((_dot(delta, east), _dot(delta, north)))
-        lat, lon, tr = map(math.radians, (plane['lat'], plane['lon'], plane['track']))
-        local_east = (-math.sin(lon), math.cos(lon), 0.0)
-        local_north = (-math.sin(lat)*math.cos(lon), -math.sin(lat)*math.sin(lon), math.cos(lat))
-        ve = plane['speed'] * _KNOTS_TO_NMPS * math.sin(tr)
-        vn = plane['speed'] * _KNOTS_TO_NMPS * math.cos(tr)
-        vector = tuple(ve*local_east[i] + vn*local_north[i] for i in range(3))
-        velocities.append((_dot(vector, east), _dot(vector, north)))
-    return (positions[1][0]-positions[0][0], positions[1][1]-positions[0][1]), (
-        velocities[1][0]-velocities[0][0], velocities[1][1]-velocities[0][1])
+    dx = (pb[0] - pa[0]) * _EARTH_NM
+    dy = (pb[1] - pa[1]) * _EARTH_NM
+    dz = (pb[2] - pa[2]) * _EARTH_NM
+    va, vb = _vel_ecef(a), _vel_ecef(b)
+    dvx, dvy, dvz = vb[0] - va[0], vb[1] - va[1], vb[2] - va[2]
+    return (
+        (dx * east[0] + dy * east[1] + dz * east[2], dx * north[0] + dy * north[1] + dz * north[2]),
+        (dvx * east[0] + dvy * east[1] + dvz * east[2], dvx * north[0] + dvy * north[1] + dvz * north[2]),
+    )
 
 
 def _xyz_nm(plane):
     """Return Earth-centered coordinates in nautical miles."""
-    return tuple(component * _EARTH_NM for component in _ecef(plane))
+    cached = plane.get('_xyz')
+    if cached is not None:
+        return cached
+    p = _ecef(plane)
+    return (p[0] * _EARTH_NM, p[1] * _EARTH_NM, p[2] * _EARTH_NM)
 
 
 def _candidate_pairs(planes):
@@ -157,20 +185,25 @@ def _candidate_pairs(planes):
     """
     buckets = {}
     points = [_xyz_nm(plane) for plane in planes]
-    cells = [tuple(math.floor(value / _CELL_NM) for value in point) for point in points]
+    max_sq = _MAX_SEARCH_NM * _MAX_SEARCH_NM
+    cells = [(math.floor(p[0] / _CELL_NM), math.floor(p[1] / _CELL_NM), math.floor(p[2] / _CELL_NM)) for p in points]
     for index, cell in enumerate(cells):
         buckets.setdefault(cell, []).append(index)
     for index, (cell, point) in enumerate(zip(cells, points)):
         cx, cy, cz = cell
+        px, py, pz = point
         for dx in (-1, 0, 1):
             for dy in (-1, 0, 1):
                 for dz in (-1, 0, 1):
-                    for other_index in buckets.get((cx+dx, cy+dy, cz+dz), ()):
+                    bucket = buckets.get((cx + dx, cy + dy, cz + dz))
+                    if not bucket:
+                        continue
+                    for other_index in bucket:
                         if other_index <= index:
                             continue
-                        other = points[other_index]
-                        chord_squared = sum((point[axis]-other[axis])**2 for axis in range(3))
-                        if chord_squared <= _MAX_SEARCH_NM**2:
+                        ox, oy, oz = points[other_index]
+                        rx, ry, rz = px - ox, py - oy, pz - oz
+                        if rx * rx + ry * ry + rz * rz <= max_sq:
                             yield index, other_index
 
 
@@ -192,27 +225,26 @@ def _entry_interval(relative_position, relative_velocity, radius, horizon):
     return (start, end) if start <= end else None
 
 
-def _volume_entry(a, b, limits, red=False):
+def _volume_entry(a, b, limits, red=False, tangent=None):
     """Return protected-volume entry time and separation, or None."""
     horizon = limits[1] if red else limits[0]
     horizontal_radius = limits[3] if red else limits[2]
     vertical_radius = limits[5] if red else limits[4]
-    position, velocity = _common_tangent(a, b)
-    horizontal = _entry_interval(position, velocity, horizontal_radius, horizon)
-    if horizontal is None:
-        return None
-
     initial_vertical = b['alt'] - a['alt']
     vertical_velocity = (b['vr'] - a['vr']) / 60.0
     if abs(vertical_velocity) < 1e-12:
         vertical = (0.0, horizon) if abs(initial_vertical) <= vertical_radius else None
     else:
-        roots = ((-vertical_radius-initial_vertical)/vertical_velocity,
-                 (vertical_radius-initial_vertical)/vertical_velocity)
-        vertical = (max(0.0, min(roots)), min(horizon, max(roots)))
-        if vertical[0] > vertical[1]:
-            vertical = None
+        r0 = (-vertical_radius - initial_vertical) / vertical_velocity
+        r1 = (vertical_radius - initial_vertical) / vertical_velocity
+        vstart = max(0.0, r0 if r0 < r1 else r1)
+        vend = min(horizon, r1 if r0 < r1 else r0)
+        vertical = (vstart, vend) if vstart <= vend else None
     if vertical is None:
+        return None
+    position, velocity = _common_tangent(a, b) if tangent is None else tangent
+    horizontal = _entry_interval(position, velocity, horizontal_radius, horizon)
+    if horizontal is None:
         return None
 
     entry = max(horizontal[0], vertical[0])
@@ -261,11 +293,15 @@ def evaluate_conflicts(rows, now=None, enabled=True):
     pair_count = 0
     for first_index, second_index in _candidate_pairs(prepared):
         first, second = prepared[first_index], prepared[second_index]
-        band = _limits(max(first['alt'], second['alt']))
-        red = _volume_entry(first, second, band, red=True)
-        yellow = _volume_entry(first, second, band)
-        if red is None and yellow is None:
+        band = _limits(first['alt'] if first['alt'] >= second['alt'] else second['alt'])
+        # Reject vertically separated pairs before constructing a common tangent frame.
+        if abs(second['alt'] - first['alt']) - abs(second['vr'] - first['vr']) * (band[0] / 60.0) > band[4]:
             continue
+        tangent = _common_tangent(first, second)
+        yellow = _volume_entry(first, second, band, tangent=tangent)
+        if yellow is None:
+            continue
+        red = _volume_entry(first, second, band, red=True, tangent=tangent)
         level, encounter = ('red', red) if red is not None else ('yellow', yellow)
         pair_count += 1
         for own, partner in ((first, second), (second, first)):

@@ -61,6 +61,7 @@ def main(argv=None):
         app = QApplication.instance() or QApplication([])
         apply_desktop_style(app)
         dialog = PracticeDialog()
+        dialog.setWindowIcon(app.windowIcon())
         dialog.show()
         return app.exec()
 

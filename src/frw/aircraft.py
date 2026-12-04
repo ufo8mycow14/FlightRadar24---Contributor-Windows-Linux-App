@@ -43,6 +43,7 @@ FIELD_TTL = 60
 IDENTITY_TTL = 300
 HISTORY_TTL = 600
 HISTORY_LIMIT = 300
+_ICAO_RE = re.compile(r'[A-Fa-f0-9]{6}')
 
 def _fresh(row,key,now):
     ttl=IDENTITY_TTL if key in IDENTITY_FIELDS else FIELD_TTL
@@ -99,7 +100,7 @@ class Aircraft:
                     d['gva'] = (frame.data[10]>>6)&3
             return self._update(icao,d,now)
     def _update(self,icao,d,now):
-        if not re.fullmatch('[A-Fa-f0-9]{6}',icao):return None
+        if not _ICAO_RE.fullmatch(icao):return None
         if len(self.rows)>10000:self.prune(now)
         if len(self.rows)>10000 and icao not in self.rows:return None
         self.total+=1;self.last=now;self.events.append(now)
@@ -175,7 +176,11 @@ class Aircraft:
                 if valid_position:put('distance_nm',round(dist,1))
             if valid_position and now>=r.get('position_time',0):
                 put('latitude',lat);put('longitude',lon);r['position_time']=now
-                if not r['trail'] or now-r['trail'][-1][2]>2:r['trail']=(r['trail']+[[lat,lon,now]])[-120:]
+                trail = r['trail']
+                if not trail or now-trail[-1][2]>2:
+                    trail.append([lat,lon,now])
+                    if len(trail)>120:
+                        del trail[:-120]
         kind=1 if 'callsign' in d else 4 if tc==19 and d else 2 if 5<=tc<=8 and d else 3 if 'latitude' in updates else 5 if 'altitude' in d else 6 if 'squawk' in d else 8
         self._aliases(r,now)
         if self.observer:
@@ -227,19 +232,34 @@ class Aircraft:
             # One sparse sample per two-second interval. Fields retain their exact
             # observation times; nothing is carried forward from another interval.
             bucket=math.floor(now/2)
-            sample=next((point for point in reversed(history) if math.floor(point['time']/2)==bucket),None)
+            sample=None
+            need_sort=False
+            if history:
+                last_point=history[-1]
+                last_bucket=math.floor(last_point['time']/2)
+                if last_bucket==bucket:
+                    sample=last_point
+                elif last_bucket>bucket:
+                    sample=next((point for point in reversed(history) if math.floor(point['time']/2)==bucket),None)
+                    need_sort=True
             if sample is None:
-                sample={'time':now,'field_times':{}};history.append(sample)
-            sample['time']=min(now,sample['time'])
+                sample={'time':now,'field_times':{}}
+                history.append(sample)
+            elif now<sample['time']:
+                sample['time']=now
+                if len(history)>1:
+                    need_sort=True
             for key,value in values.items():
                 if now>=sample['field_times'].get(key,-math.inf):
                     sample[key]=value;sample['field_times'][key]=now
             if 'altitude_unspecified' in values:
                 sample['altitude']=sample['altitude_unspecified']
                 sample['field_times']['altitude']=sample['field_times']['altitude_unspecified']
-            history.sort(key=lambda point:point['time'])
+            if need_sort:
+                history.sort(key=lambda point:point['time'])
         cutoff=r['last_seen']-HISTORY_TTL
-        r['_history']=[point for point in history if point['time']>=cutoff][-HISTORY_LIMIT:]
+        if history and (history[0]['time']<cutoff or len(history)>HISTORY_LIMIT):
+            r['_history']=[point for point in history if point['time']>=cutoff][-HISTORY_LIMIT:]
 
     def _view(self,value,now,history=False):
         self._aliases(value,now)
@@ -264,7 +284,7 @@ class Aircraft:
             return self._view(value,now,history=True) if value is not None else None
     def ingest_sbs(self,line,now=None):
         fields=line.strip().split(',')
-        if len(fields)<22 or fields[0]!='MSG' or not re.fullmatch('[A-Fa-f0-9]{6}',fields[4]):return
+        if len(fields)<22 or fields[0]!='MSG' or not _ICAO_RE.fullmatch(fields[4]):return
         d={};mapping={10:'callsign',11:'altitude',12:'groundspeed',13:'track',14:'latitude',15:'longitude',16:'vertical_rate',17:'squawk'}
         try:
             for i,k in mapping.items():

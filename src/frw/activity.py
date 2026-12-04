@@ -139,16 +139,18 @@ class HistoryStore:
     def __init__(self, directory):
         self.path = Path(directory) / 'airspace.sqlite3'
         self.lock = threading.RLock()
+        self._last_prune = 0.0
+        self._last_pages = None
 
-    def connect(self, config):
+    def connect(self, config, *, prune=True):
         self.path.parent.mkdir(parents=True, exist_ok=True)
         connection = sqlite3.connect(self.path, timeout=3)
         connection.row_factory = sqlite3.Row
-        connection.execute('PRAGMA auto_vacuum=FULL')
-        connection.execute('PRAGMA journal_mode=DELETE')
         connection.execute('PRAGMA temp_store=MEMORY')
-        connection.executescript(SCHEMA)
         if connection.execute('PRAGMA user_version').fetchone()[0] < 2:
+            connection.execute('PRAGMA auto_vacuum=FULL')
+            connection.execute('PRAGMA journal_mode=DELETE')
+            connection.executescript(SCHEMA)
             with connection:
                 connection.execute('''INSERT OR IGNORE INTO callsign_history
                     SELECT mode,UPPER(TRIM(callsign)),MAX(last),1 FROM encounters
@@ -157,7 +159,11 @@ class HistoryStore:
         # Reserve half of the selected history budget for the rollback journal.
         # Each transaction is bounded and no disk-based VACUUM copy is created.
         pages = max(256, (config['storage_mb'] * 1024 * 1024 // 2 - 524288) // 4096)
-        self.prune(connection, config, time.time(), target_pages=pages)
+        if prune:
+            now = time.time()
+            self.prune(connection, config, now, target_pages=pages)
+            self._last_prune = now
+            self._last_pages = pages
         connection.execute(f'PRAGMA max_page_count={pages}')
         return connection
 
@@ -192,22 +198,39 @@ class HistoryStore:
         if not config['history_enabled'] and not events:
             return
         with self.lock:
-            connection = self.connect(config)
+            pages = max(256, (config['storage_mb'] * 1024 * 1024 // 2 - 524288) // 4096)
+            need_prune = (
+                self._last_pages is None
+                or pages < self._last_pages
+                or time.time() - self._last_prune >= 60.0
+            )
+            connection = self.connect(config, prune=need_prune)
             try:
                 if config['history_enabled']:
-                    for offset in range(0,len(observations),50):
-                        chunk=observations[offset:offset+50]
-                        for attempt in range(2):
-                            try:
-                                self._observations(connection,chunk,config,station)
-                                connection.commit()
-                                break
-                            except sqlite3.OperationalError as error:
-                                connection.rollback()
-                                if getattr(error,'sqlite_errorcode',None)!=sqlite3.SQLITE_FULL or attempt:
-                                    raise
-                                used=connection.execute('PRAGMA page_count').fetchone()[0]
-                                self.prune(connection,config,time.time(),target_pages=max(256,used//2))
+                    if observations:
+                        try:
+                            self._observations(connection, observations, config, station)
+                        except sqlite3.OperationalError as error:
+                            connection.rollback()
+                            if getattr(error, 'sqlite_errorcode', None) != sqlite3.SQLITE_FULL:
+                                raise
+                            used = connection.execute('PRAGMA page_count').fetchone()[0]
+                            self.prune(connection, config, time.time(), target_pages=max(256, used // 2))
+                            self._last_prune = time.time()
+                            for offset in range(0, len(observations), 50):
+                                chunk = observations[offset:offset + 50]
+                                for attempt in range(2):
+                                    try:
+                                        self._observations(connection, chunk, config, station)
+                                        connection.commit()
+                                        break
+                                    except sqlite3.OperationalError as inner:
+                                        connection.rollback()
+                                        if getattr(inner, 'sqlite_errorcode', None) != sqlite3.SQLITE_FULL or attempt:
+                                            raise
+                                        used = connection.execute('PRAGMA page_count').fetchone()[0]
+                                        self.prune(connection, config, time.time(), target_pages=max(256, used // 2))
+                                        self._last_prune = time.time()
                     if runtime:
                         timestamp, mode, frames, rejected, seconds = runtime
                         connection.execute('''INSERT INTO runtime VALUES(?,?,?,?,?) ON CONFLICT(bucket,mode) DO UPDATE SET
@@ -236,6 +259,18 @@ class HistoryStore:
                 current.append(entry)
             if current:
                 segments.append((key,current))
+        sightings_agg = {}
+        sources_agg = {}
+        coverage_agg = {}
+        airport_agg = {}
+        sample_rows = []
+        airports = config['airports']
+        sample_seconds = config['sample_seconds']
+        has_station = bool(station and station[0] is not None)
+        if has_station:
+            st_lat, st_lon = station[0], station[1]
+            lat1 = math.radians(st_lat)
+            sin_lat1, cos_lat1 = math.sin(lat1), math.cos(lat1)
         for (mode, icao), entries in segments:
             latest = entries[-1][1]
             callsign = next((row['callsign'].strip().upper() for _, row in reversed(entries)
@@ -245,60 +280,103 @@ class HistoryStore:
                 name = (row.get('callsign') or '').strip().upper()
                 if name and row.get('callsign_received') is not None:
                     receptions[name] = max(row['callsign_received'], receptions.get(name, -math.inf))
-            connection.executemany('''INSERT INTO callsign_history VALUES(?,?,?,0)
-                ON CONFLICT(mode,callsign) DO UPDATE SET last=excluded.last,estimated=0
-                WHERE callsign_history.estimated=1 OR excluded.last>callsign_history.last''',
-                [(mode, name, stamp) for name, stamp in receptions.items()])
+            if receptions:
+                connection.executemany('''INSERT INTO callsign_history VALUES(?,?,?,0)
+                    ON CONFLICT(mode,callsign) DO UPDATE SET last=excluded.last,estimated=0
+                    WHERE callsign_history.estimated=1 OR excluded.last>callsign_history.last''',
+                    [(mode, name, stamp) for name, stamp in receptions.items()])
             first, last = entries[0][0], entries[-1][0]
             encounter = connection.execute('SELECT id,first,last FROM encounters WHERE icao=? AND mode=? ORDER BY last DESC LIMIT 1', (icao, mode)).fetchone()
             encounter_id = encounter['id'] if encounter and first - encounter['last'] < 1200 else uuid.uuid4().hex
-            altitudes = [r['altitude'] for _, r in entries if r.get('altitude') is not None]
-            speeds = [r['groundspeed'] for _, r in entries if r.get('groundspeed') is not None]
-            distances = [distance_nm(*station, r['latitude'], r['longitude']) for _, r in entries
-                         if station and station[0] is not None and r.get('latitude') is not None and r.get('longitude') is not None]
-            max_alt, max_speed, min_dist = max(altitudes, default=None), max(speeds, default=None), min(distances, default=None)
+            max_alt = max_speed = min_dist = None
+            last_sample = connection.execute('SELECT MAX(t) FROM samples WHERE icao=? AND mode=?', (icao, mode)).fetchone()[0] or -math.inf
+            for timestamp, row in entries:
+                bucket = int(timestamp//60)*60
+                alt = row.get('altitude')
+                spd = row.get('groundspeed')
+                if alt is not None and (max_alt is None or alt > max_alt):
+                    max_alt = alt
+                if spd is not None and (max_speed is None or spd > max_speed):
+                    max_speed = spd
+                rlat, rlon = row.get('latitude'), row.get('longitude')
+                position = rlat is not None and rlon is not None
+                distance = distance_nm(st_lat, st_lon, rlat, rlon) if position and has_station else None
+                if distance is not None and (min_dist is None or distance < min_dist):
+                    min_dist = distance
+                skey = (bucket, mode, icao)
+                prev_s = sightings_agg.get(skey)
+                if prev_s is None:
+                    sightings_agg[skey] = [1, int(position), alt, spd, distance]
+                else:
+                    prev_s[0] += 1
+                    prev_s[1] += int(position)
+                    if alt is not None and (prev_s[2] is None or alt > prev_s[2]):
+                        prev_s[2] = alt
+                    if spd is not None and (prev_s[3] is None or spd > prev_s[3]):
+                        prev_s[3] = spd
+                    if distance is not None and (prev_s[4] is None or distance < prev_s[4]):
+                        prev_s[4] = distance
+                srckey = (bucket, mode, row.get('data_source', 'Unknown'))
+                sources_agg[srckey] = sources_agg.get(srckey, 0) + 1
+                if timestamp - last_sample >= sample_seconds:
+                    sample_rows.append((timestamp, mode, icao, rlat, rlon, alt, spd, row.get('track')))
+                    last_sample = timestamp
+                if distance is not None:
+                    lat2 = math.radians(rlat)
+                    delta = math.radians(rlon - st_lon)
+                    cos_lat2 = math.cos(lat2)
+                    bearing = math.degrees(math.atan2(math.sin(delta) * cos_lat2, cos_lat1 * math.sin(lat2) - sin_lat1 * cos_lat2 * math.cos(delta))) % 360
+                    sector = int((bearing + 22.5) // 45) % 8
+                    ckey = (bucket, mode, sector)
+                    prev_c = coverage_agg.get(ckey)
+                    if prev_c is None or distance > prev_c:
+                        coverage_agg[ckey] = distance
+                if position and airports:
+                    for airport in airports:
+                        away = distance_nm(airport['latitude'], airport['longitude'], rlat, rlon)
+                        if away <= airport['radius_nm']:
+                            akey = (encounter_id, airport['code'])
+                            prev_a = airport_agg.get(akey)
+                            if prev_a is None:
+                                airport_agg[akey] = [airport['name'], airport['radius_nm'], timestamp, timestamp, away]
+                            else:
+                                if timestamp < prev_a[2]:
+                                    prev_a[2] = timestamp
+                                if timestamp > prev_a[3]:
+                                    prev_a[3] = timestamp
+                                if away < prev_a[4]:
+                                    prev_a[4] = away
             connection.execute('''INSERT INTO encounters VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
                 last=MAX(last,excluded.last),callsign=COALESCE(NULLIF(excluded.callsign,''),callsign),messages=messages+excluded.messages,
                 max_alt=MAX(COALESCE(max_alt,excluded.max_alt),COALESCE(excluded.max_alt,max_alt)),
                 max_speed=MAX(COALESCE(max_speed,excluded.max_speed),COALESCE(excluded.max_speed,max_speed)),
                 min_distance=MIN(COALESCE(min_distance,excluded.min_distance),COALESCE(excluded.min_distance,min_distance)),source=excluded.source''',
                 (encounter_id, icao, mode, first, last, callsign, len(entries), max_alt, max_speed, min_dist, latest.get('data_source', 'Unknown')))
-            last_sample = connection.execute('SELECT MAX(t) FROM samples WHERE icao=? AND mode=?', (icao, mode)).fetchone()[0] or -math.inf
-            for timestamp, row in entries:
-                bucket = int(timestamp//60)*60
-                position = row.get('latitude') is not None and row.get('longitude') is not None
-                distance = distance_nm(*station, row['latitude'], row['longitude']) if position and station and station[0] is not None else None
-                connection.execute('''INSERT INTO sightings VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(bucket,mode,icao) DO UPDATE SET
-                    messages=messages+1,positioned=positioned+excluded.positioned,
-                    max_alt=MAX(COALESCE(max_alt,excluded.max_alt),COALESCE(excluded.max_alt,max_alt)),
-                    max_speed=MAX(COALESCE(max_speed,excluded.max_speed),COALESCE(excluded.max_speed,max_speed)),
-                    min_distance=MIN(COALESCE(min_distance,excluded.min_distance),COALESCE(excluded.min_distance,min_distance))''',
-                    (bucket, mode, icao, 1, int(position), row.get('altitude'), row.get('groundspeed'), distance))
-                connection.execute('''INSERT INTO sources VALUES(?,?,?,1) ON CONFLICT(bucket,mode,source) DO UPDATE SET messages=messages+1''',
-                    (bucket, mode, row.get('data_source', 'Unknown')))
-                if timestamp-last_sample >= config['sample_seconds']:
-                    connection.execute('INSERT INTO samples VALUES(?,?,?,?,?,?,?,?)',
-                        (timestamp, mode, icao, row.get('latitude'), row.get('longitude'), row.get('altitude'), row.get('groundspeed'), row.get('track')))
-                    last_sample = timestamp
-                if distance is not None:
-                    lat1, lat2 = math.radians(station[0]), math.radians(row['latitude'])
-                    delta = math.radians(row['longitude']-station[1])
-                    bearing = math.degrees(math.atan2(math.sin(delta)*math.cos(lat2), math.cos(lat1)*math.sin(lat2)-math.sin(lat1)*math.cos(lat2)*math.cos(delta))) % 360
-                    sector = int((bearing+22.5)//45) % 8
-                    connection.execute('''INSERT INTO coverage VALUES(?,?,?,?) ON CONFLICT(bucket,mode,sector) DO UPDATE SET distance=MAX(distance,excluded.distance)''', (bucket, mode, sector, distance))
-                if position:
-                    for airport in config['airports']:
-                        away = distance_nm(airport['latitude'], airport['longitude'], row['latitude'], row['longitude'])
-                        if away <= airport['radius_nm']:
-                            connection.execute('''INSERT INTO airport_hits VALUES(?,?,?,?,?,?,?) ON CONFLICT(encounter,code) DO UPDATE SET
-                                last=MAX(last,excluded.last),distance=MIN(distance,excluded.distance)''',
-                                (encounter_id, airport['code'], airport['name'], airport['radius_nm'], timestamp, timestamp, away))
+        if sightings_agg:
+            connection.executemany('''INSERT INTO sightings VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(bucket,mode,icao) DO UPDATE SET
+                messages=messages+excluded.messages,positioned=positioned+excluded.positioned,
+                max_alt=MAX(COALESCE(max_alt,excluded.max_alt),COALESCE(excluded.max_alt,max_alt)),
+                max_speed=MAX(COALESCE(max_speed,excluded.max_speed),COALESCE(excluded.max_speed,max_speed)),
+                min_distance=MIN(COALESCE(min_distance,excluded.min_distance),COALESCE(excluded.min_distance,min_distance))''',
+                [(b, m, ic, v[0], v[1], v[2], v[3], v[4]) for (b, m, ic), v in sightings_agg.items()])
+        if sources_agg:
+            connection.executemany('''INSERT INTO sources VALUES(?,?,?,?) ON CONFLICT(bucket,mode,source) DO UPDATE SET messages=messages+excluded.messages''',
+                [(b, m, s, c) for (b, m, s), c in sources_agg.items()])
+        if sample_rows:
+            connection.executemany('INSERT INTO samples VALUES(?,?,?,?,?,?,?,?)', sample_rows)
+        if coverage_agg:
+            connection.executemany('''INSERT INTO coverage VALUES(?,?,?,?) ON CONFLICT(bucket,mode,sector) DO UPDATE SET distance=MAX(distance,excluded.distance)''',
+                [(b, m, sec, d) for (b, m, sec), d in coverage_agg.items()])
+        if airport_agg:
+            connection.executemany('''INSERT INTO airport_hits VALUES(?,?,?,?,?,?,?) ON CONFLICT(encounter,code) DO UPDATE SET
+                first=MIN(first,excluded.first),last=MAX(last,excluded.last),distance=MIN(distance,excluded.distance)''',
+                [(enc, code, v[0], v[1], v[2], v[3], v[4]) for (enc, code), v in airport_agg.items()])
 
     def delivery(self, event, config):
         if not self.path.exists():
             return
         with self.lock:
-            connection = self.connect(config)
+            connection = self.connect(config, prune=False)
             try:
                 connection.execute('UPDATE alerts SET event=? WHERE id=?', (json.dumps(event), event['id']))
                 connection.commit()
@@ -309,7 +387,7 @@ class HistoryStore:
         now = time.time() if now is None else now
         cutoff = now-hours*3600
         with self.lock:
-            connection = self.connect(config)
+            connection = self.connect(config, prune=False)
             try:
                 def rows(sql, args=()):
                     return [dict(r) for r in connection.execute(sql, args)]
@@ -371,7 +449,7 @@ class HistoryStore:
         if not self.path.exists():
             return []
         with self.lock:
-            connection=self.connect(config)
+            connection=self.connect(config, prune=False)
             try:
                 return [json.loads(r[0]) for r in reversed(connection.execute('SELECT event FROM alerts WHERE t>=? ORDER BY t DESC LIMIT 20000',(time.time()-86400,)).fetchall())]
             finally:
@@ -454,6 +532,7 @@ class ActivityService:
         self.runtime_status = runtime_status
         self._runtime_previous = (0, 0)
         self._last_tick = time.monotonic()
+        self._config_snapshot = copy.deepcopy(self.settings.value)
 
     def start(self, receiver_config):
         self.stop()
@@ -461,6 +540,7 @@ class ActivityService:
         self.station = (receiver_config['latitude'], receiver_config['longitude'])
         self._runtime_previous = (0, 0)
         self._last_tick = time.monotonic()
+        self._config_snapshot = copy.deepcopy(self.settings.value)
         self.stop_event.clear()
         self.engine=AlertEngine()
         try:
@@ -511,7 +591,7 @@ class ActivityService:
                     break
             events = []
             with self.lock:
-                config = copy.deepcopy(self.settings.value)
+                config = self._config_snapshot
                 for stamp, mode, row in batch:
                     events.extend(self.engine.process(row, stamp, mode, config, self.station))
             runtime, upload = None, None
@@ -571,6 +651,7 @@ class ActivityService:
         with self.lock:
             old_rules={r['id']:r for r in self.settings.value['rules']}
             self.settings.save(config, secrets)
+            self._config_snapshot = copy.deepcopy(self.settings.value)
             new_rules={r['id']:r for r in self.settings.value['rules']}
             for key in list(self.engine.states):
                 if key[0] not in new_rules:
@@ -579,7 +660,7 @@ class ActivityService:
                     self.engine.states[key]['active']=False
         # Apply reduced size/retention immediately, even while reception is stopped.
         with self.store.lock:
-            connection = self.store.connect(self.settings.value)
+            connection = self.store.connect(self.settings.value, prune=True)
             connection.close()
 
     def test_external(self):

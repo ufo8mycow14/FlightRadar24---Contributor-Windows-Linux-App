@@ -98,6 +98,8 @@ class AircraftWindow(QMainWindow):
     def __init__(self, parent):
         super().__init__(parent, Qt.WindowType.Window)
         self.setWindowTitle('Aircraft — FlightRadar24')
+        icon = parent.windowIcon() if parent is not None and not parent.windowIcon().isNull() else create_app_icon()
+        self.setWindowIcon(icon)
         self.setMinimumSize(720, 320)
         self.resize(1200, 700)
         for key, callback in [('F11', self.toggle_fullscreen), ('Escape', self.exit_fullscreen)]:
@@ -149,9 +151,13 @@ class FlightRadarWindow(QMainWindow):
         self.dispatcher = Dispatcher(self.controller, self)
         self.feature_model = FeatureModel(self.dispatcher.invoke,self) if hasattr(receiver,'activity') else None
         self.setWindowTitle('FlightRadar24')
+        app = QApplication.instance()
+        app_icon = app.windowIcon() if app is not None and not app.windowIcon().isNull() else create_app_icon()
+        self.setWindowIcon(app_icon)
         self.resize(1440, 960)
         self.setMinimumSize(920, 650)
         self._build()
+        self._build_notifications()
         self.waypoint_store = WaypointStore(receiver.settings.directory)
         self.map.set_waypoint_catalog(self.waypoint_store.catalog())
         if self.feature_model:
@@ -159,7 +165,6 @@ class FlightRadarWindow(QMainWindow):
             self.feature_model.notice.connect(self.notice)
             self.feature_model.localTest.connect(self._test_notification)
             self.feature_model.load()
-            self._build_notifications()
         self.updater = UpdateManager(receiver.settings.directory, self)
         self.updater.can_install = lambda: self._update_safe() and self.tabs.currentIndex() == 0 and QApplication.activeModalWidget() is None
         self.updater.resume_receiver = lambda: self.last_status.get('state') in ('starting','receiving','reconnecting')
@@ -818,21 +823,49 @@ class FlightRadarWindow(QMainWindow):
             rows = [r for r in rows if quick_match(r, self._search_text)]
         return sort_rows(rows, self._sort_key, self._sort_reverse, self._station())
 
+    def _restore_window(self):
+        if self._closing:
+            return
+        if self.isMinimized():
+            self.showNormal()
+        self.show()
+        self.raise_()
+        self.activateWindow()
+
     def _build_notifications(self):
         icon = self.windowIcon()
         if icon.isNull():
             icon = create_app_icon()
             self.setWindowIcon(icon)
+        menu = QMenu(self)
+        menu.addAction('Show FlightRadar24', self._restore_window)
+        menu.addAction('Airspace', lambda: (self._restore_window(), self.tabs.setCurrentIndex(0)))
+        if self.feature_model:
+            menu.addAction('Alerts', self._open_alerts)
+        menu.addSeparator()
+        self._tray_start_action = menu.addAction('Start receiver', lambda: self.operation('start'))
+        self._tray_stop_action = menu.addAction('Stop receiver', lambda: self.operation('stop'))
+        self._tray_stop_action.setEnabled(False)
+        menu.addSeparator()
+        menu.addAction('Quit FlightRadar24', self.close)
+        self._tray_menu = menu
         if QSystemTrayIcon.isSystemTrayAvailable():
-            self.tray=QSystemTrayIcon(icon,self)
-            self.tray.setToolTip('FlightRadar24 · aircraft alerts')
+            self.tray = QSystemTrayIcon(icon, self)
+            self.tray.setToolTip('FlightRadar24')
+            self.tray.setContextMenu(menu)
             self.tray.messageClicked.connect(self._open_alerts)
-            self.tray.activated.connect(lambda reason:self._open_alerts() if reason==QSystemTrayIcon.ActivationReason.Trigger else None)
+            self.tray.activated.connect(
+                lambda reason: self._restore_window()
+                if reason in (QSystemTrayIcon.ActivationReason.Trigger, QSystemTrayIcon.ActivationReason.DoubleClick)
+                else None
+            )
             self.tray.show()
 
     def _open_alerts(self):
         if not self._closing:
-            self.showNormal();self.raise_();self.activateWindow();self.tabs.setCurrentWidget(self.alerts_page)
+            self._restore_window()
+            if self.feature_model:
+                self.tabs.setCurrentWidget(self.alerts_page)
 
     def _test_notification(self):
         self._notify({'id':'local-test','title':'FlightRadar24 · TEST notification',
@@ -953,6 +986,11 @@ class FlightRadarWindow(QMainWindow):
             running = state in ('starting', 'receiving', 'reconnecting')
             self.start_button.setEnabled(not running and not self._action_pending)
             self.stop_button.setEnabled(running and not self._action_pending)
+            if hasattr(self, '_tray_start_action'):
+                self._tray_start_action.setEnabled(not running and not self._action_pending)
+                self._tray_stop_action.setEnabled(running and not self._action_pending)
+            if self.tray:
+                self.tray.setToolTip(f'FlightRadar24 · {state.capitalize()} · {len(self.rows)} aircraft')
             positioned = sum(r.get('latitude') is not None and r.get('longitude') is not None for r in self.rows)
             station = self._station()
             ranges = [distance_bearing(station, r)[0] for r in self.rows if distance_bearing(station, r)] if station else []

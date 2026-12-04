@@ -7,7 +7,7 @@
   #define SetupOutput "..\work\installer-dist"
 #endif
 #ifndef AppVersion
-  #define AppVersion "0.11.0"
+  #define AppVersion "0.12.0"
 #endif
 #ifndef PublicRelease
   #define PublicRelease 0
@@ -31,6 +31,9 @@ DefaultDirName={code:GetInstallDirectory}
 DefaultGroupName=FlightRadar24
 DisableProgramGroupPage=yes
 UninstallDisplayIcon={app}\FlightRadar24.exe
+#ifdef AppIcon
+SetupIconFile={#AppIcon}
+#endif
 OutputDir={#SetupOutput}
 OutputBaseFilename=FlightRadar24-{#AppVersion}-Windows-x64-Setup
 Compression=lzma2
@@ -61,8 +64,8 @@ Source: "Install-Feeder.ps1"; DestDir: "{app}\setup"; Flags: ignoreversion
 #endif
 
 [Icons]
-Name: "{group}\FlightRadar24"; Filename: "{app}\FlightRadar24.exe"; IconFilename: "{app}\FlightRadar24.exe"; AppUserModelID: "FlightRadar24"; WorkingDir: "{app}"
-Name: "{autodesktop}\FlightRadar24"; Filename: "{app}\FlightRadar24.exe"; IconFilename: "{app}\FlightRadar24.exe"; AppUserModelID: "FlightRadar24"; WorkingDir: "{app}"; Tasks: desktopicon
+Name: "{group}\FlightRadar24"; Filename: "{app}\FlightRadar24.exe"; IconFilename: "{app}\FlightRadar24.exe"; AppUserModelID: "FlightRadar24"; WorkingDir: "{app}"; Check: not IsIsolatedInstall
+Name: "{autodesktop}\FlightRadar24"; Filename: "{app}\FlightRadar24.exe"; IconFilename: "{app}\FlightRadar24.exe"; AppUserModelID: "FlightRadar24"; WorkingDir: "{app}"; Check: ShouldCreateDesktopIcon
 
 [Run]
 Filename: "{app}\FlightRadar24.exe"; Description: "Open FlightRadar24"; Flags: nowait postinstall skipifsilent runasoriginaluser
@@ -75,9 +78,18 @@ var
   FeederSummary: String;
   FeederFailed: Boolean;
 
+procedure SHChangeNotify(wEventId: LongInt; uFlags: Cardinal; dwItem1, dwItem2: LongInt);
+  external 'SHChangeNotify@shell32.dll stdcall';
+
 function IsIsolatedInstall(): Boolean;
 begin
   Result := ExpandConstant('{param:FRWISOLATED|0}') = '1';
+end;
+
+function ShouldCreateDesktopIcon(): Boolean;
+begin
+  Result := (not IsIsolatedInstall) and
+    (WizardIsTaskSelected('desktopicon') or FileExists(ExpandConstant('{autodesktop}\FlightRadar24.lnk')));
 end;
 
 function GetInstallDirectory(Param: String): String;
@@ -102,6 +114,8 @@ var
 begin
   if CurStep <> ssPostInstall then
     Exit;
+  if not IsIsolatedInstall then
+    SHChangeNotify($08000000, $0000, 0, 0);
   if ExpandConstant('{param:FRWUPDATE|0}') = '1' then
   begin
     Log('Application update: USB driver provisioning and optional vendor download skipped.');

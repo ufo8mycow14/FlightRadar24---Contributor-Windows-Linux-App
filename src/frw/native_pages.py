@@ -15,7 +15,7 @@ from pathlib import Path
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QFontDatabase
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout,
+    QApplication, QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout,
     QGroupBox, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
     QPlainTextEdit, QPushButton, QScrollArea, QSpinBox, QTabWidget,
     QVBoxLayout, QWidget,
@@ -123,6 +123,7 @@ class NativePages(QWidget):
         self._protected_buttons = []
         self._import_preview = None
         self._last_logs = None
+        self._log_entries = []
         self._last_signup_text = None
         self._last_monitor = None
         self._current_sample = None
@@ -282,6 +283,7 @@ class NativePages(QWidget):
         self.device_list.setMinimumHeight(90)
         self.device_list.setMaximumHeight(180)
         self.device_list.itemSelectionChanged.connect(self._device_selection)
+        self.device_list.itemDoubleClicked.connect(lambda _item: self._use_device())
         layout.addWidget(self.device_list)
         self.device_note = self._help('Connect the receiver and scan to list available USB devices.')
         layout.addWidget(self.device_note)
@@ -467,8 +469,19 @@ class NativePages(QWidget):
         page = self._page('logs', 'Logs && diagnostics')
         self.follow_logs = QCheckBox('Follow new log entries')
         self.follow_logs.setChecked(True)
+        self.log_source_filter = QComboBox()
+        self.log_source_filter.setAccessibleName('Filter logs by source')
+        for value, label in (('', 'All sources'), ('app', 'App'), ('decoder', 'Decoder'), ('feeder', 'Feeder'), ('fr24feed', 'fr24feed')):
+            self.log_source_filter.addItem(label, value)
+        self.log_source_filter.currentIndexChanged.connect(self._render_logs)
+        self.log_search = QLineEdit()
+        self.log_search.setAccessibleName('Search log messages')
+        self.log_search.setPlaceholderText('Filter logs…')
+        self.log_search.setClearButtonEnabled(True)
+        self.log_search.textChanged.connect(self._render_logs)
         self.log_refresh_button = self._button('Refresh logs', lambda b: self.refresh_logs(b))
-        page.addLayout(self._buttons(self.follow_logs, self.log_refresh_button))
+        self.copy_logs_button = self._button('Copy visible logs', lambda _b: self._copy_logs())
+        page.addLayout(self._buttons(self.follow_logs, self.log_source_filter, self.log_search, self.log_refresh_button, self.copy_logs_button))
         self.log_output = QPlainTextEdit()
         self.log_output.setAccessibleName('Diagnostic log entries')
         self.log_output.setReadOnly(True)
@@ -820,7 +833,11 @@ class NativePages(QWidget):
     def _notify(self, text, error=False):
         self.banner.setText(str(text))
         self.banner.setProperty('error', error)
-        self.banner.setStyleSheet('color: #b42318; padding: 8px;' if error else 'color: #08776a; padding: 8px;')
+        self.banner.setStyleSheet(
+            'color: #ffb2a8; background: #2c161c; border: 1px solid #8a3540; border-radius: 6px; padding: 8px 10px;'
+            if error else
+            'color: #96d8b3; background: #122b29; border: 1px solid #2a6f62; border-radius: 6px; padding: 8px 10px;'
+        )
         self.banner.show()
         self.notice.emit(str(text), error)
 
@@ -1020,6 +1037,37 @@ class NativePages(QWidget):
         except Exception as error:
             done(None, error)
 
+    def _render_logs(self):
+        source = self.log_source_filter.currentData() or ''
+        query = self.log_search.text().strip().casefold()
+        lines = []
+        for entry in self._log_entries:
+            src = str(entry.get('source', ''))
+            if source and src.lower() != source:
+                continue
+            formatted = f"{entry.get('time', '')} [{src}] {entry.get('message', '')}"
+            if query and query not in formatted.casefold():
+                continue
+            lines.append(formatted)
+        if not self._log_entries:
+            text = 'No log events yet.'
+        elif not lines:
+            text = 'No log entries match the current filter.'
+        else:
+            text = '\n'.join(lines)
+        if text == self._last_logs:
+            return
+        scroll = self.log_output.verticalScrollBar()
+        previous = scroll.value()
+        self.log_output.setPlainText(text)
+        scroll.setValue(scroll.maximum() if self.follow_logs.isChecked() else previous)
+        self._last_logs = text
+
+    def _copy_logs(self):
+        text = self.log_output.toPlainText()
+        QApplication.clipboard().setText(text)
+        self._notify('Copied visible log entries to clipboard.')
+
     def refresh_logs(self, button=None):
         if self._logs_pending or self._closed:
             return
@@ -1035,14 +1083,8 @@ class NativePages(QWidget):
             if error is not None:
                 self._notify(str(error), True)
                 return
-            text = '\n'.join(f"{line.get('time', '')} [{line.get('source', '')}] {line.get('message', '')}" for line in value) or 'No log events yet.'
-            if text == self._last_logs:
-                return
-            scroll = self.log_output.verticalScrollBar()
-            previous = scroll.value()
-            self.log_output.setPlainText(text)
-            scroll.setValue(scroll.maximum() if self.follow_logs.isChecked() else previous)
-            self._last_logs = text
+            self._log_entries = list(value or [])
+            self._render_logs()
         try:
             self.invoke('/api/logs', None, done)
         except Exception as error:

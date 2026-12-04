@@ -4,7 +4,8 @@ import json
 from pathlib import Path
 import time
 
-from PySide6.QtCore import QObject, QTimer, Signal, Qt
+from PySide6.QtCore import QObject, QTimer, Signal, Qt, QUrl
+from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (QApplication, QCheckBox, QDialog, QDialogButtonBox,
                               QHBoxLayout, QLabel, QProgressBar, QPushButton, QVBoxLayout)
 
@@ -228,7 +229,10 @@ class UpdateDialog(QDialog):
         self.install_button.clicked.connect(self._install)
         self.postpone_button = QPushButton('Postpone this version')
         self.postpone_button.clicked.connect(manager.postpone)
-        for button in (self.save,self.check,self.install_button,self.postpone_button):
+        self.notes_button = QPushButton('Release notes…')
+        self.notes_button.setToolTip('Open this release page on GitHub in your browser')
+        self.notes_button.clicked.connect(self._open_release_notes)
+        for button in (self.save,self.check,self.install_button,self.postpone_button,self.notes_button):
             buttons.addWidget(button)
         layout.addLayout(buttons)
         close = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
@@ -252,6 +256,10 @@ class UpdateDialog(QDialog):
             self.accept()
         self.manager.install()
 
+    def _open_release_notes(self):
+        if self.manager.release and self.manager.release.page:
+            QDesktopServices.openUrl(QUrl(self.manager.release.page))
+
     def refresh(self):
         manager = self.manager
         self.status.setText(manager.status)
@@ -260,3 +268,4 @@ class UpdateDialog(QDialog):
         self.install_button.setText('Install and restart' if manager.installer else 'Download update')
         self.install_button.setEnabled(manager.supported and manager.release is not None and not manager.busy)
         self.postpone_button.setEnabled(manager.release is not None)
+        self.notes_button.setEnabled(manager.release is not None)

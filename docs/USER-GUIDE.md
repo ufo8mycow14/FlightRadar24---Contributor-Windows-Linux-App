@@ -1,6 +1,6 @@
 # FlightRadar24 user guide
 
-Version 0.11.0 · Kieran O'Rourke
+Version 0.12.0 · Kieran O'Rourke
 
 All example aircraft, coordinates and delivery addresses are dummy data. Practice never changes your live profile.
 
@@ -165,13 +165,13 @@ Airspace is a near-full-screen worldwide map. Reception and sharing status run a
 
 1. Drag the map to pan. Double-click to zoom in one level around that point; use the +/− overlay buttons or wheel to adjust further.
 2. Select an aircraft marker or list row and its live details pop up in a compact floating box at the left (covering the map there on narrow windows); close it with its × button. Double-click a row to centre that aircraft.
-3. Use the antenna button (◎) to return to your receiver location, or the fit button (⛶) to include current received positions.
+3. Use the antenna reticle button (or press Home on the map) to return to your receiver location, or the fit button (or press 0) to frame current received positions.
 4. Collapse the bottom aircraft box to a slim bar with its ▾ button (or View → Aircraft list) whenever you want the map completely clear; it reopens the same way.
 5. Open Filters to limit displayed traffic. Clear filters to restore all received aircraft.
 6. Use Find (Ctrl+F) to jump to a callsign or ICAO address without changing your saved filters. Click a column heading to sort the list; aircraft missing that value stay at the bottom.
-7. Distance, bearing and the dotted rings are measured from your antenna latitude/longitude; rings step every 50 nautical miles (or kilometres in metric display). Leave the station position unset and those stay blank rather than guessing.
+7. Distance, bearing, the map scale bar and the dotted rings follow your chosen display units (nautical miles in aviation display, or kilometres/metres in metric display); rings step every 50 units from your antenna latitude/longitude. Leave the station position unset and station rings/distances stay blank rather than guessing.
 8. An aircraft broadcasting an emergency squawk (7500, 7600 or 7700) or transponder emergency state flashes red on the map with a pulsing ring, and its list row is red. Display & units can switch the flashing off for a steady red marker. It is shown as received and is not independently verified.
-9. Window size and layout are remembered for next time. Close the details panel to regain space.
+9. Window size and layout are remembered for next time. Close the details panel to regain space. The system tray icon shows live receiver status on hover, brings the window forward on click, and provides quick Start/Stop receiver and navigation actions on right-click.
 
 ### Identify aircraft silhouettes
 
@@ -639,7 +639,7 @@ Logs & diagnostics shows receiver/controller messages and can export a redacted 
 1. Note what you were trying to do, the exact visible error and steps that reproduce it.
 2. Choose Support → Copy support report template. It prefills app version, operating-system family and architecture without your hostname, profile paths, location or credentials.
 3. Paste the template into your editor and complete the description. Review any screenshot or attachment for private data.
-4. If needed, export diagnostics from Logs & diagnostics and inspect the ZIP before sharing. The support menu can copy the GitHub Issues address for you to visit separately.
+4. Filter session logs by source (App, Decoder, Feeder, fr24feed) or keyword, or use Copy visible logs to copy redacted entries while troubleshooting. If needed, export diagnostics from Logs & diagnostics and inspect the ZIP before sharing. The support menu can copy the GitHub Issues address for you to visit separately.
 
 ### What diagnostics excludes
 
@@ -734,7 +734,7 @@ Check for a new Windows release, install it manually or opt into automatic insta
 
 1. Open Support → Software updates, or click Updates in the bottom bar. Check now looks for the latest published stable release in the project’s GitHub repository. A raw source commit without a published installer is not an application update.
 2. Automatic checking is on by default in the packaged Windows application. Checks run every 12 hours while the program is open, with an overdue check shortly after startup. No service or scheduled task runs when the program is closed. You can disable these checks.
-3. Automatic installation is off by default. Select Automatically download and install updates and Save preferences to enable it. Otherwise choose Download update, then Install and restart.
+3. Automatic installation is off by default. Select Automatically download and install updates and Save preferences to enable it. Otherwise choose Download update, then Install and restart. Choose Release notes… to open the GitHub release page before installing.
 4. Automatic mode provides a 60-second countdown in the bottom status bar. Open Updates and choose Postpone this version to keep using it until you install manually. Settings edits and active dialogs defer an automatic restart. Save pending changes before installing.
 
 ### What installation does

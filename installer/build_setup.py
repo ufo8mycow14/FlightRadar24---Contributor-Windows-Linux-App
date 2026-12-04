@@ -56,6 +56,7 @@ def main():
     parser.add_argument('--output', type=Path, default=ROOT/'work/installer-dist')
     parser.add_argument('--iscc', type=Path, required=True, help='Inno Setup 6 compiler executable')
     parser.add_argument('--version', default=__version__)
+    parser.add_argument('--icon', type=Path, help='Optional Windows .ico file to embed as SetupIconFile')
     parser.add_argument('--public-release', action='store_true',
                         help='Exclude the proprietary feeder; offer a verified vendor download during setup')
     args = parser.parse_args()
@@ -78,6 +79,8 @@ def main():
     output.mkdir(parents=True, exist_ok=True)
     command = [str(args.iscc.resolve()), '/DAppSource='+str(package), '/DSetupOutput='+str(output),
                '/DAppVersion='+args.version, str(ROOT/'installer/FlightRadar24.iss')]
+    if args.icon:
+        command.insert(-1, '/DAppIcon='+str(args.icon.resolve()))
     if args.public_release:
         command.insert(-1, '/DPublicRelease=1')
     compiled = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,

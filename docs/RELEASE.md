@@ -1,12 +1,12 @@
 # Windows download and source files
 
-[Download the latest verified Windows x64 installer, version 0.11.0](https://github.com/ufo8mycow14/FlightRadar24---Contributor-Windows-Linux-App/releases/download/v0.11.0/FlightRadar24-0.11.0-Windows-x64-Setup.exe)
+[Download the latest verified Windows x64 installer, version 0.12.0](https://github.com/ufo8mycow14/FlightRadar24---Contributor-Windows-Linux-App/releases/download/v0.12.0/FlightRadar24-0.12.0-Windows-x64-Setup.exe)
 
-This published installer is version 0.11.0. It includes the native Flightradar24 API live map overlay and on-demand endpoint browser (with one-click map viewport bounds and in-memory response search), Pi24 profile configuration and key-free export, display-source filtering, local aircraft summary copy, accessibility/contrast improvements, and startup/table/search performance optimisations. The app is a native Windows desktop application. It needs no Python installation, browser, Raspberry Pi or Linux virtual machine. Linux remains a source/build target awaiting native verification; macOS is deferred.
+This published installer is version 0.12.0. It fixes Windows taskbar/Start menu shortcut icon preservation across isolated runs and upgrades (with shell icon-cache refresh and installer icon embedding), adds an interactive system tray quick menu, adds source filtering/search/copy in Logs & diagnostics, aligns the Airspace map scale bar with aviation NM / metric units with crisp vector map controls and `Home`/`0` shortcuts, fixes dark-theme settings notification contrast, improves headless Web UI CSV/log handling, and accelerates conflict evaluation, map painting and SQLite history batching. The app is a native Windows desktop application. It needs no Python installation, browser, Raspberry Pi or Linux virtual machine. Linux remains a source/build target awaiting native verification; macOS is deferred.
 
 ## Install and start
 
-1. Download `FlightRadar24-0.11.0-Windows-x64-Setup.exe` from [Releases](https://github.com/ufo8mycow14/FlightRadar24---Contributor-Windows-Linux-App/releases/tag/v0.11.0).
+1. Download `FlightRadar24-0.12.0-Windows-x64-Setup.exe` from [Releases](https://github.com/ufo8mycow14/FlightRadar24---Contributor-Windows-Linux-App/releases/tag/v0.12.0).
 2. Run setup. The app and supported USB driver components are included. An existing healthy WinUSB binding is preserved. Windows elevation and driver-signature checks still apply.
 3. If you want to send received aircraft to Flightradar24, select **Install optional Flightradar24 sharing**. Setup downloads its unchanged component from `repo-feed.flightradar24.com` over HTTPS and checks both the archive and executable against pinned SHA-256 values. This step needs internet access and Windows `tar.exe` (included with Windows 10 version 1803 and later).
 4. Open **FlightRadar24** from the Start menu. Configure your source and actual antenna location in **Receiver settings**, save, then start reception. F1 opens the offline guide.
@@ -20,10 +20,10 @@ The installer is unsigned. Check the file name, download location and published 
 
 | File | Purpose |
 | --- | --- |
-| `FlightRadar24-0.11.0-Windows-x64-Setup.exe` | App, receiver runtime, notices and offline driver setup, with optional vendor sharing download. |
-| `FlightRadar24-0.11.0-source.zip` | Project source, tests, installer source, current native patches and build instructions as of that release. |
-| `FlightRadar24-0.11.0-corresponding-source.zip` | Exact dependency source archives, the app source ZIP, helper source/overlays, notices and source index. |
-| `FlightRadar24-0.11.0-Windows-x64-Portable.zip` | Extract-and-run receiver; USB drivers and optional sharing require the installer. |
+| `FlightRadar24-0.12.0-Windows-x64-Setup.exe` | App, receiver runtime, notices and offline driver setup, with optional vendor sharing download. |
+| `FlightRadar24-0.12.0-source.zip` | Project source, tests, installer source, current native patches and build instructions as of that release. |
+| `FlightRadar24-0.12.0-corresponding-source.zip` | Exact dependency source archives, the app source ZIP, helper source/overlays, notices and source index. |
+| `FlightRadar24-0.12.0-Windows-x64-Portable.zip` | Extract-and-run receiver; USB drivers and optional sharing require the installer. |
 | `SHA256SUMS.txt` | SHA-256 digests for the four release files. |
 
 All source downloads are available at no charge from the same release page. Sources and binaries retain their own licences. The source archive contains the upstream decoder plus the current Windows patch, Blink plus its current Windows patch, terminal-supervisor/guest-helper source, complete libwdi source/overlays, Cygwin, GCC runtime source package, pyModeS, pyserial, PyInstaller, PySide/Shiboken, QtBase, QtSvg and QtImageFormats. The selected Qt libraries/plugins remain separate replaceable DLLs; the package does not use Qt WebEngine.
