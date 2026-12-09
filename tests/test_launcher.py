@@ -55,6 +55,9 @@ class LauncherTests(unittest.TestCase):
                 state['calls'].append('signup.stop')
 
         class Receiver:
+            def close_api_data(self):
+                pass
+
             def __init__(self, settings, bundle):
                 state['calls'].append('receiver')
                 assert state['owned'], 'profile lock must precede receiver creation'
@@ -66,6 +69,9 @@ class LauncherTests(unittest.TestCase):
 
             def stop(self):
                 state['calls'].append('receiver.stop')
+
+            def stop_radio_sources(self):
+                state['calls'].append('radio_sources.stop')
 
         desktop = types.ModuleType('frw.desktop')
 
@@ -132,6 +138,7 @@ class LauncherTests(unittest.TestCase):
         self.assertLess(state['calls'].index('acquire'), state['calls'].index('receiver'))
         self.assertIn('desktop', state['calls'])
         self.assertIn('receiver.stop', state['calls'])
+        self.assertIn('radio_sources.stop', state['calls'])
         self.assertIn('instance.close', state['calls'])
 
     def test_start_receiver_is_one_launch_only_and_preserves_saved_preference(self):

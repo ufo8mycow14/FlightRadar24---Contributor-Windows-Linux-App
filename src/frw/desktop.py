@@ -1,7 +1,9 @@
 """Native Qt desktop. No web engine, browser process, or HTTP transport."""
 from __future__ import annotations
 import csv
+import json
 import math
+import re
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -10,10 +12,11 @@ from PySide6.QtGui import QAction, QIcon, QPixmap, QPainter, QColor, QFont, QBru
 from PySide6.QtCore import QPointF
 from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout,
     QHBoxLayout, QLabel, QPushButton, QSplitter, QTableWidget, QTableWidgetItem, QLineEdit, QFrame, QSizePolicy,
-    QAbstractItemView, QHeaderView, QDockWidget, QTabWidget, QFileDialog, QToolBar, QComboBox, QDialog, QSystemTrayIcon, QMenu)
+    QAbstractItemView, QHeaderView, QDockWidget, QTabWidget, QFileDialog, QToolBar, QComboBox, QCheckBox, QDialog, QSystemTrayIcon, QMenu)
 from .control import Controller
 from .native_map import NativeMap, NativeAircraftDetails
 from .native_pages import NativePages
+from .native_receiver_tools import ReceiverViewsDialog
 from .features import FEATURE_DEFAULT, matches
 from .conflicts import evaluate_conflicts
 from .display import (DISPLAY_DEFAULT, bearing_suffix, display_bearing, distance_bearing, emergency_text, format_altitude,
@@ -23,12 +26,19 @@ from .native_symbols import AircraftSymbolGuide
 from .native_updates import UpdateManager, UpdateDialog
 from .fr24_api import Fr24Overlay
 from .fr24_display import merge_display_rows
+from .radarcape_display import merge_radarcape_display_rows
 from .native_fr24 import Fr24Dialog
 from .native_fr24_catalog import Fr24CatalogDialog
+from .native_airframes import AirframesDialog
+from .native_api_data import ApiDataDialog
 from .waypoints import WaypointStore
 from .native_waypoints import WaypointDialog
+from .airport_paths import (WIND_DIRECTIONS, airport_runways, nearest_bundled_airports,
+    runways_for_wind, track_matches_filter)
+from .native_weather import WeatherCard
 from .app_icon import create_app_icon
-from .native_features import FeatureModel, FilterDialog, StatisticsPage, AlertsPage, FeaturePreferences, describe
+from .native_features import (FeatureModel, FilterDialog, StatisticsPage, AlertsPage, FeaturePreferences,
+    AirportDialog, describe)
 from .native_support import HelpDialog, PracticeDialog, AboutDialog
 from .support import support_summary
 from . import PROJECT_URL, __version__
@@ -48,6 +58,10 @@ class Dispatcher(QObject):
         self.controller = controller
         self.pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix='desktop')
         self.mutations = ThreadPoolExecutor(max_workers=1, thread_name_prefix='operations')
+        self.lookups = ThreadPoolExecutor(max_workers=2, thread_name_prefix='aircraft-enrichment')
+        self.photos = ThreadPoolExecutor(max_workers=2, thread_name_prefix='aircraft-photo')
+        self.pending_photo = None
+        self.pending_enrichment = None
         self.closed = False
         self.completed.connect(self._deliver)
 
@@ -63,7 +77,29 @@ class Dispatcher(QObject):
             except Exception as exc:
                 value, error = None, exc
             self.completed.emit(callback, value, error)
-        (self.pool if data is None else self.mutations).submit(run)
+        if data is not None and path.startswith('/api/aircraft/') and path.endswith('/photo'):
+            # Rapid selection changes must leave receiver status and flight details responsive.
+            self.cancel_queued_photo()
+            self.pending_photo = self.photos.submit(run)
+        elif data is not None and path.startswith('/api/aircraft/') and path.endswith('/enrichment'):
+            self.cancel_queued_enrichment()
+            self.pending_enrichment = self.lookups.submit(run)
+        elif data is not None and path == '/api/airframes/query':
+            self.lookups.submit(run)
+        elif data is not None and path == '/api/api-data/refresh':
+            self.lookups.submit(run)
+        else:
+            (self.pool if data is None else self.mutations).submit(run)
+
+    def cancel_queued_photo(self):
+        if self.pending_photo is not None:
+            self.pending_photo.cancel()
+            self.pending_photo = None
+
+    def cancel_queued_enrichment(self):
+        if self.pending_enrichment is not None:
+            self.pending_enrichment.cancel()
+            self.pending_enrichment = None
 
     def _deliver(self, callback, value, error):
         if callback is not None:
@@ -73,6 +109,8 @@ class Dispatcher(QObject):
         self.closed = True
         self.pool.shutdown(wait=False, cancel_futures=True)
         self.mutations.shutdown(wait=False, cancel_futures=True)
+        self.lookups.shutdown(wait=False, cancel_futures=True)
+        self.photos.shutdown(wait=False, cancel_futures=True)
 
 
 def _control_icon(kind):
@@ -122,6 +160,23 @@ class AircraftWindow(QMainWindow):
         self.dockRequested.emit()
 
 
+class AircraftDetailsWindow(QMainWindow):
+    """Host the selected-aircraft panel on another screen without copying it."""
+    dockRequested = Signal()
+
+    def __init__(self, parent):
+        super().__init__(parent, Qt.WindowType.Window)
+        self.setWindowTitle('Aircraft details — FlightRadar24')
+        self.setWindowIcon(parent.windowIcon())
+        self.setMinimumSize(600, 440)
+        self.resize(760, 760)
+        self.setAccessibleName('Detached aircraft details')
+
+    def closeEvent(self, event):
+        event.ignore()
+        self.dockRequested.emit()
+
+
 class FlightRadarWindow(QMainWindow):
     def __init__(self, receiver, instance=None):
         super().__init__()
@@ -131,8 +186,15 @@ class FlightRadarWindow(QMainWindow):
         self.fr24_overlay = Fr24Overlay(receiver.settings.directory)
         self._browsing_api = False
         self._merged_rows = None
+        self._radarcape_rows = []
         self.conflicts = {'alerts': {}, 'assessed': 0, 'unassessed': 0, 'pairs': 0}
         self._poll_pending = self._detail_pending = self._action_pending = False
+        self._enrichment_pending = False
+        self._api_details_active = False
+        self._enrichment_generation = 0
+        self._enrichment_icao = ''
+        self._enrichment_revision = None
+        self._enrichment_requested_icao = ''
         self._refresh_after_action = False
         self._details_width_set = False
         self._closing = self._can_close = False
@@ -142,7 +204,19 @@ class FlightRadarWindow(QMainWindow):
         self._sort_key = None
         self._sort_reverse = False
         self.aircraft_window = None
+        self.aircraft_details_window = None
+        self._details_detached_preference = False
+        self.receiver_views = None
+        self.airframes_dialog = None
+        self.api_data_dialog = None
         self._ui_settings = self._open_ui_settings(receiver.settings.directory)
+        self._airport_paths_file = Path(receiver.settings.directory) / 'airport-paths-ui.json'
+        self._airport_path_states: dict[str, dict] = {}
+        self._airport_path_data: dict[str, dict] = {}
+        self._airport_path_inflight: set[str] = set()
+        self._selected_path_airport = ''
+        self._paths_hours = 168
+        self._load_airport_path_state()
         self._seen_alerts = set()
         self._notification_events = {}
         self.tray = None
@@ -157,6 +231,8 @@ class FlightRadarWindow(QMainWindow):
         self.resize(1440, 960)
         self.setMinimumSize(920, 650)
         self._build()
+        self._sync_airports_context()
+        self._sync_display_controls()
         self._build_notifications()
         self.waypoint_store = WaypointStore(receiver.settings.directory)
         self.map.set_waypoint_catalog(self.waypoint_store.catalog())
@@ -252,8 +328,8 @@ class FlightRadarWindow(QMainWindow):
         find_label.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Preferred)
         header.addWidget(find_label)
         self.search_box = QLineEdit()
-        self.search_box.setPlaceholderText('Find callsign or ICAO…  (Ctrl+F)')
-        self.search_box.setAccessibleName('Find aircraft by callsign or ICAO address')
+        self.search_box.setPlaceholderText('Callsign, ICAO, registration, type or squawk…  (Ctrl+F)')
+        self.search_box.setAccessibleName('Find aircraft by callsign, ICAO address, registration, type or squawk')
         self.search_box.setClearButtonEnabled(True)
         self.search_box.setMaximumWidth(520)
         self.search_box.textChanged.connect(self._search_changed)
@@ -273,11 +349,11 @@ class FlightRadarWindow(QMainWindow):
         self._detach_button.setToolTip('Open the live Aircraft table in a separate window for another monitor')
         self._detach_button.clicked.connect(self._toggle_detached_list)
         header.addWidget(self._detach_button)
-        self._collapse_button = QPushButton('▾')
-        self._collapse_button.setAccessibleName('Collapse aircraft list')
-        self._collapse_button.setToolTip('Collapse the aircraft list to give the map more room')
+        self._collapse_button = QPushButton('×')
+        self._collapse_button.setAccessibleName('Hide aircraft list')
+        self._collapse_button.setToolTip('Hide the aircraft list (enable again with the LIST button on the right)')
         self._collapse_button.setFixedWidth(30)
-        self._collapse_button.clicked.connect(self._toggle_list_panel)
+        self._collapse_button.clicked.connect(lambda: self._set_list_collapsed(True))
         header.addWidget(self._collapse_button)
         panel_layout.addLayout(header)
         find_shortcut = QShortcut(QKeySequence.StandardKey.Find, self)
@@ -309,10 +385,11 @@ class FlightRadarWindow(QMainWindow):
             self.filter_status.setWordWrap(True)
             controls.addWidget(self.filter_status, 2)
             body.addLayout(controls)
-        self.table = QTableWidget(0, 11)
+        self.table = QTableWidget(0, 13)
         self.table.setAccessibleName('Visible aircraft table')
-        self._table_columns = ['callsign', 'icao', 'altitude', 'groundspeed', 'track',
-                               'vertical_rate', 'squawk', 'distance', 'bearing', 'seen', 'position']
+        self._table_columns = ['callsign', 'icao', 'registration', 'type', 'altitude',
+                               'groundspeed', 'track', 'vertical_rate', 'squawk',
+                               'distance', 'bearing', 'seen', 'position']
         self._update_table_headers()
         self.table.horizontalHeader().setSortIndicatorShown(True)
         self.table.horizontalHeader().sectionClicked.connect(self._sort_by_column)
@@ -324,15 +401,22 @@ class FlightRadarWindow(QMainWindow):
         header_view = self.table.horizontalHeader()
         header_view.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
         header_view.setStretchLastSection(True)
-        for column, width in enumerate((96, 72, 132, 80, 58, 112, 68, 96, 70, 58, 92)):
+        for column, width in enumerate((96, 72, 110, 76, 132, 80, 58, 112, 68, 96, 70, 58, 92)):
             self.table.setColumnWidth(column, width)
         self.table.itemSelectionChanged.connect(self._table_selected)
         self.table.itemDoubleClicked.connect(lambda item: self.map.focus_aircraft(self.selected))
         self.table.itemActivated.connect(lambda item: self.map.focus_aircraft(self.selected))
         body.addWidget(self.table, 1)
         panel_layout.addWidget(self._list_body, 1)
-        self._list_collapsed = False
+        self._list_collapsed = True
         self.map.add_overlay(self.list_panel, 'bottom-full')
+        self.list_panel.hide()
+        self.map.list_button.setChecked(False)
+        self._build_airport_paths_panel()
+        self.weather_card = WeatherCard()
+        self.weather_card.closeRequested.connect(lambda: self._toggle_weather_card(False))
+        self.weather_card.windFlowRequested.connect(self._apply_weather_wind_flow)
+        self.map.add_overlay(self.weather_card, 'weather-bottom-right')
         # Transient notices appear as a small chip over the top of the map;
         # persistent reception/sharing status is in the top bar (above).
         self.message = QLabel('')
@@ -358,6 +442,8 @@ class FlightRadarWindow(QMainWindow):
             self.pages.pages['features']=self.feature_preferences
             self.pages.tabs.addTab(self.feature_preferences,'Storage && alerts')
         self.details = NativeAircraftDetails()
+        self.details.set_layout_settings(self._ui_settings)
+        self.details.airframesLookupRequested.connect(self._request_aircraft_enrichment)
         self.details_panel = QFrame()
         self.details_panel.setObjectName('overlayPanel')
         self.details_panel.setFixedWidth(392)
@@ -373,7 +459,10 @@ class FlightRadarWindow(QMainWindow):
         details_layout.addWidget(self.details)
         self.map.add_overlay(self.details_panel, 'details-left')
         self.details_panel.hide()
+        self.details.requestDetach.connect(self._toggle_detached_details)
         self.details.closed.connect(self.clear_selection)
+        self.details.photoRequested.connect(self._load_aircraft_photo)
+        self.details.photoProviderRequested.connect(self._load_aircraft_photo_provider)
         menu = self.menuBar().addMenu('&File')
         for title, callback, shortcut in [
             ('Export aircraft CSV…', self.export_aircraft, 'Ctrl+E'),
@@ -388,12 +477,18 @@ class FlightRadarWindow(QMainWindow):
             if title.startswith('Export'):
                 self._export_action = action
         menu = self.menuBar().addMenu('&View')
-        for title, name in [('Receiver', 'receiver'), ('Data settings', 'settings'), ('Flightradar24 sharing', 'sharing')]:
+        for index, title in enumerate(ReceiverViewsDialog.TITLES):
+            menu.addAction(title, lambda checked=False, i=index: self._open_receiver_view(i))
+        menu.addSeparator()
+        for title, name in [('Receiver', 'receiver'), ('Data settings', 'settings'), ('Flightradar24 sharing', 'sharing'),
+                            ('Plane Finder sharing', 'planefinder')]:
             action = QAction(title, self)
             action.triggered.connect(lambda checked=False, page=name: self.show_page(page))
             menu.addAction(action)
         menu.addAction('Flightradar24 API settings…', self.open_api_settings)
         menu.addAction('Browse Flightradar24 API data…', self.open_api_catalog)
+        menu.addAction('Airframes and radio sources…', self.open_airframes_settings)
+        menu.addAction('API Data…', self.open_api_data)
         if self.feature_model:
             action = QAction('Map labels & conflict display…', self)
             action.triggered.connect(lambda: self.show_page('features'))
@@ -401,6 +496,18 @@ class FlightRadarWindow(QMainWindow):
         action = QAction('Aircraft symbol guide…', self)
         action.triggered.connect(lambda: AircraftSymbolGuide(self).exec())
         menu.addAction(action)
+        self._map_style_action = QAction('Aerial (Satellite) map layer', self, checkable=True)
+        self._map_style_action.triggered.connect(lambda checked: self._set_map_style('aerial' if checked else 'road'))
+        menu.addAction(self._map_style_action)
+        self.map.mapStyleToggled.connect(self._set_map_style)
+        self._paths_action = QAction('Airport flight paths', self, checkable=True)
+        self._paths_action.triggered.connect(self._toggle_airport_paths)
+        menu.addAction(self._paths_action)
+        self.map.airportPathsToggled.connect(self._toggle_airport_paths)
+        self._weather_action = QAction('Weather card', self, checkable=True, checked=True)
+        self._weather_action.triggered.connect(self._toggle_weather_card)
+        menu.addAction(self._weather_action)
+        self.map.weatherToggled.connect(self._toggle_weather_card)
         self._waypoints_action = QAction('Aviation waypoints', self, checkable=True)
         self._waypoints_action.triggered.connect(self._toggle_waypoints)
         menu.addAction(self._waypoints_action)
@@ -409,9 +516,10 @@ class FlightRadarWindow(QMainWindow):
         action.triggered.connect(self.open_waypoint_data)
         menu.addAction(action)
         menu.addSeparator()
-        self._table_action = QAction('Aircraft list', self, checkable=True, checked=True)
+        self._table_action = QAction('Aircraft list', self, checkable=True, checked=False)
         self._table_action.triggered.connect(lambda checked: self._set_list_collapsed(not checked))
         menu.addAction(self._table_action)
+        self.map.aircraftListToggled.connect(lambda checked: self._set_list_collapsed(not checked))
         self._detach_action = QAction('Detach Aircraft table', self, checkable=True)
         self._detach_action.triggered.connect(self._set_list_detached)
         menu.addAction(self._detach_action)
@@ -457,6 +565,8 @@ class FlightRadarWindow(QMainWindow):
             support_menu.addAction(action)
         self._restore_ui_state()
         QApplication.instance().screenRemoved.connect(self._screen_removed)
+        for screen in QApplication.screens():
+            screen.availableGeometryChanged.connect(self._details_screen_geometry_changed)
 
     @staticmethod
     def _open_ui_settings(directory):
@@ -576,6 +686,92 @@ class FlightRadarWindow(QMainWindow):
         # A changed monitor arrangement must not leave the table inaccessible.
         if self.aircraft_window is not None:
             self._set_list_detached(False)
+        window = self.aircraft_details_window
+        if window is not None and (window.screen() is screen or
+                                   self._ui_settings.value('details/detachedScreen', '') == screen.name()):
+            fallback = QApplication.primaryScreen()
+            if fallback is None:
+                self._set_details_detached(False)
+            else:
+                self._move_details_to_screen(fallback)
+
+    def _toggle_detached_details(self):
+        self._set_details_detached(self.aircraft_details_window is None)
+
+    def _set_details_detached(self, detached):
+        if self._closing or bool(detached) == (self.aircraft_details_window is not None):
+            return
+        if detached:
+            self.map.remove_overlay(self.details_panel)
+            self.details_panel.setMinimumWidth(600)
+            self.details_panel.setMaximumWidth(16777215)
+            self.details_panel._overlay_height = None
+            window = self.aircraft_details_window = AircraftDetailsWindow(self)
+            window.setCentralWidget(self.details_panel)
+            window.dockRequested.connect(lambda: self._set_details_detached(False))
+            geometry = self._ui_settings.value('details/detachedGeometry')
+            if geometry:
+                window.restoreGeometry(geometry)
+            window.show()
+            self._fit_details_window(window, self._saved_details_screen())
+            self.details.set_detached(True)
+        else:
+            window = self.aircraft_details_window
+            panel_was_visible = not self.details_panel.isHidden()
+            self._save_details_geometry()
+            window.takeCentralWidget()
+            self.aircraft_details_window = None
+            self.details_panel.setMinimumWidth(0)
+            self.details_panel.setMaximumWidth(16777215)
+            self.details_panel.setFixedWidth(392)
+            self.details_panel._overlay_height = 540
+            self.map.add_overlay(self.details_panel, 'details-left')
+            if not panel_was_visible:
+                self.details_panel.hide()
+            window.hide()
+            window.deleteLater()
+            self.details.set_detached(False)
+        self._details_detached_preference = bool(detached)
+        self._ui_settings.setValue('details/detached', self._details_detached_preference)
+        self._ui_settings.sync()
+
+    def _saved_details_screen(self):
+        name = self._ui_settings.value('details/detachedScreen', '')
+        return next((screen for screen in QApplication.screens() if screen.name() == name),
+                    QApplication.primaryScreen())
+
+    @staticmethod
+    def _fit_details_window(window, screen):
+        if screen is None:
+            return
+        area = screen.availableGeometry()
+        width = min(max(window.width(), min(600, area.width())), area.width())
+        height = min(max(window.height(), min(440, area.height())), area.height())
+        geometry = window.frameGeometry()
+        left = max(area.left(), min(geometry.left(), area.right() - width + 1))
+        top = max(area.top(), min(geometry.top(), area.bottom() - height + 1))
+        window.resize(width, height)
+        window.move(left, top)
+
+    def _save_details_geometry(self):
+        window = self.aircraft_details_window
+        if window is not None:
+            self._ui_settings.setValue('details/detachedGeometry', window.saveGeometry())
+            self._ui_settings.setValue('details/detachedScreen', window.screen().name())
+
+    def _move_details_to_screen(self, screen):
+        window = self.aircraft_details_window
+        if window is None or screen not in QApplication.screens():
+            return
+        if window.windowHandle() is not None:
+            window.windowHandle().setScreen(screen)
+        self._fit_details_window(window, screen)
+        window.show()
+
+    def _details_screen_geometry_changed(self, _geometry):
+        window = self.aircraft_details_window
+        if window is not None:
+            self._fit_details_window(window, window.screen())
 
     def _find_aircraft(self):
         if self.aircraft_window is not None:
@@ -633,15 +829,17 @@ class FlightRadarWindow(QMainWindow):
         if self.aircraft_window is not None:
             self._find_aircraft()
             self._table_action.setChecked(True)
+            self.map.list_button.setChecked(True)
             return
         self._list_collapsed = bool(collapsed)
+        self.list_panel._overlay_height = 280
         self._list_body.setVisible(not collapsed)
-        self.list_panel._overlay_height = 42 if collapsed else 280
-        self._collapse_button.setText('▴' if collapsed else '▾')
-        self._collapse_button.setAccessibleName('Expand aircraft list' if collapsed else 'Collapse aircraft list')
+        self.list_panel.setVisible(not collapsed)
         if hasattr(self, '_table_action'):
             self._table_action.setChecked(not collapsed)
-        self.map.refresh_overlays()
+        if hasattr(self, 'map'):
+            self.map.list_button.setChecked(not collapsed)
+            self.map.refresh_overlays()
 
     def _toggle_list_panel(self):
         self._set_list_collapsed(not self._list_collapsed)
@@ -673,10 +871,12 @@ class FlightRadarWindow(QMainWindow):
     def _update_table_headers(self):
         metric = self._display()['units'] == 'metric'
         self.table.setHorizontalHeaderLabels([
-            'Callsign', 'ICAO', 'Altitude (m)' if metric else 'Altitude (ft · FL)',
+            'Callsign', 'ICAO', 'Registration', 'Aircraft type',
+            'Altitude (m)' if metric else 'Altitude (ft · FL)',
             'Speed (km/h)' if metric else 'Speed (kt)', 'Track',
             'V/S (m/s)' if metric else 'V/S (ft/min)', 'Squawk',
-            'Distance (km)' if metric else 'Distance (NM)', 'Bearing ' + bearing_suffix(self._display()), 'Seen', 'Position'])
+            'Distance (km)' if metric else 'Distance (NM)',
+            'Bearing ' + bearing_suffix(self._display()), 'Seen', 'Position'])
 
     def _restore_ui_state(self):
         try:
@@ -686,12 +886,14 @@ class FlightRadarWindow(QMainWindow):
             state = self._ui_settings.value('window/state')
             if state:
                 self.restoreState(state)
-            if str(self._ui_settings.value('airspace/listCollapsed', 'false')).lower() == 'true':
-                self._set_list_collapsed(True)
+            # Keep the docked bottom aircraft list hidden on launch; enable via LIST on the right.
+            self._set_list_collapsed(True)
             saved_screen = self._ui_settings.value('airspace/detachedScreen', '')
             screen_available = not saved_screen or saved_screen in {s.name() for s in QApplication.screens()}
             if screen_available and str(self._ui_settings.value('airspace/listDetached', 'false')).lower() == 'true':
                 self._set_list_detached(True)
+            self._details_detached_preference = str(
+                self._ui_settings.value('details/detached', 'false')).lower() == 'true'
             self._fullscreen_action.setChecked(self.isFullScreen())
         except Exception:
             pass  # a corrupt UI preference must never block startup
@@ -703,6 +905,8 @@ class FlightRadarWindow(QMainWindow):
             self._ui_settings.setValue('airspace/listCollapsed', bool(self._list_collapsed))
             self._ui_settings.setValue('airspace/listDetached', self.aircraft_window is not None)
             self._save_aircraft_geometry()
+            self._ui_settings.setValue('details/detached', self._details_detached_preference)
+            self._save_details_geometry()
             self._ui_settings.sync()
         except Exception:
             pass
@@ -717,13 +921,559 @@ class FlightRadarWindow(QMainWindow):
         for preset in config['presets']:
             self.preset_combo.addItem(preset['name'],preset['filter'])
         self.preset_combo.blockSignals(False)
-        self.map.set_display(self._display())
-        self._waypoints_action.setChecked(self._display()['aviation_waypoints'])
-        self._follow_action.setChecked(self._display()['follow_selected'])
+        self._sync_airports_context()
+        self._sync_display_controls()
         self._update_table_headers()
         if self.selected and self.selected not in {r['icao'] for r in self.visible_rows()}:
             self.clear_selection()
         self._update_positions();self._update_table()
+
+    def _sync_display_controls(self):
+        display = self._display()
+        self.map.set_display(display)
+        self._map_style_action.setChecked(display.get('map_style', 'road') == 'aerial')
+        paths_on = bool(display.get('airport_paths', False))
+        self._paths_action.setChecked(paths_on)
+        self.paths_panel.setVisible(paths_on)
+        weather_on = bool(display.get('weather_card', True))
+        self._weather_action.setChecked(weather_on)
+        self.weather_card.set_units(display.get('units', 'aviation'))
+        self.weather_card.set_playback(self.config.get('receiver') == 'iq-file')
+        self.weather_card.setVisible(weather_on)
+        self._waypoints_action.setChecked(bool(display.get('aviation_waypoints', False)))
+        self._follow_action.setChecked(bool(display.get('follow_selected', False)))
+        if paths_on:
+            self._ensure_default_airport_enabled()
+            self._fetch_enabled_airport_paths(force=False)
+        self._push_airport_paths_to_map()
+        self.map.refresh_overlays()
+
+    def _save_display_change(self, updates: dict, *, pending_message: str, on_saved=None):
+        if not self.feature_model:
+            self.features['display'] = {**self._display(), **updates}
+            self._sync_display_controls()
+            if on_saved is not None:
+                on_saved()
+            return
+        if (not self.feature_model.loaded or self.feature_model.pending or
+                self.feature_preferences.has_unsaved_changes()):
+            self._sync_display_controls()
+            self.statusBar().showMessage(pending_message, 10000)
+            return
+        display = {**self._display(), **updates}
+        self.feature_model.save({'display': display}, on_saved=on_saved)
+        self._sync_display_controls()
+
+    def _set_map_style(self, style: str):
+        chosen = 'aerial' if str(style).lower() == 'aerial' else 'road'
+        def saved():
+            if self.feature_model:
+                self.feature_preferences.display_map_style.setCurrentIndex(
+                    max(0, self.feature_preferences.display_map_style.findData(chosen)))
+        self._save_display_change(
+            {'map_style': chosen},
+            pending_message='Save pending display/settings changes before switching map layer.',
+            on_saved=saved,
+        )
+
+    def _toggle_airport_paths(self, enabled: bool):
+        flag = bool(enabled)
+        def saved():
+            if self.feature_model:
+                self.feature_preferences.display_airport_paths.setChecked(flag)
+        self._save_display_change(
+            {'airport_paths': flag},
+            pending_message='Save pending display/settings changes before toggling airport flight paths.',
+            on_saved=saved,
+        )
+
+    def _toggle_weather_card(self, enabled: bool):
+        flag = bool(enabled)
+        def saved():
+            if self.feature_model:
+                self.feature_preferences.display_weather_card.setChecked(flag)
+        self._save_display_change(
+            {'weather_card': flag},
+            pending_message='Save pending display/settings changes before toggling the weather card.',
+            on_saved=saved,
+        )
+
+    def _apply_weather_wind_flow(self, code: str, wind_code: str):
+        code = str(code or '').strip().upper()
+        wind_code = str(wind_code or '').strip().upper()
+        if not code or not wind_code:
+            return
+        state = self._airport_path_state(code)
+        state['enabled'] = True
+        state['filter_mode'] = 'wind'
+        state['wind'] = wind_code
+        self._selected_path_airport = code
+        self._save_airport_path_state()
+        self._refresh_paths_airport_combo()
+        self._sync_paths_panel_controls()
+        if not self._display().get('airport_paths', False):
+            self._toggle_airport_paths(True)
+        else:
+            self._fetch_airport_paths(code, force=False)
+            self._push_airport_paths_to_map()
+            self._update_paths_status()
+
+    def _build_airport_paths_panel(self):
+        self.paths_panel = QFrame()
+        self.paths_panel.setObjectName('overlayPanel')
+        outer = QVBoxLayout(self.paths_panel)
+        outer.setContentsMargins(10, 7, 10, 7)
+        outer.setSpacing(5)
+
+        row1 = QHBoxLayout()
+        row1.setSpacing(6)
+        title = QLabel('Airport paths')
+        title.setObjectName('panelTitle')
+        row1.addWidget(title)
+        self.paths_airport_combo = QComboBox()
+        self.paths_airport_combo.setAccessibleName('Airport for flight paths')
+        self.paths_airport_combo.setMinimumContentsLength(18)
+        self.paths_airport_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.paths_airport_combo.currentIndexChanged.connect(self._on_paths_airport_changed)
+        row1.addWidget(self.paths_airport_combo, 2)
+        self.paths_airport_enabled = QCheckBox('Show on map')
+        self.paths_airport_enabled.setAccessibleName('Show flight paths for selected airport')
+        self.paths_airport_enabled.setToolTip('Toggle observed flight paths on or off for this airport independently')
+        self.paths_airport_enabled.toggled.connect(self._on_paths_airport_enabled_toggled)
+        row1.addWidget(self.paths_airport_enabled)
+        self.paths_center_button = QPushButton('Centre')
+        self.paths_center_button.setAccessibleName('Centre map on selected airport')
+        self.paths_center_button.setToolTip('Centre the map on this airport')
+        self.paths_center_button.clicked.connect(self._center_selected_path_airport)
+        row1.addWidget(self.paths_center_button)
+        self.paths_hours_combo = QComboBox()
+        self.paths_hours_combo.setAccessibleName('Flight path history period')
+        for label_text, hours_val in (('24 h', 24), ('7 days', 168), ('30 days', 720), ('All history', 87600)):
+            self.paths_hours_combo.addItem(label_text, hours_val)
+        self.paths_hours_combo.setCurrentIndex(max(0, self.paths_hours_combo.findData(self._paths_hours)))
+        self.paths_hours_combo.currentIndexChanged.connect(self._on_paths_hours_changed)
+        row1.addWidget(self.paths_hours_combo)
+        self.paths_refresh_button = QPushButton('↻')
+        self.paths_refresh_button.setAccessibleName('Refresh airport flight paths')
+        self.paths_refresh_button.setToolTip('Reload observed flight paths from local history')
+        self.paths_refresh_button.setFixedWidth(30)
+        self.paths_refresh_button.clicked.connect(lambda: self._fetch_enabled_airport_paths(force=True))
+        row1.addWidget(self.paths_refresh_button)
+        self.paths_add_airport_button = QPushButton('+ Airport…')
+        self.paths_add_airport_button.setAccessibleName('Add monitored airport for flight paths')
+        self.paths_add_airport_button.setToolTip('Add an airport from the worldwide OurAirports catalogue')
+        self.paths_add_airport_button.clicked.connect(self._add_airport_from_paths)
+        if not self.feature_model:
+            self.paths_add_airport_button.hide()
+        row1.addWidget(self.paths_add_airport_button)
+        self.paths_close_button = QPushButton('×')
+        self.paths_close_button.setAccessibleName('Close airport flight paths panel')
+        self.paths_close_button.setToolTip('Hide airport flight paths (re-open via PTH on the right)')
+        self.paths_close_button.setFixedWidth(28)
+        self.paths_close_button.clicked.connect(lambda: self._toggle_airport_paths(False))
+        row1.addWidget(self.paths_close_button)
+        outer.addLayout(row1)
+
+        row2 = QHBoxLayout()
+        row2.setSpacing(8)
+        self.paths_mode_combo = QComboBox()
+        self.paths_mode_combo.setAccessibleName('Airport flight paths filter mode')
+        for label_text, mode_key in (('All flows', 'all'), ('By runway', 'runway'), ('By wind', 'wind')):
+            self.paths_mode_combo.addItem(label_text, mode_key)
+        self.paths_mode_combo.currentIndexChanged.connect(self._on_paths_mode_changed)
+        row2.addWidget(self.paths_mode_combo)
+        self.paths_value_combo = QComboBox()
+        self.paths_value_combo.setAccessibleName('Runway or wind direction selector')
+        self.paths_value_combo.setMinimumWidth(190)
+        self.paths_value_combo.currentIndexChanged.connect(self._on_paths_value_changed)
+        self.paths_value_combo.hide()
+        row2.addWidget(self.paths_value_combo, 1)
+        self.paths_show_arrivals = QCheckBox('● Arrivals')
+        self.paths_show_arrivals.setAccessibleName('Show arrival flight paths')
+        self.paths_show_arrivals.setStyleSheet('color: #4ade80; font-weight: 600;')
+        self.paths_show_arrivals.setChecked(True)
+        self.paths_show_arrivals.toggled.connect(self._on_paths_kinds_changed)
+        row2.addWidget(self.paths_show_arrivals)
+        self.paths_show_departures = QCheckBox('● Departures')
+        self.paths_show_departures.setAccessibleName('Show departure flight paths')
+        self.paths_show_departures.setStyleSheet('color: #60a5fa; font-weight: 600;')
+        self.paths_show_departures.setChecked(True)
+        self.paths_show_departures.toggled.connect(self._on_paths_kinds_changed)
+        row2.addWidget(self.paths_show_departures)
+        self.paths_show_overflights = QCheckBox('● Overflights')
+        self.paths_show_overflights.setAccessibleName('Show overflight tracks')
+        self.paths_show_overflights.setStyleSheet('color: #cbd5e1;')
+        self.paths_show_overflights.setChecked(True)
+        self.paths_show_overflights.toggled.connect(self._on_paths_kinds_changed)
+        row2.addWidget(self.paths_show_overflights)
+        row2.addStretch(1)
+        outer.addLayout(row2)
+
+        self.paths_status = QLabel('Select an airport to show observed runway or wind flight paths.')
+        self.paths_status.setObjectName('helpText')
+        self.paths_status.setTextFormat(Qt.TextFormat.PlainText)
+        self.paths_status.setWordWrap(True)
+        outer.addWidget(self.paths_status)
+
+        self.map.add_overlay(self.paths_panel, 'paths-top')
+        self.paths_panel.hide()
+
+    def _load_airport_path_state(self):
+        try:
+            if self._airport_paths_file.is_file():
+                payload = json.loads(self._airport_paths_file.read_text(encoding='utf-8'))
+                if isinstance(payload, dict):
+                    raw_states = payload.get('airports') or {}
+                    if isinstance(raw_states, dict):
+                        for code, st in raw_states.items():
+                            key = str(code).strip().upper()
+                            if key and isinstance(st, dict):
+                                self._airport_path_states[key] = {
+                                    'enabled': bool(st.get('enabled', False)),
+                                    'filter_mode': st.get('filter_mode') if st.get('filter_mode') in ('all', 'runway', 'wind') else 'all',
+                                    'runway': str(st.get('runway') or 'ALL').upper(),
+                                    'wind': str(st.get('wind') or 'ALL').upper(),
+                                    'show_arrivals': bool(st.get('show_arrivals', True)),
+                                    'show_departures': bool(st.get('show_departures', True)),
+                                    'show_overflights': bool(st.get('show_overflights', True)),
+                                }
+                    if payload.get('selected'):
+                        self._selected_path_airport = str(payload['selected']).strip().upper()
+                    if payload.get('hours') in (24, 168, 720, 87600):
+                        self._paths_hours = int(payload['hours'])
+        except (OSError, ValueError, TypeError):
+            pass
+
+    def _save_airport_path_state(self):
+        try:
+            payload = {
+                'selected': self._selected_path_airport,
+                'hours': self._paths_hours,
+                'airports': self._airport_path_states,
+            }
+            self._airport_paths_file.write_text(json.dumps(payload, indent=2), encoding='utf-8')
+        except OSError:
+            pass
+
+    def _airport_path_state(self, code: str) -> dict:
+        key = str(code or '').strip().upper()
+        if key not in self._airport_path_states:
+            self._airport_path_states[key] = {
+                'enabled': False,
+                'filter_mode': 'all',
+                'runway': 'ALL',
+                'wind': 'ALL',
+                'show_arrivals': True,
+                'show_departures': True,
+                'show_overflights': True,
+            }
+        return self._airport_path_states[key]
+
+    def _path_airports(self) -> list[dict]:
+        combined: list[dict] = []
+        seen: set[str] = set()
+        for apt in (self.features.get('airports') or ()):
+            code = str(apt.get('code') or '').strip().upper()
+            if code and code not in seen:
+                seen.add(code)
+                combined.append({**apt, 'code': code, 'monitored': True})
+        station = self._station()
+        if station is not None:
+            for apt in nearest_bundled_airports(station[0], station[1], limit=8):
+                code = str(apt.get('code') or '').strip().upper()
+                if code and code not in seen:
+                    seen.add(code)
+                    combined.append({**apt, 'code': code, 'monitored': False})
+        return combined
+
+    def _sync_airports_context(self):
+        airports = self._path_airports()
+        self.map.set_airports(airports)
+        if hasattr(self, 'weather_card'):
+            self.weather_card.set_airports(airports)
+        if hasattr(self, 'paths_airport_combo'):
+            self._refresh_paths_airport_combo(airports)
+            self._sync_paths_panel_controls()
+
+    def _refresh_paths_airport_combo(self, airports: list[dict] | None = None):
+        airports = self._path_airports() if airports is None else airports
+        current = self._selected_path_airport
+        self.paths_airport_combo.blockSignals(True)
+        self.paths_airport_combo.clear()
+        for apt in airports:
+            code = apt['code']
+            enabled = self._airport_path_states.get(code, {}).get('enabled', False)
+            prefix = '✓ ' if enabled else '○ '
+            suffix = '' if apt.get('monitored') else ' · nearby'
+            self.paths_airport_combo.addItem(f"{prefix}{code} — {apt.get('name', code)}{suffix}", code)
+        if airports:
+            idx = self.paths_airport_combo.findData(current) if current else -1
+            if idx < 0:
+                idx = 0
+                self._selected_path_airport = airports[0]['code']
+            self.paths_airport_combo.setCurrentIndex(idx)
+        else:
+            self._selected_path_airport = ''
+        self.paths_airport_combo.blockSignals(False)
+
+    def _ensure_default_airport_enabled(self):
+        airports = self._path_airports()
+        if not airports:
+            return
+        if any(self._airport_path_states.get(a['code'], {}).get('enabled') for a in airports):
+            return
+        code = self._selected_path_airport or airports[0]['code']
+        self._selected_path_airport = code
+        self._airport_path_state(code)['enabled'] = True
+        self._save_airport_path_state()
+        self._refresh_paths_airport_combo(airports)
+        self._sync_paths_panel_controls()
+
+    def _sync_paths_panel_controls(self):
+        code = self._selected_path_airport
+        has_apt = bool(code)
+        for widget in (self.paths_airport_enabled, self.paths_center_button, self.paths_mode_combo,
+                       self.paths_show_arrivals, self.paths_show_departures, self.paths_show_overflights):
+            widget.setEnabled(has_apt)
+        if not has_apt:
+            self.paths_value_combo.hide()
+            self.paths_status.setText('Add an airport or set your antenna location to view observed airport flight paths.')
+            return
+        state = self._airport_path_state(code)
+        for widget in (self.paths_airport_enabled, self.paths_mode_combo, self.paths_show_arrivals,
+                       self.paths_show_departures, self.paths_show_overflights):
+            widget.blockSignals(True)
+        self.paths_airport_enabled.setChecked(state['enabled'])
+        self.paths_mode_combo.setCurrentIndex(max(0, self.paths_mode_combo.findData(state['filter_mode'])))
+        self.paths_show_arrivals.setChecked(state['show_arrivals'])
+        self.paths_show_departures.setChecked(state['show_departures'])
+        self.paths_show_overflights.setChecked(state['show_overflights'])
+        for widget in (self.paths_airport_enabled, self.paths_mode_combo, self.paths_show_arrivals,
+                       self.paths_show_departures, self.paths_show_overflights):
+            widget.blockSignals(False)
+        self._populate_paths_value_combo()
+        self._update_paths_status()
+
+    def _populate_paths_value_combo(self):
+        code = self._selected_path_airport
+        if not code:
+            self.paths_value_combo.hide()
+            return
+        state = self._airport_path_state(code)
+        mode = state['filter_mode']
+        if mode == 'all':
+            self.paths_value_combo.hide()
+            return
+        data = self._airport_path_data.get(code)
+        ends = data.get('runway_ends') if data else airport_runways(code)[1]
+        self.paths_value_combo.blockSignals(True)
+        self.paths_value_combo.clear()
+        if mode == 'runway':
+            self.paths_value_combo.addItem('All runways', 'ALL')
+            for end in ends or ():
+                ident = end['ident']
+                tracks = end.get('tracks')
+                if tracks is not None:
+                    label = f"RWY {ident} ({tracks} · {end.get('arrivals', 0)} arr, {end.get('departures', 0)} dep)"
+                else:
+                    label = f"RWY {ident} · {round(end['heading']):03d}°"
+                self.paths_value_combo.addItem(label, ident)
+            idx = self.paths_value_combo.findData(state['runway'])
+            self.paths_value_combo.setCurrentIndex(max(0, idx))
+        elif mode == 'wind':
+            wind_counts = (data or {}).get('wind_counts') or {}
+            for w_code, w_label, _deg in WIND_DIRECTIONS:
+                if w_code == 'ALL':
+                    self.paths_value_combo.addItem('All winds', 'ALL')
+                else:
+                    matched = runways_for_wind(ends or [], w_code)
+                    rwy_note = f" → RWY {'/'.join(matched[:2])}" if matched else ''
+                    cnt_note = f" ({wind_counts[w_code]})" if w_code in wind_counts else ''
+                    self.paths_value_combo.addItem(f'{w_label}{rwy_note}{cnt_note}', w_code)
+            idx = self.paths_value_combo.findData(state['wind'])
+            self.paths_value_combo.setCurrentIndex(max(0, idx))
+        self.paths_value_combo.blockSignals(False)
+        self.paths_value_combo.show()
+        self.map.refresh_overlays()
+
+    def _on_paths_airport_changed(self):
+        code = self.paths_airport_combo.currentData() or ''
+        self._selected_path_airport = str(code).upper()
+        self._save_airport_path_state()
+        self._sync_paths_panel_controls()
+        if self._selected_path_airport and self._airport_path_state(self._selected_path_airport)['enabled']:
+            self._fetch_airport_paths(self._selected_path_airport, force=False)
+        if hasattr(self, 'weather_card') and self._selected_path_airport:
+            self.weather_card.select_airport(self._selected_path_airport)
+
+    def _on_paths_airport_enabled_toggled(self, checked: bool):
+        code = self._selected_path_airport
+        if not code:
+            return
+        self._airport_path_state(code)['enabled'] = bool(checked)
+        self._save_airport_path_state()
+        self._refresh_paths_airport_combo()
+        if checked and self._display().get('airport_paths', False):
+            self._fetch_airport_paths(code, force=False)
+        self._push_airport_paths_to_map()
+        self._update_paths_status()
+
+    def _on_paths_mode_changed(self):
+        code = self._selected_path_airport
+        if not code:
+            return
+        mode = self.paths_mode_combo.currentData() or 'all'
+        self._airport_path_state(code)['filter_mode'] = mode
+        self._save_airport_path_state()
+        self._populate_paths_value_combo()
+        self._push_airport_paths_to_map()
+        self._update_paths_status()
+
+    def _on_paths_value_changed(self):
+        code = self._selected_path_airport
+        if not code:
+            return
+        state = self._airport_path_state(code)
+        val = self.paths_value_combo.currentData() or 'ALL'
+        if state['filter_mode'] == 'runway':
+            state['runway'] = str(val).upper()
+        elif state['filter_mode'] == 'wind':
+            state['wind'] = str(val).upper()
+        self._save_airport_path_state()
+        self._push_airport_paths_to_map()
+        self._update_paths_status()
+
+    def _on_paths_hours_changed(self):
+        hours = self.paths_hours_combo.currentData()
+        if hours in (24, 168, 720, 87600) and hours != self._paths_hours:
+            self._paths_hours = int(hours)
+            self._airport_path_data.clear()
+            self._save_airport_path_state()
+            self._fetch_enabled_airport_paths(force=True)
+
+    def _on_paths_kinds_changed(self):
+        code = self._selected_path_airport
+        if not code:
+            return
+        state = self._airport_path_state(code)
+        state['show_arrivals'] = self.paths_show_arrivals.isChecked()
+        state['show_departures'] = self.paths_show_departures.isChecked()
+        state['show_overflights'] = self.paths_show_overflights.isChecked()
+        self._save_airport_path_state()
+        self._push_airport_paths_to_map()
+        self._update_paths_status()
+
+    def _center_selected_path_airport(self):
+        code = self._selected_path_airport
+        apt = next((a for a in self._path_airports() if a['code'] == code), None)
+        if apt is not None:
+            self.map.canvas.set_center(apt['latitude'], apt['longitude'], zoom=11)
+
+    def _add_airport_from_paths(self):
+        if not self.feature_model:
+            return
+        dialog = AirportDialog(parent=self)
+        if dialog.exec() == QDialog.DialogCode.Accepted and dialog.airport:
+            added = dialog.airport
+            code = added['code'].upper()
+            self._selected_path_airport = code
+            self._airport_path_state(code)['enabled'] = True
+            self._save_airport_path_state()
+            updated = [a for a in self.feature_model.value['airports'] if a['code'].upper() != code] + [added]
+            self.feature_model.save({'airports': updated}, on_saved=lambda: self._fetch_airport_paths(code, force=True))
+
+    def _fetch_enabled_airport_paths(self, *, force: bool = False):
+        if not self._display().get('airport_paths', False) or not self.feature_model:
+            return
+        for code, state in list(self._airport_path_states.items()):
+            if state.get('enabled'):
+                self._fetch_airport_paths(code, force=force)
+
+    def _fetch_airport_paths(self, code: str, *, force: bool = False):
+        code = str(code or '').strip().upper()
+        if not code or not self.feature_model or self._closing:
+            return
+        mode = 'playback' if self.config.get('receiver') == 'iq-file' else 'live'
+        existing = self._airport_path_data.get(code)
+        if not force and existing and existing.get('hours') == self._paths_hours and existing.get('mode') == mode:
+            self._push_airport_paths_to_map()
+            self._update_paths_status()
+            return
+        if code in self._airport_path_inflight:
+            return
+        self._airport_path_inflight.add(code)
+        if code == self._selected_path_airport:
+            self.paths_status.setText(f'Loading observed flight paths for {code}…')
+        url = f'/api/airport-paths?code={code}&hours={self._paths_hours}&mode={mode}'
+
+        def done(value, error=None):
+            self._airport_path_inflight.discard(code)
+            if self._closing:
+                return
+            if error or not isinstance(value, dict):
+                if code == self._selected_path_airport:
+                    self.paths_status.setText(f'Could not load paths for {code}: {error}')
+                return
+            self._airport_path_data[code] = value
+            self._push_airport_paths_to_map()
+            if code == self._selected_path_airport:
+                self._populate_paths_value_combo()
+                self._update_paths_status()
+
+        self.dispatcher.invoke(url, None, done)
+
+    def _push_airport_paths_to_map(self):
+        layers = {}
+        if self._display().get('airport_paths', False):
+            for code, state in self._airport_path_states.items():
+                if state.get('enabled') and code in self._airport_path_data:
+                    layers[code] = {'state': dict(state), 'data': self._airport_path_data[code]}
+        self.map.set_airport_path_layers(layers)
+
+    def _update_paths_status(self):
+        code = self._selected_path_airport
+        if not code:
+            return
+        state = self._airport_path_state(code)
+        if not state['enabled']:
+            self.paths_status.setText(f'{code} paths are toggled off. Tick "Show on map" to display observed tracks for {code}.')
+            return
+        if code in self._airport_path_inflight:
+            self.paths_status.setText(f'Loading observed flight paths for {code}…')
+            return
+        data = self._airport_path_data.get(code)
+        if not data:
+            self.paths_status.setText(f'No loaded flight path history yet for {code}.')
+            return
+        ends = data.get('runway_ends') or []
+        shown = [
+            tr for tr in (data.get('tracks') or ())
+            if track_matches_filter(
+                tr,
+                filter_mode=state['filter_mode'],
+                runway=state['runway'],
+                wind=state['wind'],
+                runway_ends=ends,
+                show_arrivals=state['show_arrivals'],
+                show_departures=state['show_departures'],
+                show_overflights=state['show_overflights'],
+            )
+        ]
+        arr = sum(1 for t in shown if t.get('kind') == 'arrival')
+        dep = sum(1 for t in shown if t.get('kind') == 'departure')
+        ovf = sum(1 for t in shown if t.get('kind') == 'overflight')
+        scope = 'All flows'
+        if state['filter_mode'] == 'runway' and state['runway'] != 'ALL':
+            scope = f"RWY {state['runway']}"
+        elif state['filter_mode'] == 'wind' and state['wind'] != 'ALL':
+            matched = runways_for_wind(ends, state['wind'])
+            scope = f"{state['wind']} wind" + (f" (RWY {'/'.join(matched[:2])})" if matched else '')
+        if not shown:
+            self.paths_status.setText(f'{code} · {scope} · 0 matching tracks in selected period. Try a longer period or "All flows".')
+        else:
+            self.paths_status.setText(
+                f'{code} · {scope} · {len(shown)} observed tracks ({arr} arr, {dep} dep, {ovf} over) · Local history only; not ATC procedures.'
+            )
 
     def edit_filters(self):
         FilterDialog(self.feature_model,self).exec()
@@ -769,6 +1519,27 @@ class FlightRadarWindow(QMainWindow):
         self.map.set_display(self._display())
         self._waypoints_action.setChecked(self._display()['aviation_waypoints'])
 
+    def _open_receiver_view(self, index):
+        if self.receiver_views is None:
+            self.receiver_views = ReceiverViewsDialog(self.dispatcher.invoke, self)
+            self.receiver_views.aircraftSelected.connect(self.select_aircraft)
+        view = self.receiver_views
+        view.tabs.setCurrentIndex(index)
+        view.show()
+        view.raise_()
+        view.activateWindow()
+        view.update_receiver(self.last_status, self.config, self.selected)
+
+    def _load_aircraft_photo(self, icao, registration, sequence):
+        self._load_aircraft_photo_provider(icao, registration, 'planefinder', sequence)
+
+    def _load_aircraft_photo_provider(self, icao, registration, provider, sequence):
+        def received(result, error=None):
+            if not self._closing:
+                self.details.setPhotoResult(icao, registration, sequence, result, str(error or ''), provider)
+        self.dispatcher.invoke(f'/api/aircraft/{icao}/photo',
+                               {'registration': registration, 'provider': provider}, received)
+
     def open_waypoint_data(self):
         dialog = WaypointDialog(self.waypoint_store,self)
         dialog.catalogChanged.connect(self.map.set_waypoint_catalog)
@@ -784,6 +1555,42 @@ class FlightRadarWindow(QMainWindow):
             dialog.deleteLater()
             self.poll()
 
+    def open_api_data(self):
+        if self._closing:
+            return
+        if self.api_data_dialog is not None:
+            self.api_data_dialog.open()
+            self.api_data_dialog.raise_()
+            self.api_data_dialog.activateWindow()
+            return
+        dialog = ApiDataDialog(self.dispatcher.invoke, self,
+                               bounds_provider=self.map.visible_bounds)
+        dialog.openAirframesRequested.connect(self.open_airframes_settings)
+        dialog.openFr24Requested.connect(self.open_api_settings)
+        dialog.inspectResultRequested.connect(self._show_api_data_inspection)
+        dialog.finished.connect(lambda _result: setattr(self, 'api_data_dialog', None))
+        self.api_data_dialog = dialog
+        dialog.open()
+
+    def _show_api_data_inspection(self, detail):
+        if self._closing or not isinstance(detail, dict):
+            return
+        self.dispatcher.cancel_queued_photo()
+        self.dispatcher.cancel_queued_enrichment()
+        self._enrichment_generation += 1
+        self._enrichment_pending = False
+        self._enrichment_icao = ''
+        self._enrichment_revision = None
+        self._enrichment_requested_icao = ''
+        self._api_details_active = True
+        self.details.set_detail(detail, 'api-data')
+        self.details_panel.show()
+        self.map.refresh_overlays()
+        if self._details_detached_preference and self.aircraft_details_window is None:
+            self._set_details_detached(True)
+        elif self.aircraft_details_window is not None:
+            self.aircraft_details_window.show()
+
     def _make_fr24_catalog_dialog(self):
         return Fr24CatalogDialog(self.fr24_overlay, self, bounds_provider=self.map.visible_bounds)
 
@@ -796,6 +1603,25 @@ class FlightRadarWindow(QMainWindow):
             finally:
                 dialog.deleteLater()
                 self._browsing_api = False
+
+    def open_airframes_settings(self):
+        """Open Airframes lookup, feed sharing and radio-source controls."""
+        if self._closing:
+            return
+        if self.airframes_dialog is not None and self.airframes_dialog.isVisible():
+            self.airframes_dialog.raise_()
+            self.airframes_dialog.activateWindow()
+            return
+        dialog = AirframesDialog(self.dispatcher.invoke, self)
+        dialog.aircraftSelected.connect(self.select_aircraft)
+        self.airframes_dialog = dialog
+        try:
+            dialog.exec()
+        finally:
+            if self.airframes_dialog is dialog:
+                self.airframes_dialog = None
+            dialog.deleteLater()
+            self.poll()
 
     def _refresh_active_view(self):
         if self._closing:
@@ -932,6 +1758,8 @@ class FlightRadarWindow(QMainWindow):
 
     def _settings_changed(self, config):
         self.config = config
+        self._sync_airports_context()
+        self._sync_display_controls()
         self._update_positions()
 
     def operation(self, name):
@@ -958,6 +1786,9 @@ class FlightRadarWindow(QMainWindow):
             return
         if self.config.get('receiver') != 'iq-file' and not self._browsing_api:
             self.fr24_overlay.tick()
+            tick_api_data = getattr(self.receiver, 'tick_api_data', None)
+            if callable(tick_api_data):
+                tick_api_data()
         if self._poll_pending:
             self._refresh_airspace()
             return
@@ -973,6 +1804,8 @@ class FlightRadarWindow(QMainWindow):
             if error:
                 self._status_notice('Receiver status unavailable: ' + str(error))
                 self.health.setText('Receiver status unavailable')
+                if self.receiver_views is not None and self.receiver_views.isVisible():
+                    self.receiver_views.update_receiver({}, self.config, self.selected)
                 self._refresh_airspace()
                 if self.details.snapshot.get('source') != 'fr24-api':
                     self.details.set_error(str(error))
@@ -1020,6 +1853,8 @@ class FlightRadarWindow(QMainWindow):
             if status.get('error') or feeder.get('error'):
                 self._status_notice(status.get('error') or feeder.get('error'))
             self.pages.update_status(status)
+            if self.receiver_views is not None and self.receiver_views.isVisible():
+                self.receiver_views.update_receiver(status, self.config, self.selected)
             self._process_alerts(status)
             self._refresh_airspace()
         self.dispatcher.invoke('/api/status', None, done)
@@ -1027,7 +1862,12 @@ class FlightRadarWindow(QMainWindow):
     def _refresh_airspace(self):
         snapshot = self.fr24_overlay.snapshot()
         playback = self.config.get('receiver') == 'iq-file'
-        self._merged_rows = merge_display_rows(self.rows, snapshot) if snapshot['records'] and not playback else None
+        radarcape = (self.last_status or {}).get('radarcape') or {}
+        self._radarcape_rows = merge_radarcape_display_rows(
+            self.rows, radarcape, ttl=self.config.get('aircraft_ttl', 60))
+        self._merged_rows = (merge_display_rows(self._radarcape_rows, snapshot)
+                             if snapshot['records'] and not playback else
+                             self._radarcape_rows if radarcape.get('aircraft') else None)
         status = 'API paused for recorded playback' if playback else snapshot['status']
         self.api_badge.setText('Flightradar24 · ' + status)
         self.api_badge.setToolTip('Display only · ' + status + '\nClick to change API settings.')
@@ -1037,12 +1877,15 @@ class FlightRadarWindow(QMainWindow):
         self._poll_detail()
 
     def _selected_display_row(self):
-        return next((row for row in (self._merged_rows or ()) if row['icao'] == self.selected), {})
+        return next((row for row in (self._merged_rows or self.rows)
+                     if row['icao'] == self.selected), {})
 
     def _update_positions(self):
         self.conflicts = evaluate_conflicts(self.rows, enabled=self._display()['conflict_enabled'])
         rows=self.visible_rows()
         self.map.update_aircraft(rows, self.config, self.selected, self.conflicts)
+        flarm = (self.last_status or {}).get('flarm') or {}
+        self.map.set_flarm_tracks(flarm.get('tracks', []), self.selected)
         alert = self.conflicts['alerts'].get(self.selected)
         if alert:
             self.conflict_detail.setText(alert['summary'] + '\nEstimate only · not TCAS or navigation guidance')
@@ -1056,7 +1899,9 @@ class FlightRadarWindow(QMainWindow):
             total_rows = self.rows if self._merged_rows is None else self._merged_rows
             api_shown = sum(1 for r in rows if r.get('source') == 'fr24-api')
             api_note = f' ({api_shown} FR24 API)' if api_shown else ''
-            self.filter_status.setText(f'{len(rows)} / {len(total_rows)} aircraft shown{api_note}'+(' · '+describe(self.features['filter']) if self.features['filter_enabled'] else ' · All aircraft')+(' · Find: '+self._search_text.strip() if self._search_text.strip() else ''))
+            radarcape_shown = sum(1 for r in rows if r.get('source') == 'radarcape-http')
+            radarcape_note = f' ({radarcape_shown} Radarcape)' if radarcape_shown else ''
+            self.filter_status.setText(f'{len(rows)} / {len(total_rows)} aircraft shown{api_note}{radarcape_note}'+(' · '+describe(self.features['filter']) if self.features['filter_enabled'] else ' · All aircraft')+(' · Find: '+self._search_text.strip() if self._search_text.strip() else ''))
 
     _STYLE_ROLE = int(Qt.ItemDataRole.UserRole) + 1
     _BRUSH_NONE = QBrush()
@@ -1067,6 +1912,18 @@ class FlightRadarWindow(QMainWindow):
 
     def _update_table(self):
         rows = self.visible_rows()
+        flarm = (self.last_status or {}).get('flarm') or {}
+        now = time.time()
+        rows = list(rows) + [
+            {'icao': 'FLARM:' + str(track.get('id') or ''), 'source': 'flarm', '_flarm': True,
+             'callsign': track.get('callsign') or track.get('registration') or 'Nearby aircraft',
+             'latitude': track.get('latitude'), 'longitude': track.get('longitude'),
+             'altitude': track.get('altitude_m') * 3.280839895 if isinstance(track.get('altitude_m'), (int, float)) else None,
+             'groundspeed': track.get('ground_speed_kts'), 'track': track.get('heading_deg'),
+             'seen': max(0, now - track.get('observed_at', now)) if isinstance(track.get('observed_at'), (int, float)) else None}
+            for track in flarm.get('tracks', []) if isinstance(track, dict)
+            and isinstance(track.get('expires_at'), (int, float)) and track['expires_at'] > now
+        ]
         display = self._display()
         units = display['units']
         station = self._station()
@@ -1090,7 +1947,9 @@ class FlightRadarWindow(QMainWindow):
                 result = distance_bearing(station, row)
                 emergency = is_emergency(row)
                 conflict = self.conflicts['alerts'].get(icao)
-                if row.get('on_ground') is True:
+                if row.get('_flarm'):
+                    position = 'FLARM · Nearby traffic'
+                elif row.get('on_ground') is True:
                     position = 'On ground'
                 elif row.get('latitude') is not None and row.get('longitude') is not None:
                     position = 'Recorded' if playback else 'Live'
@@ -1098,15 +1957,21 @@ class FlightRadarWindow(QMainWindow):
                     position = 'Not received'
                 if conflict:
                     position = 'Estimated conflict · ' + conflict['level']
-                if row.get('source') == 'fr24-api':
+                if row.get('source') == 'radarcape-http':
+                    position = 'Radarcape · read-only data'
+                elif row.get('source') == 'fr24-api':
                     position = 'On ground · FR24 API' if row.get('on_ground') is True else 'FR24 API'
                 elif row.get('fr24_position'):
                     position = 'Receiver · FR24 position'
                 elif 'fr24_data' in row:
                     position += ' + FR24 info'
+                metadata = row.get('planefinder')
+                metadata = metadata if isinstance(metadata, dict) else {}
                 values = (
                     str(row.get('callsign') or '').strip() or '—',
-                    '—' if str(icao).startswith('FR24:') else str(icao or ''),
+                    '—' if row.get('_flarm') or str(icao).startswith('FR24:') else str(icao or ''),
+                    str(metadata.get('registration') or '—'),
+                    str(metadata.get('type') or '—'),
                     format_altitude(row.get('altitude'), units),
                     format_speed(row.get('groundspeed'), units),
                     format_track(row.get('track')),
@@ -1141,8 +2006,8 @@ class FlightRadarWindow(QMainWindow):
                         if style_tag:
                             item.setBackground(bg_brush)
                             item.setForeground(fg_brush)
-                        tip = ('Great-circle distance from your antenna position.' if result and column == 7 else
-                               'Initial bearing from your antenna, in your chosen north reference (Display & units).' if result and column == 8 else
+                        tip = ('Great-circle distance from your antenna position.' if result and column == 9 else
+                               'Initial bearing from your antenna, in your chosen north reference (Display & units).' if result and column == 10 else
                                base_tip)
                         if tip:
                             item.setToolTip(tip)
@@ -1180,22 +2045,52 @@ class FlightRadarWindow(QMainWindow):
     def select_aircraft(self, icao):
         if self._closing:
             return
-        if icao != self.selected:
+        if self._api_details_active:
+            self._api_details_active = False
+            self.details.clear()
+        selection_changed = icao != self.selected
+        if selection_changed:
+            self.dispatcher.cancel_queued_photo()
+            self.dispatcher.cancel_queued_enrichment()
+            self._enrichment_generation += 1
+            self._enrichment_pending = False
+            self._enrichment_icao = ''
+            self._enrichment_revision = None
+            self._enrichment_requested_icao = (
+                str(icao or "") if self._airframes_local_row(str(icao or "")) is not None else ""
+            )
             self.details.clear()
         self.selected = icao
         self.details_panel.show()
+        if self._details_detached_preference and self.aircraft_details_window is None:
+            self._set_details_detached(True)
+        elif self.aircraft_details_window is not None:
+            self.aircraft_details_window.show()
         self.map.refresh_overlays()
         self._update_positions()
         self._update_table()
         self._poll_detail()
 
     def _poll_detail(self):
-        if not self.selected or self._closing:
+        if not self.selected or self._closing or self._api_details_active:
+            return
+        if self.selected.startswith('FLARM:'):
+            flarm = (self.last_status or {}).get('flarm') or {}
+            now = time.time()
+            track = next((item for item in flarm.get('tracks', []) if isinstance(item, dict)
+                          and 'FLARM:' + str(item.get('id') or '') == self.selected
+                          and isinstance(item.get('expires_at'), (int, float)) and item['expires_at'] > now), None)
+            if track:
+                self.details.set_flarm_track(track)
+            else:
+                self.clear_selection()
             return
         selected = self.selected
         row = self._selected_display_row()
-        if row.get('source') == 'fr24-api':
-            self.details.set_detail(row, 'fr24-api')
+        if row.get('source') in ('fr24-api', 'radarcape-http'):
+            if self._enrichment_requested_icao == selected:
+                self._enrichment_requested_icao = ''
+            self.details.set_detail(row, row['source'])
             return
         if not row.get('fr24_data') and 'fr24_data' in self.details.snapshot:
             if not any(local['icao'] == selected for local in self.rows):
@@ -1210,13 +2105,17 @@ class FlightRadarWindow(QMainWindow):
             if self._closing:
                 return
             if selected != self.selected:
+                if self._enrichment_requested_icao == selected:
+                    self._enrichment_requested_icao = ''
                 self._poll_detail()
                 return
             row = self._selected_display_row()
-            if row.get('source') == 'fr24-api':
-                self.details.set_detail(row, 'fr24-api')
+            if row.get('source') in ('fr24-api', 'radarcape-http'):
+                self.details.set_detail(row, row['source'])
                 return
             if error:
+                if self._enrichment_requested_icao == selected:
+                    self._enrichment_requested_icao = ''
                 if getattr(error, 'status', None) == 404:
                     self.details.mark_lost()
                 else:
@@ -1225,12 +2124,95 @@ class FlightRadarWindow(QMainWindow):
                 if 'fr24_data' in row:
                     detail = {**detail, 'fr24_data': row['fr24_data'], 'fr24_received_at': row.get('fr24_received_at')}
                 self.details.set_detail(detail, self.config.get('receiver', 'usb'))
+                requested = self._enrichment_requested_icao == selected
+                if requested:
+                    self._enrichment_requested_icao = ''
+                    if self._airframes_local_row(selected) is not None:
+                        self._request_aircraft_enrichment(selected)
         self.dispatcher.invoke('/api/aircraft/' + selected, None, done)
 
+    def _airframes_local_row(self, icao):
+        """Return a fresh locally received aircraft row eligible for enrichment."""
+        if not isinstance(icao, str) or not re.fullmatch(r'[0-9A-Fa-f]{6}', icao):
+            return None
+        if self.config.get('receiver') in ('iq-file', 'practice'):
+            return None
+        if self.last_status.get('input') in ('iq-file', 'practice'):
+            return None
+        if self.last_status.get('state') in ('stopped', 'error'):
+            return None
+        row = next((item for item in self.rows
+                    if isinstance(item, dict) and str(item.get('icao') or '').upper() == icao.upper()), None)
+        if not row or row.get('source') in ('fr24-api', 'flarm', 'practice'):
+            return None
+        seen = row.get('seen')
+        ttl = self.config.get('aircraft_ttl', 60)
+        if isinstance(seen, (int, float)) and (seen < 0 or seen > ttl):
+            return None
+        return row
+
+    def _request_aircraft_enrichment(self, icao):
+        """Look up Airframes data only after an explicit aircraft selection or button press."""
+        if self._closing or self._airframes_local_row(icao) is None:
+            return
+        selected_icao = str(icao).upper()
+        if self._enrichment_pending and self._enrichment_icao == selected_icao:
+            return
+        self._enrichment_generation += 1
+        generation = self._enrichment_generation
+        self._enrichment_pending = True
+        self._enrichment_icao = selected_icao
+        status = self.last_status.get('airframes')
+        self._enrichment_revision = status.get('lookup_revision') if isinstance(status, dict) else None
+        self.details.set_airframes_lookup_status(
+            "Looking up aircraft identity and flight information…", pending=True, icao=selected_icao
+        )
+
+        def done(result, error=None):
+            if generation != self._enrichment_generation:
+                return
+            self._enrichment_pending = False
+            if self._closing or selected_icao != self.selected or self._airframes_local_row(selected_icao) is None:
+                return
+            current = self.last_status.get('airframes')
+            current_revision = current.get('lookup_revision') if isinstance(current, dict) else None
+            if current_revision != self._enrichment_revision:
+                self.details.set_airframes_lookup_status(
+                    "Airframes settings changed during this lookup. Select the aircraft to look up again.",
+                    pending=False, icao=selected_icao
+                )
+                return
+            if error:
+                result = {
+                    'icao': selected_icao,
+                    'local': {},
+                    'airframes': {'state': 'error', 'message': 'Aircraft information is temporarily unavailable.'},
+                    'flight': {'state': 'error', 'message': 'Flight information is temporarily unavailable.'},
+                }
+            result_icao = result.get('icao') if isinstance(result, dict) else None
+            if isinstance(result_icao, str) and result_icao.upper() == selected_icao:
+                self.details.set_enrichment(result)
+            else:
+                self.details.set_airframes_lookup_status(
+                    "No aircraft information was returned for this selection.", pending=False, icao=selected_icao
+                )
+
+        self.dispatcher.invoke(f'/api/aircraft/{selected_icao}/enrichment', {}, done)
+
     def clear_selection(self):
+        self._api_details_active = False
         self.selected = ''
+        self.dispatcher.cancel_queued_photo()
+        self.dispatcher.cancel_queued_enrichment()
+        self._enrichment_generation += 1
+        self._enrichment_pending = False
+        self._enrichment_icao = ''
+        self._enrichment_revision = None
+        self._enrichment_requested_icao = ''
         self.details.clear()
         self.details_panel.hide()
+        if self.aircraft_details_window is not None:
+            self.aircraft_details_window.hide()
         self.map.refresh_overlays()
         self._update_positions()
         self._update_table()
@@ -1239,14 +2221,45 @@ class FlightRadarWindow(QMainWindow):
         path, _ = QFileDialog.getSaveFileName(self, 'Export current aircraft', 'aircraft.csv', 'CSV files (*.csv)')
         if not path:
             return
-        fields = ['icao', 'callsign', 'latitude', 'longitude', 'altitude', 'groundspeed', 'track', 'vertical_rate', 'squawk', 'seen']
+        fields = [
+            'icao', 'callsign', 'latitude', 'longitude', 'distance_nm', 'bearing_deg',
+            'altitude', 'altitude_source', 'altitude_baro', 'altitude_gnss', 'geo_minus_baro',
+            'groundspeed', 'indicated_airspeed', 'true_airspeed', 'mach',
+            'track', 'true_track', 'heading', 'magnetic_heading',
+            'vertical_rate', 'vr_source', 'baro_vertical_rate', 'gnss_vertical_rate', 'inertial_vertical_rate',
+            'roll', 'track_rate', 'squawk', 'on_ground', 'wake_vortex', 'category', 'emergency_state',
+            'flight_status_text',
+            'selected_altitude', 'selected_altitude_source', 'selected_altitude_mcp', 'selected_altitude_fms',
+            'selected_heading', 'baro_pressure_setting',
+            'autopilot', 'vnav_mode', 'lnav_mode', 'altitude_hold_mode', 'approach_mode',
+            'signal_dbfs', 'corrected_bits', 'version', 'nac_p', 'nac_v', 'sil', 'gva', 'sda', 'nic_baro',
+            'tcas_operational', 'acas_operational', 'issued_ra', 'ra_active', 'ident_active', 'supported_bds',
+            'wind_speed', 'wind_direction', 'static_air_temperature', 'static_pressure', 'humidity',
+            'turbulence', 'wind_shear', 'microburst', 'icing', 'radio_height', 'wake_vortex_hazard',
+            'data_source', 'df', 'typecode', 'subtype', 'bds', 'bds_candidates',
+            'receiver_clock_ticks', 'last_raw_frame', 'messages', 'seen',
+        ]
+        station = self._station()
         try:
             with Path(path).open('w', encoding='utf-8-sig', newline='') as handle:
                 writer = csv.DictWriter(handle, fields, extrasaction='ignore')
                 writer.writeheader()
                 for row in self._filter_rows(self.rows):
-                    writer.writerow({key: "'" + value if isinstance(value, str) and value.startswith(('=', '+', '-', '@')) else value
-                                     for key, value in row.items() if key in fields})
+                    record = {}
+                    for key in fields:
+                        if key in row:
+                            value = row[key]
+                            if isinstance(value, (list, tuple)):
+                                value = ', '.join(str(item) for item in value)
+                            if isinstance(value, str) and value.startswith(('=', '+', '-', '@')):
+                                value = "'" + value
+                            record[key] = value
+                    if station and ('distance_nm' not in record or 'bearing_deg' not in record):
+                        result = distance_bearing(station, row)
+                        if result:
+                            record.setdefault('distance_nm', round(result[0], 1))
+                            record.setdefault('bearing_deg', result[1])
+                    writer.writerow(record)
             self.notice('Receiver aircraft exported. Flightradar24 API data is not exported.')
         except OSError as error:
             self.notice(str(error), True)
@@ -1283,12 +2296,16 @@ class FlightRadarWindow(QMainWindow):
         if self._can_close:
             if self.aircraft_window is not None:
                 self.aircraft_window.hide()
+            if self.aircraft_details_window is not None:
+                self.aircraft_details_window.hide()
             event.accept()
             return
         event.ignore()
         if self._closing:
             return
         self._save_ui_state()
+        if hasattr(self, 'weather_card'):
+            self.weather_card._timer.stop()
         if self.updater:
             self.updater.timer.stop()
         self._closing = True
@@ -1322,9 +2339,13 @@ class FlightRadarWindow(QMainWindow):
                 self.notice('Could not stop all receiver components: ' + str(error) + '. Close again to retry.', True)
                 self.timer.start()
                 self.activation_timer.start()
+                if hasattr(self, 'weather_card'):
+                    self.weather_card._timer.start()
                 return
             self.pages.stop_polling()
             self.fr24_overlay.close()
+            if hasattr(self, 'weather_card'):
+                self.weather_card.finish()
             if self.updater:
                 self.updater.finish()
             self.dispatcher.finish()

@@ -19,6 +19,13 @@ class ControllerTests(unittest.TestCase):
         self.shutdowns = []
         self.controller = Controller(self.receiver, lambda: self.shutdowns.append('shutdown'))
 
+    def test_radarcape_settings_keep_dormant_direct_usb_preference(self):
+        saved = self.controller.execute('/api/settings', 'POST', {
+            'settings': {'receiver': 'radarcape-http', 'host': 'radarcape.local',
+                         'input_port': 80, 'feed_mode': 'direct-usb'}})
+        self.assertEqual(saved.status, 200, saved.data)
+        self.assertEqual(self.settings.value['feed_mode'], 'direct-usb')
+
     def tearDown(self):
         self.receiver.feeder.signup_stop()
         self.receiver.stop()
@@ -53,6 +60,18 @@ class ControllerTests(unittest.TestCase):
         self.assertEqual(Settings(Path(self.temp.name)).value['gain'], 32)
         self.assertEqual(self.controller.execute('/api/settings').data['gain'], 32)
 
+    def test_airframes_serial_port_scan_does_not_probe_rtl_devices(self):
+        with patch('serial.tools.list_ports.comports', return_value=[
+            SimpleNamespace(device='COM12', description='USB UART'),
+        ]) as serial_scan, patch('frw.runtime.inventory_devices', side_effect=AssertionError('RTL probe')) as rtl_scan:
+            result = self.controller.execute('/api/airframes/serial-ports')
+        self.assertEqual(result.status, 200)
+        self.assertEqual(result.data['serial_ports'], [
+            {'device': 'COM12', 'description': 'USB UART'},
+        ])
+        serial_scan.assert_called_once_with()
+        rtl_scan.assert_not_called()
+
     def test_linux_device_scan_uses_usb_test_tool_without_touching_running_receiver(self):
         tool = self.receiver.bundle/'tools/rtl_test'
         tool.parent.mkdir(parents=True, exist_ok=True)
@@ -82,6 +101,36 @@ class ControllerTests(unittest.TestCase):
             self.assertEqual(run.call_count, 2)
             release.set(); thread.join(2); self.receiver.thread = None
 
+    def test_flarm_routes_use_stable_secondary_serial_and_reject_primary(self):
+        bundle = Path(self.temp.name)/'bundle'
+        helper = bundle/'decoder'/'flarm-iq.exe'
+        helper.parent.mkdir(parents=True)
+        helper.touch()
+        self.receiver.bundle = bundle
+        self.receiver._flarm_executable = helper
+        self.receiver.flarm.supported = True
+        primary = {'index': '0', 'serial': 'primary-00', 'device_key': 'rtl:'+'a'*64}
+        devices = [{'index': '1', 'serial': 'secondary-01', 'device_key': 'rtl:'+'b'*64,
+                    'FriendlyName': 'Secondary tuner',
+                    'Status': 'Available', 'InstanceId': 'Serial: secondary-01'}]
+        with patch('frw.control.platform.system', return_value='Windows'), \
+             patch('frw.control.list_flarm_devices', return_value=devices), \
+             patch('frw.runtime.inventory_devices', return_value=[primary, *devices]), \
+             patch.object(self.receiver, 'start_flarm'):
+            scanned = self.controller.execute('/api/flarm/devices').data
+            self.assertTrue(scanned['supported'])
+            self.assertTrue(scanned['scan_allowed'])
+            self.assertEqual(scanned['devices'][0]['serial'], 'secondary-01')
+            saved = self.controller.execute('/api/flarm', 'POST', {
+                'enabled': True, 'device_index': '1', 'device_serial': 'secondary-01',
+                'device_key': 'rtl:'+'b'*64})
+            self.assertEqual(saved.status, 200)
+            self.assertEqual(self.receiver.flarm.preferences['device_serial'], 'secondary-01')
+            primary = self.controller.execute('/api/flarm', 'POST', {
+                'enabled': True, 'device_index': '0', 'device_serial': 'secondary-01',
+                'device_key': 'rtl:'+'b'*64})
+            self.assertEqual(primary.status, 400)
+
     def test_import_preview_export_and_diagnostics_do_not_expose_key_or_location(self):
         key = 'a123456789abcdef'
         text = 'receiver="dvbt"\nfr24key="'+key+'"\n'
@@ -107,6 +156,28 @@ class ControllerTests(unittest.TestCase):
         with zipfile.ZipFile(io.BytesIO(diagnostic.data)) as archive:
             contents = b''.join(archive.read(name) for name in archive.namelist())
             for secret in (key, '-34.912345', '138.612345', 'Do not export log content'):
+                self.assertNotIn(secret.encode(), contents)
+
+    def test_diagnostics_exclude_flarm_tracks_and_tuner_identity(self):
+        track_id = 'flarm-track-secret-7f91'
+        device_key = 'rtl:'+'c'*64
+        serial = 'flarm-serial-secret-42'
+        snapshot = {
+            'feeder': {'monitor': {}},
+            'flarm': {
+                'enabled': True,
+                'device_serial': serial,
+                'device_key': device_key,
+                'tracks': [{'id': track_id, 'latitude': -34.912345,
+                            'longitude': 138.612345}],
+            },
+        }
+        with patch.object(self.receiver, 'snapshot', return_value=snapshot):
+            diagnostic = self.controller.execute('/api/diagnostics')
+        self.assertEqual(diagnostic.status, 200)
+        with zipfile.ZipFile(io.BytesIO(diagnostic.data)) as archive:
+            contents = b''.join(archive.read(name) for name in archive.namelist())
+            for secret in (track_id, device_key, serial, '-34.912345', '138.612345'):
                 self.assertNotIn(secret.encode(), contents)
 
     def test_pi24_profile_roundtrip_does_not_activate_vendor_direct_usb(self):

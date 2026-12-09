@@ -1,7 +1,10 @@
 """Bounded AVR, Beast and SBS streams. Beast clocks are never fabricated."""
 from dataclasses import dataclass
-import queue,re,socket,threading
+import queue,re,select,socket,threading
 from pyModeS._altcode import altcode_to_altitude
+
+MLAT_RESULT_TIMESTAMP = bytes.fromhex('FF004D4C4154')
+MLAT_RESULT_TIMESTAMP_TICKS = int.from_bytes(MLAT_RESULT_TIMESTAMP, 'big')
 
 def legacy_interpretations(payload):
     word = int.from_bytes(payload, 'big')
@@ -43,6 +46,7 @@ class AVRParser:
             if m[3]==b'@':
                 if len(value) not in (16,26,40):continue
                 timestamp=int(value[:12],16);value=value[12:]
+                if timestamp == MLAT_RESULT_TIMESTAMP_TICKS:continue
             if len(value) in (4,14,28):result.append(Frame(bytes.fromhex(value.decode()),timestamp,
                 int(m[1],16) if m[1] else None,int(m[2]) if m[2] else None))
         if len(self.buffer)>8192:self.buffer.clear()
@@ -50,6 +54,10 @@ class AVRParser:
 
 class BeastParser:
     LENGTHS={0x31:9,0x32:14,0x33:21}
+    # mlat-client encodes calculated positions as ordinary DF18 frames with
+    # this non-receiver timestamp sentinel. They are derived results, not RF
+    # arrivals, so they must not enter the local receiver/feed path.
+    MLAT_RESULT_TIMESTAMP = MLAT_RESULT_TIMESTAMP
     def __init__(self):self.buffer=bytearray()
     def feed(self,data):
         self.buffer.extend(data);frames=[]
@@ -67,15 +75,22 @@ class BeastParser:
             if incomplete:break
             if malformed:del self.buffer[:max(1,i-1)];continue
             del self.buffer[:i]
+            if bytes(body[:6]) == self.MLAT_RESULT_TIMESTAMP:
+                continue
             frames.append(Frame(bytes(body[7:]),int.from_bytes(body[:6],'big'),body[6]))
         if len(self.buffer)>65536:self.buffer.clear()
         return frames
 
 class Broadcast:
-    def __init__(self,host,port):
+    def __init__(self,host,port, *, monitor_disconnects=False):
+        self.monitor_disconnects = monitor_disconnects
         self.socket=socket.socket()
-        self.socket.setsockopt(socket.SOL_SOCKET,getattr(socket,'SO_EXCLUSIVEADDRUSE',socket.SO_REUSEADDR),1)
-        self.socket.bind((host,port));self.socket.listen(16);self.socket.settimeout(.5)
+        try:
+            self.socket.setsockopt(socket.SOL_SOCKET,getattr(socket,'SO_EXCLUSIVEADDRUSE',socket.SO_REUSEADDR),1)
+            self.socket.bind((host,port));self.socket.listen(16);self.socket.settimeout(.5)
+        except OSError:
+            self.socket.close()
+            raise
         self.port=self.socket.getsockname()[1];self.stop=threading.Event();self.lock=threading.Lock();self.clients={}
         threading.Thread(target=self._accept,daemon=True).start()
     def _accept(self):
@@ -92,7 +107,14 @@ class Broadcast:
         try:
             while not self.stop.is_set():
                 try:data=q.get(timeout=.5)
-                except queue.Empty:continue
+                except queue.Empty:
+                    if self.monitor_disconnects:
+                        # Drain optional Beast client commands. Only this worker
+                        # reads the socket, including the EOF after those bytes.
+                        readable, _, _ = select.select([client], [], [], 0)
+                        if readable and not client.recv(4096):
+                            break
+                    continue
                 if data is None:break
                 client.sendall(data)
         except OSError:pass
@@ -108,6 +130,10 @@ class Broadcast:
                     try:client.shutdown(socket.SHUT_RDWR)
                     except OSError:pass
                     self.clients.pop(client,None)
+    @property
+    def client_count(self):
+        with self.lock:
+            return len(self.clients)
     def close(self):
         self.stop.set();self.socket.close()
         with self.lock:

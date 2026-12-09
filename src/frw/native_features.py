@@ -48,6 +48,29 @@ def table(headers):
     result.setAlternatingRowColors(True)
     return result
 
+def _format_extra_json(raw):
+    if not raw:
+        return '—'
+    try:
+        data = json.loads(raw) if isinstance(raw, str) else raw
+    except (ValueError, TypeError):
+        return str(raw)
+    if not isinstance(data, dict) or not data:
+        return '—'
+    parts = []
+    for k, v in sorted(data.items()):
+        if isinstance(v, list):
+            v = ', '.join(str(x) for x in v)
+        elif isinstance(v, bool):
+            v = 'yes' if v else 'no'
+        parts.append(f'{k}={v}')
+    return ' · '.join(parts)
+
+_EMERGENCY_NAMES = (
+    'None', 'General emergency', 'Medical', 'Min fuel',
+    'No comms', 'Unlawful interference', 'Downed aircraft', 'Reserved',
+)
+
 def fill_table(target, rows, fields):
     selected = target.currentRow()
     header = target.horizontalHeader()
@@ -64,10 +87,20 @@ def fill_table(target, rows, fields):
         for i, row in enumerate(rows):
             for j, field in enumerate(fields):
                 value = row.get(field)
-                if field in ('first', 'last', 'time'):
+                if field in ('first', 'last', 'time', 't'):
                     value = clock(value)
                 elif field == 'callsign_last_seen' and value:
                     value = ('≈ ' if row.get('callsign_last_seen_estimated') else '') + dt.datetime.fromisoformat(value).strftime('%d %b %Y %H:%M:%S')
+                elif field == 'on_ground' and value is not None:
+                    value = 'On ground' if value else 'Airborne'
+                elif field == 'emergency_state' and isinstance(value, int):
+                    value = _EMERGENCY_NAMES[value] if 0 <= value < len(_EMERGENCY_NAMES) else f'Code {value}'
+                elif field in ('lat', 'lon') and isinstance(value, (int, float)):
+                    value = f'{value:.5f}'
+                elif field == 'mach' and isinstance(value, (int, float)):
+                    value = f'{value:.3f}'
+                elif field == 'extra_json':
+                    value = _format_extra_json(value)
                 text = display(value)
                 item = target.item(i, j)
                 if item is None:
@@ -173,7 +206,7 @@ class FilterEditor(QWidget):
             self.controls[key]=control
             form.addRow(title, control)
         source_choices = (
-            ['any', 'Local receiver only', 'Flightradar24 API', 'ADS-B', 'Extended squitter (DF18)', 'Mode S', 'Mode S / Comm-B', 'SBS/BaseStation input']
+            ['any', 'Local receiver only', 'Flightradar24 API', 'Radarcape aircraft list', 'ADS-B', 'Extended squitter (DF18)', 'Mode S', 'Mode S / Comm-B', 'SBS/BaseStation input']
             if include_display_sources else
             ['any', 'ADS-B', 'Extended squitter (DF18)', 'Mode S', 'Mode S / Comm-B', 'SBS/BaseStation input']
         )
@@ -447,7 +480,7 @@ class StatisticsPage(QWidget):
         self.sources=table(['Received source','Decoded messages']);self.sources.setAccessibleName('Decoded messages by source');self.sources.setMinimumHeight(160);overview.addWidget(self.sources)
         overview.addWidget(label('Counts describe only this receiver’s coverage. Unique aircraft means distinct ICAO24 addresses. An encounter is an address seen with no gap of 20 minutes. It is not a confirmed flight or airport movement. Empty chart intervals mean no stored reports, including when the receiver was off. Period boundaries are rounded to minutes.'))
         self.tabs.addTab(scroll,'Overview')
-        self.encounters=table(['ICAO24','Callsign','Callsign last seen','Days ago','Aircraft times seen','First received','Last received','Messages','Max altitude ft','Max speed kt','Closest NM','Source']);self.encounters.setAccessibleName('Aircraft encounters')
+        self.encounters=table(['ICAO24','Callsign','Callsign last seen','Days ago','Aircraft times seen','First received','Last received','Messages','Min alt ft','Max alt ft','Max speed kt','Closest NM','Farthest NM','Squawk','Category','Emergency','Mean dBFS','Source']);self.encounters.setAccessibleName('Aircraft encounters')
         for column, tip in enumerate(['Latest reception of this callsign across aircraft. ≈ means the last associated encounter before exact callsign recording began.',
                                      'Local calendar days since that callsign was seen; 0 means today.',
                                      'Distinct encounters for this ICAO24 in all retained history for the selected source. A gap of at least 20 minutes starts another.'], 2):
@@ -460,6 +493,25 @@ class StatisticsPage(QWidget):
         self.tabs.addTab(airportbody,'Airports')
         self.alerts=table(['Received','Rule','ICAO24','Callsign','Delivery','Message']);self.alerts.setAccessibleName('Retained alert history')
         self.tabs.addTab(self.alerts,'Alert history')
+        samplebody=QWidget();samplelayout=QVBoxLayout(samplebody)
+        samplebar=QHBoxLayout()
+        self.sample_filter=QLineEdit()
+        self.sample_filter.setPlaceholderText('Filter samples by ICAO24, callsign, squawk, category or source…')
+        self.sample_filter.setAccessibleName('Filter sampled observations')
+        self.sample_filter.textChanged.connect(self._render_samples)
+        samplebar.addWidget(self.sample_filter,1)
+        samplelayout.addLayout(samplebar)
+        self.samples=table(['Time','ICAO24','Callsign','Latitude','Longitude','Altitude ft','Alt source','GNSS alt ft','Speed kt','Track °','Vertical rate','Squawk','State','Category','Signal dBFS','Bits fixed','IAS kt','TAS kt','Mach','Heading °','Roll °','Selected alt ft','Pressure hPa','Source','Extra fields'])
+        self.samples.setAccessibleName('Sampled aircraft observations')
+        samplelayout.addWidget(self.samples,1)
+        samplelayout.addWidget(label('Periodic receiver telemetry snapshots recorded every configured sampling interval (latest 500 in period). Extra fields capture autopilot modes, integrity codes, supported BDS registers, and opt-in Comm-B weather when received.'))
+        self.tabs.addTab(samplebody,'Sampled observations')
+        qualitybody=QWidget();qualitylayout=QVBoxLayout(qualitybody)
+        self.quality_table=table(['Period','Mode S','Accepted','Rejected','Mode A/C','Accepted/s','Clean/s','Mean dBFS','Strong %','Corrected %','CRC fail','Untrusted ICAO','Position rejected'])
+        self.quality_table.setAccessibleName('Retained reception quality history')
+        qualitylayout.addWidget(self.quality_table,1)
+        qualitylayout.addWidget(label('Retained RF reception quality, Mode A/C counts and decoder rejection diagnostics stored in the history database independently of log files.'))
+        self.tabs.addTab(qualitybody,'Reception quality')
         self.period.currentIndexChanged.connect(self.refresh);self.mode.currentIndexChanged.connect(self.refresh)
         self.timer=QTimer(self);self.timer.setInterval(5000);self.timer.timeout.connect(self.refresh);self.timer.start()
         model.changed.connect(lambda _:self.refresh())
@@ -483,10 +535,37 @@ class StatisticsPage(QWidget):
             self.report=data;self.render()
         self.model.invoke(f'/api/statistics?hours={hours}&mode={mode}',None,done)
 
+    def _filtered_samples(self):
+        rows = self.report.get('samples') or []
+        needle = self.sample_filter.text().strip().casefold()
+        if not needle:
+            return rows
+        return [
+            row for row in rows
+            if any(needle in str(row.get(k) or '').casefold() for k in ('icao', 'callsign', 'squawk', 'category', 'data_source', 'extra_json'))
+        ]
+
+    def _render_samples(self):
+        fill_table(
+            self.samples,
+            self._filtered_samples(),
+            ['t','icao','callsign','lat','lon','alt','alt_source','alt_gnss','speed','track','vr','squawk','on_ground','category','signal_dbfs','corrected_bits','ias','tas','mach','heading','roll','selected_alt','pressure_hpa','data_source','extra_json'],
+        )
+
     def render(self):
         report=self.report;summary=report['summary'];health=report.get('health') or {}
-        self.cards.setText(f"{summary['messages']:,} decoded messages     {summary['aircraft']:,} aircraft     {summary['encounters']:,} encounters")
-        self.detail.setText(f"Input frames: {summary['frames']:,} · Rejected decode attempts: {summary['rejected']:,} · Maximum altitude: {display(summary['max_alt'])} ft · Maximum ground speed: {display(summary['max_speed'])} kt · Closest: {display(summary['closest_nm'])} NM · Vendor aircraft reports sent: {summary['upload_aircraft_reports']:,}")
+        self.cards.setText(f"{summary['messages']:,} decoded messages     {summary['aircraft']:,} aircraft     {summary['encounters']:,} encounters     {summary.get('samples',0):,} samples")
+        rf_parts = []
+        if summary.get('mode_ac'):
+            rf_parts.append(f"Mode A/C: {summary['mode_ac']:,}")
+        if summary.get('mean_dbfs') is not None:
+            rf_parts.append(f"Mean level: {display(summary['mean_dbfs'])} dBFS")
+        if summary.get('strong_pct') is not None:
+            rf_parts.append(f"Strong: {display(summary['strong_pct'])}%")
+        if summary.get('corrected_pct') is not None:
+            rf_parts.append(f"Corrected: {display(summary['corrected_pct'])}%")
+        rf_suffix = (' · ' + ' · '.join(rf_parts)) if rf_parts else ''
+        self.detail.setText(f"Input frames: {summary['frames']:,} · Rejected decode attempts: {summary['rejected']:,} · Altitude: {display(summary.get('min_alt'))}–{display(summary['max_alt'])} ft · Maximum ground speed: {display(summary['max_speed'])} kt · Range: {display(summary['closest_nm'])}–{display(summary.get('max_range_nm'))} NM · Vendor aircraft reports sent: {summary['upload_aircraft_reports']:,}" + rf_suffix)
         self.status.setText(f"{'Recording history' if report['history_enabled'] else 'History recording off'} · {report['mode']} · {report['storage_bytes']/1048576:.1f} / {report['storage_limit_bytes']/1048576:.0f} MiB history budget · Retention {report['retention_days']} days · Earliest retained: {clock(report['oldest'])} · Updated {clock(report['generated'])}" + (' · '+health['error'] if health.get('error') else ''))
         points=report['traffic']
         names=[dt.datetime.fromtimestamp(p['t']).strftime('%d %b' if report['bucket_seconds']==86400 else '%H:%M') for p in points]
@@ -495,9 +574,11 @@ class StatisticsPage(QWidget):
         sectors={r['sector']:r['distance'] for r in report['coverage']}
         self.coverage.set_points([(name,sectors.get(i,0)) for i,name in enumerate(['N','NE','E','SE','S','SW','W','NW'])] if sectors else [])
         fill_table(self.sources,report['sources'],['source','messages'])
-        fill_table(self.encounters,report['encounters'],['icao','callsign','callsign_last_seen','days_ago','times_seen','first','last','messages','max_alt','max_speed','min_distance','source'])
+        fill_table(self.encounters,report['encounters'],['icao','callsign','callsign_last_seen','days_ago','times_seen','first','last','messages','min_alt','max_alt','max_speed','min_distance','max_distance','squawk','category','emergency_state','mean_dbfs','source'])
         fill_table(self.airports,report['airports'],['code','name','radius','encounters','closest_nm'])
         fill_table(self.alerts,report['alerts'],['time','rule','icao','callsign','delivery','body'])
+        self._render_samples()
+        fill_table(self.quality_table,report.get('quality') or [],['t','mode_s','accepted','rejected','mode_ac','accepted_rate','clean_rate','mean_dbfs','strong_pct','corrected_pct','crc_fail','untrusted_icao','position_rejected'])
 
     def add_airport(self):
         dialog=AirportDialog(parent=self)
@@ -506,8 +587,8 @@ class StatisticsPage(QWidget):
             self.model.save({'airports':airports})
 
     def export(self):
-        kind=['traffic','encounters','airports','alerts'][self.tabs.currentIndex()]
-        rows=self.report.get(kind,[])
+        kind=['traffic','encounters','airports','alerts','samples','quality'][self.tabs.currentIndex()]
+        rows=self._filtered_samples() if kind=='samples' else self.report.get(kind,[])
         if not rows:
             self.model.notice.emit('No retained rows in this view and period.',False);return
         path,_=QFileDialog.getSaveFileName(self,'Export retained '+kind,kind+'.csv','CSV files (*.csv)')
@@ -620,6 +701,9 @@ class FeaturePreferences(QScrollArea):
         self.display_units=QComboBox();self.display_units.setAccessibleName('Units')
         for title,key in [('Aviation — feet, knots, nautical miles','aviation'),('Metric — metres, km/h, kilometres','metric')]:self.display_units.addItem(title,key)
         displayform.addRow('Units',self.display_units)
+        self.display_map_style=QComboBox();self.display_map_style.setAccessibleName('Map layer')
+        for title,key in [('Road (OpenStreetMap)','road'),('Aerial (Satellite imagery)','aerial')]:self.display_map_style.addItem(title,key)
+        displayform.addRow('Map layer',self.display_map_style)
         self.display_labels=QComboBox();self.display_labels.setAccessibleName('Map labels')
         for title,key in [('Callsign only','callsign'),('Callsign, altitude and speed','detailed'),('No labels','none'),('Custom fields','custom')]:self.display_labels.addItem(title,key)
         displayform.addRow('Map labels',self.display_labels)
@@ -636,6 +720,8 @@ class FeaturePreferences(QScrollArea):
         displayform.addRow(label('Yellow/red estimates need fresh position, pressure altitude and motion data. They are not TCAS or navigation guidance. Height above terrain is unavailable.'))
         self.display_rings=QCheckBox('Show range rings around my antenna on the map');displayform.addRow(self.display_rings)
         self.display_waypoints=QCheckBox('Show aviation waypoints (View → Aviation waypoint data selects the source)');displayform.addRow(self.display_waypoints)
+        self.display_airport_paths=QCheckBox('Show observed airport flight paths (per-airport runway & wind flows)');displayform.addRow(self.display_airport_paths)
+        self.display_weather_card=QCheckBox('Show airport Weather card in bottom-right corner of map');displayform.addRow(self.display_weather_card)
         self.display_follow=QCheckBox('Keep the selected aircraft centred on the map');displayform.addRow(self.display_follow)
         self.display_cardinals=QCheckBox('Show compass and N/E/S/W cardinal labels');displayform.addRow(self.display_cardinals)
         self.display_flash=QCheckBox('Flash emergency aircraft red on the map (off = steady red)');displayform.addRow(self.display_flash)
@@ -698,12 +784,15 @@ class FeaturePreferences(QScrollArea):
             control.setValue(value) if isinstance(control,QSpinBox) else control.setText(value)
         display=config.get('display') or {}
         self.display_units.setCurrentIndex(max(0,self.display_units.findData(display.get('units','aviation'))))
+        self.display_map_style.setCurrentIndex(max(0,self.display_map_style.findData(display.get('map_style','road'))))
         self.display_labels.setCurrentIndex(max(0,self.display_labels.findData(display.get('map_labels','callsign'))))
         selected=set(display.get('map_label_fields',['callsign','altitude','groundspeed']))
         for key,control in self.label_fields.items():control.setChecked(key in selected)
         self.display_hover.setChecked(display.get('aircraft_hover',True));self.display_conflict.setChecked(display.get('conflict_enabled',True));self.display_conflict_flash.setChecked(display.get('conflict_flash',True))
         self.display_rings.setChecked(bool(display.get('range_rings',True)));self.display_follow.setChecked(bool(display.get('follow_selected',False)))
         self.display_waypoints.setChecked(bool(display.get('aviation_waypoints',False)))
+        self.display_airport_paths.setChecked(bool(display.get('airport_paths',False)))
+        self.display_weather_card.setChecked(bool(display.get('weather_card',True)))
         self.display_cardinals.setChecked(bool(display.get('cardinals',True)));self.display_flash.setChecked(bool(display.get('emergency_flash',True)))
         self.display_north.setCurrentIndex(max(0,self.display_north.findData(display.get('north_reference','true'))))
         self.display_variation.setValue(float(display.get('magnetic_variation',0) or 0))
@@ -758,11 +847,14 @@ class FeaturePreferences(QScrollArea):
         self.model.save(changes,secrets or None,on_saved=saved)
 
     def current_display(self):
-        display={'units':self.display_units.currentData(),'map_labels':self.display_labels.currentData(),
+        display={'units':self.display_units.currentData(),'map_style':self.display_map_style.currentData(),
+                 'map_labels':self.display_labels.currentData(),
                  'map_label_fields':[key for key,control in self.label_fields.items() if control.isChecked()],
                  'aircraft_hover':self.display_hover.isChecked(),'conflict_enabled':self.display_conflict.isChecked(),
                  'conflict_flash':self.display_conflict_flash.isChecked(),'range_rings':self.display_rings.isChecked(),
                  'aviation_waypoints':self.display_waypoints.isChecked(),
+                 'airport_paths':self.display_airport_paths.isChecked(),
+                 'weather_card':self.display_weather_card.isChecked(),
                  'follow_selected':self.display_follow.isChecked(),'cardinals':self.display_cardinals.isChecked(),
                  'emergency_flash':self.display_flash.isChecked(),'north_reference':self.display_north.currentData(),
                  'magnetic_variation':self.display_variation.value()}
@@ -777,6 +869,7 @@ class FeaturePreferences(QScrollArea):
         def saved():
             display=self.model.value['display']
             self.display_units.setCurrentIndex(max(0,self.display_units.findData(display.get('units','aviation'))))
+            self.display_map_style.setCurrentIndex(max(0,self.display_map_style.findData(display.get('map_style','road'))))
             self.display_labels.setCurrentIndex(max(0,self.display_labels.findData(display.get('map_labels','callsign'))))
             selected=set(display.get('map_label_fields',['callsign','altitude','groundspeed']))
             for key,control in self.label_fields.items():control.setChecked(key in selected)

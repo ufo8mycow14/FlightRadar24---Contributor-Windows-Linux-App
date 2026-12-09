@@ -15,10 +15,13 @@ from .config import ConfigError
 
 DISPLAY_DEFAULT = {
     'units': 'aviation',          # 'aviation' (ft / kt / NM) or 'metric' (m / km/h / km)
+    'map_style': 'road',          # 'road' (OpenStreetMap) or 'aerial' (Satellite imagery)
     'map_labels': 'callsign',     # legacy presets or custom
     'map_label_fields': ['callsign', 'altitude', 'groundspeed'],
     'aircraft_hover': True,
     'aviation_waypoints': False,
+    'airport_paths': False,
+    'weather_card': True,
     'conflict_enabled': True,
     'conflict_flash': True,
     'range_rings': True,          # station-centred range rings on the map
@@ -30,6 +33,7 @@ DISPLAY_DEFAULT = {
 }
 NORTH_REFERENCES = ('true', 'magnetic')
 UNITS = ('aviation', 'metric')
+MAP_STYLES = ('road', 'aerial')
 MAP_LABELS = ('callsign', 'detailed', 'none', 'custom')
 MAP_LABEL_FIELDS = ('callsign', 'icao', 'altitude', 'groundspeed', 'track', 'vertical_rate', 'squawk', 'distance', 'seen')
 EMERGENCY_SQUAWKS = {
@@ -51,9 +55,11 @@ def validate_display(value):
     c = {**DISPLAY_DEFAULT, **value}
     if c['units'] not in UNITS:
         raise ConfigError('Choose aviation or metric display units.')
+    if c['map_style'] not in MAP_STYLES:
+        raise ConfigError('Choose Road or Aerial map imagery.')
     if c['map_labels'] not in MAP_LABELS:
         raise ConfigError('Choose a map label style.')
-    for key in ('range_rings', 'follow_selected', 'cardinals', 'emergency_flash', 'aircraft_hover', 'conflict_enabled', 'conflict_flash', 'aviation_waypoints'):
+    for key in ('range_rings', 'follow_selected', 'cardinals', 'emergency_flash', 'aircraft_hover', 'conflict_enabled', 'conflict_flash', 'aviation_waypoints', 'airport_paths', 'weather_card'):
         if type(c[key]) is not bool:
             raise ConfigError(key + ' must be true or false.')
     fields = c['map_label_fields']
@@ -221,7 +227,11 @@ def sort_rows(rows, key, reverse=False, station=None):
         if key == 'bearing':
             result = distance_bearing(station, row)
             return result[1] if result else None
-        v = row.get(key)
+        if key in ('registration', 'type'):
+            metadata = row.get('planefinder')
+            v = metadata.get(key) if isinstance(metadata, dict) else None
+        else:
+            v = row.get(key)
         if isinstance(v, str):
             return v.strip().upper() or None
         return v if _number(v) else None
@@ -233,11 +243,15 @@ def sort_rows(rows, key, reverse=False, station=None):
 
 
 def quick_match(row, query):
-    """Case-insensitive substring match on callsign/ICAO for the find box."""
+    """Case-insensitive substring match on received and fresh provider identity."""
     q = (query or '').strip().upper()
     if not q:
         return True
-    return q in str(row.get('callsign') or '').upper() or q in str(row.get('icao') or '').upper()
+    metadata = row.get('planefinder')
+    fields = [row.get('callsign'), row.get('icao'), row.get('squawk')]
+    if isinstance(metadata, dict):
+        fields.extend((metadata.get('registration'), metadata.get('type')))
+    return any(q in str(value or '').upper() for value in fields)
 
 
 def map_label_lines(row, display, station=None):
@@ -293,6 +307,11 @@ def aircraft_hover_html(row, display, station=None, conflict=None):
     lat,lon=row.get('latitude'),row.get('longitude')
     if _number(lat) and _number(lon):labels.append(('Position',f'{lat:.5f}, {lon:.5f}'))
     if isinstance(row.get('on_ground'),bool):labels.append(('Flight state','On ground' if row['on_ground'] else 'Airborne'))
+    flow = row.get('_flow')
+    if flow == 'arrival':
+        labels.append(('Observed flow', 'Arrival (descending · estimate)'))
+    elif flow == 'departure':
+        labels.append(('Observed flow', 'Departure (climbing · estimate)'))
     for key,title in (('category','Category'),('wake_vortex','Emitter category')):
         if row.get(key) is not None:labels.append((title,str(row[key])[:48]))
     if row.get('altitude_source'):labels.append(('Altitude source',str(row['altitude_source'])[:32]))

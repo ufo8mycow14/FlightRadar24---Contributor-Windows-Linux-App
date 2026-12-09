@@ -14,6 +14,8 @@ DEFAULT = {
     'range_nm': 300, 'aircraft_ttl': 60, 'global_timeout': 600,
     'raw': False, 'raw_port': 30002, 'bs': False, 'bs_port': 30003,
     'beast': False, 'beast_port': 30005, 'bind_interface': '127.0.0.1',
+    'contributor_enabled': False, 'contributor_port': 31005,
+    'contributor_bind': '127.0.0.1',
     'logmode': 2, 'autostart_receiver': False,
     'feed_enabled': False, 'feed_mode': 'relay', 'mlat': True, 'mlat_without_gps': True,
     'pi24': {
@@ -24,7 +26,10 @@ DEFAULT = {
 }
 if os.name != 'nt':
     DEFAULT['serial_port'] = '/dev/ttyUSB0'
-RECEIVERS = ('usb', 'beast-tcp', 'avr-tcp', 'sbs-tcp', 'beast-serial', 'avr-serial', 'iq-file')
+RECEIVERS = ('usb', 'beast-tcp', 'avr-tcp', 'sbs-tcp', 'sbs-serial',
+             'beast-serial', 'avr-serial', 'radarcape-http', 'iq-file')
+SERIAL_BAUD_RATES = (9600, 19200, 38400, 57600, 115200, 230400, 460800,
+                     921600, 1000000, 1500000, 2000000, 3000000)
 PI24_DECODERS = ('/usr/lib/fr24/dump1090', '/usr/bin/dump1090-mutability', '/usr/bin/dump1090-fa')
 
 class ConfigError(ValueError): pass
@@ -36,10 +41,11 @@ def validate(config):
     c = copy.deepcopy(DEFAULT); c.update(config)
     if c['receiver'] not in RECEIVERS: raise ConfigError('Choose a supported receiver input.')
     if c['feed_mode'] not in ('relay', 'direct-usb'): raise ConfigError('Choose relay or direct USB feeding.')
-    for key in ['agc','bias_tee','phase_enhance','dc_filter','raw','bs','beast','autostart_receiver','feed_enabled','mlat','mlat_without_gps','mode_ac','meteo']:
+    for key in ['agc','bias_tee','phase_enhance','dc_filter','raw','bs','beast','contributor_enabled','autostart_receiver','feed_enabled','mlat','mlat_without_gps','mode_ac','meteo']:
         if type(c[key]) is not bool: raise ConfigError(key + ' must be true or false.')
     limits = {'input_port':(1,65535),'raw_port':(1024,65535),'bs_port':(1024,65535),
-              'beast_port':(1024,65535),'ppm':(-1000,1000),'range_nm':(1,21600),
+              'beast_port':(1024,65535),'contributor_port':(1024,65535),
+              'ppm':(-1000,1000),'range_nm':(1,21600),
               'aircraft_ttl':(10,3600),'global_timeout':(0,86400),'gain':(-10,60),
               'latitude':(-90,90),'longitude':(-180,180),'altitude_ft':(-2000,30000)}
     for key,(lo,hi) in limits.items():
@@ -80,21 +86,25 @@ def validate(config):
     gain = float(match.group(1))
     if not math.isfinite(gain) or gain < 0 and gain != -10 or gain > 60:
         raise ConfigError('Flightradar24 decoder gain must be -10 or 0–60 dB.')
-    if c['feed_mode'] == 'direct-usb' and c['receiver'] != 'usb':
+    if c['feed_mode'] == 'direct-usb' and c['receiver'] not in ('usb', 'radarcape-http'):
         raise ConfigError('Direct USB sharing requires the USB receiver input.')
-    if c['baudrate'] not in (57600,115200,921600,1000000,3000000): raise ConfigError('Unsupported baud rate.')
+    if c['baudrate'] not in SERIAL_BAUD_RATES: raise ConfigError('Unsupported baud rate.')
     for key in ('device','host','serial_port','iq_file','bind_interface'):
         if not isinstance(c[key],str) or len(c[key])>1024 or any(ch in c[key] for ch in '\r\n\0'):
             raise ConfigError('Invalid '+key+'.')
     if not re.fullmatch(r'[A-Za-z0-9_.:-]{1,253}',c['host']): raise ConfigError('Enter a host name or IP address without a URL scheme.')
     if c['bind_interface'] not in ('127.0.0.1','0.0.0.0'): raise ConfigError('Choose local access or LAN access for data streams.')
+    if c['contributor_bind'] not in ('127.0.0.1','0.0.0.0'):
+        raise ConfigError('Choose this PC or all interfaces for the contributor stream.')
     if os.name == 'nt':
         if not re.fullmatch(r'COM[1-9][0-9]{0,2}',c['serial_port'],re.I): raise ConfigError('Use a Windows serial port such as COM3.')
     elif not re.fullmatch(r'/dev/[A-Za-z0-9_./-]{1,240}',c['serial_port']) or '..' in Path(c['serial_port']).parts:
         raise ConfigError('Use a local serial device path such as /dev/ttyUSB0.')
     ports=[c[k+'_port'] for k in ('raw','bs','beast') if c[k]]
+    if c['contributor_enabled']:
+        ports.append(c['contributor_port'])
     if len(set(ports))!=len(ports): raise ConfigError('Enabled output ports must be different.')
-    if c['receiver']=='sbs-tcp' and (c['raw'] or c['beast'] or c['feed_enabled']):
+    if c['receiver'] in ('sbs-tcp', 'sbs-serial') and (c['raw'] or c['beast'] or c['feed_enabled']):
         raise ConfigError('SBS input contains decoded reports; use AVR or Beast input for raw output or Flightradar24 feeding.')
     if c['receiver']=='iq-file' and c['feed_enabled']: raise ConfigError('Recorded I/Q playback must not be uploaded as live traffic.')
     if not isinstance(c['original'],dict) or len(c['original'])>150: raise ConfigError('Invalid original settings.')

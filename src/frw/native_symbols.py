@@ -99,7 +99,7 @@ def symbol_path(symbol):
 
 
 def draw_aircraft_symbol(painter, point, heading=0, symbol='unknown', selected=False,
-                         emergency=False, flash_on=False, conflict=''):
+                         emergency=False, flash_on=False, conflict='', flow=''):
     painter.save()
     painter.translate(point)
     # Lighter-than-air, parachutists and obstacles have no directional silhouette.
@@ -111,8 +111,16 @@ def draw_aircraft_symbol(painter, point, heading=0, symbol='unknown', selected=F
         edge, fill = '#7a1220', '#ff2d3f' if flash_on else '#fff0f1'
     elif conflict == 'yellow':
         edge, fill = '#705400', '#ffdf00' if flash_on else '#fffde2'
+    elif selected:
+        edge, fill = '#694700', '#ffbd45'
+    elif flow == 'arrival':
+        edge, fill = '#14532d', '#22c55e'
+    elif flow == 'departure':
+        edge, fill = '#1e3a8a', '#3b82f6'
+    elif flow == 'ground':
+        edge, fill = '#334155', '#94a3b8'
     else:
-        edge, fill = ('#694700', '#ffbd45') if selected else ('#155b51', '#38c8ad')
+        edge, fill = '#155b51', '#38c8ad'
     pen = QPen(QColor(edge), 1.3)
     pen.setCosmetic(True)
     pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
@@ -165,8 +173,9 @@ class AircraftSymbolGuide(QDialog):
             grid.addWidget(icon,row,column*2)
             grid.addWidget(text,row,column*2+1)
         layout.addLayout(grid)
-        note = QLabel('Amber = selected · Flashing red = emergency · Yellow/red = estimated conflict. '
-                      'Hover over a symbol for its category and received flight details.')
+        note = QLabel('Green = arrival (descending) · Blue = departure (climbing) · Teal = en-route/other · '
+                      'Grey = on ground · Amber = selected · Flashing red = emergency · Yellow/red = estimated conflict. '
+                      'Arrival/departure colours are estimated from observed climb/descent and airport proximity; not confirmed ATC clearances.')
         note.setWordWrap(True)
         layout.addWidget(note)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)

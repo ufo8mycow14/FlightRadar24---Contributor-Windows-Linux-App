@@ -19,10 +19,21 @@ class ProtocolTests(unittest.TestCase):
         for byte in wire:out+=p.feed(bytes([byte]))
         self.assertEqual(out,[f])
         self.assertEqual(p.feed(b'junk\x1a\x33bad'+wire),[f])
+    def test_beast_mlat_result_sentinel_is_not_local_receiver_traffic(self):
+        payload=bytes.fromhex(MESSAGES[0])
+        synthetic=b'\x1a\x33'+BeastParser.MLAT_RESULT_TIMESTAMP+b'\x00'+payload
+        self.assertEqual(BeastParser().feed(synthetic),[])
+        # The filter is specific to the upstream result sentinel; real
+        # timestamped Beast arrivals continue through the normal path.
+        receiver=Frame(payload,0x123456789abc,0)
+        self.assertEqual(BeastParser().feed(receiver.beast()),[receiver])
     def test_avr_timestamp_and_bound(self):
         p=AVRParser();f=Frame(bytes.fromhex(MESSAGES[0]),123456)
         self.assertEqual(p.feed(b'log output\n'+f.avr()[:7]),[])
         self.assertEqual(p.feed(f.avr()[7:]),[f])
+        # The same reserved 48-bit sentinel is representable as a hexadecimal
+        # AVR timestamp, so reject it there as well as in Beast framing.
+        self.assertEqual(p.feed(b'@FF004D4C4154'+MESSAGES[0].encode('ascii')+b';'),[])
         self.assertIsNone(Frame(f.data).beast())
         p.feed(b'x'*100000);self.assertLessEqual(len(p.buffer),8192)
     def test_aircraft_crc_position_identity(self):
@@ -58,6 +69,25 @@ class SettingsTests(unittest.TestCase):
     def test_reject_conflicts_and_playback_upload(self):
         for values in ({'raw':True,'bs':True,'bs_port':30002},{'receiver':'iq-file','feed_enabled':True},{'gain':float('nan')},{'latitude':10},{'host':'http://example.com'},{'original':{'fr24key':'abcd'}}):
             with self.subTest(values=values),self.assertRaises(ConfigError):validate(values)
+    def test_serial_receiver_accepts_common_usb_uart_baud_rates(self):
+        for baudrate in (9600, 19200, 38400, 57600, 115200, 230400, 460800,
+                         921600, 1000000, 1500000, 2000000, 3000000):
+            with self.subTest(baudrate=baudrate):
+                self.assertEqual(validate({'receiver': 'beast-serial', 'baudrate': baudrate})['baudrate'], baudrate)
+        with self.assertRaises(ConfigError):
+            validate({'receiver': 'avr-serial', 'baudrate': 250000})
+    def test_sbs_serial_and_radarcape_http_inputs(self):
+        sbs = validate({'receiver': 'sbs-serial', 'bs': True})
+        self.assertEqual(sbs['receiver'], 'sbs-serial')
+        for setting in ('raw', 'beast', 'feed_enabled'):
+            with self.subTest(setting=setting), self.assertRaises(ConfigError):
+                validate({'receiver': 'sbs-serial', setting: True})
+        radarcape = validate({'receiver': 'radarcape-http', 'host': '192.168.1.42',
+                              'input_port': 8080, 'feed_enabled': True, 'raw': True,
+                              'bs': True, 'beast': True, 'contributor_enabled': True})
+        self.assertEqual((radarcape['host'], radarcape['input_port']), ('192.168.1.42', 8080))
+        self.assertTrue(radarcape['feed_enabled'] and radarcape['raw'] and radarcape['bs']
+                        and radarcape['beast'] and radarcape['contributor_enabled'])
     def test_import_known_original(self):
         path=ROOT/'evidence/rootfs/etc/fr24feed.ini'
         c,key,warnings=import_ini(path.read_text(),validate({}))
@@ -89,6 +119,35 @@ class ApplicationTests(unittest.TestCase):
             self.assertIn(caught.exception.code,(401,403))
         self.assertEqual(json.load(self.request('api/status'))['state'],'stopped')
         self.assertIn(b'FlightRadar24',self.request('').read())
+    @unittest.skipUnless(os.name == 'nt', 'Uses the real Windows receiver-code store')
+    def test_receiver_registration_and_explicit_code_copy_over_local_http(self):
+        self.settings.save(validate({**self.settings.value, 'latitude': 0, 'longitude': 1}))
+        create_path = 'api/planefinder/register-code'
+        copy_path = 'api/planefinder/copy-code'
+        email = 'receiver+local@example.invalid'
+        code = 'LOCAL-HTTP-TEST'
+        with patch('frw.control.create_share_code', return_value=code) as provider:
+            for path, data in ((create_path, {'email': email}), (copy_path, {})):
+                for kwargs, expected in (({'auth': False}, 401), ({'origin': 'https://example.invalid'}, 403)):
+                    with self.subTest(path=path, expected=expected):
+                        with self.assertRaises(urllib.error.HTTPError) as error:
+                            self.request(path, data, **kwargs)
+                        self.assertEqual(error.exception.code, expected)
+                with self.assertRaises(urllib.error.HTTPError) as error:
+                    self.request(path)
+                self.assertEqual(error.exception.code, 404)
+            provider.assert_not_called()
+            with self.request(create_path, {'email': email}) as response:
+                summary = json.load(response)
+            provider.assert_called_once_with(email, 0, 1)
+        self.assertTrue(summary['has_share_code'])
+        self.assertFalse(summary['enabled'])
+        self.assertNotIn(code, json.dumps(summary))
+        self.assertNotIn(email, json.dumps(summary))
+        with self.request(copy_path, {}) as response:
+            self.assertEqual(response.headers.get('Cache-Control'), 'no-store')
+            self.assertEqual(json.load(response), {'share_code': code})
+
     def test_api_persistence_and_diagnostics(self):
         values=validate({'gain':32,'latitude':-34.9,'longitude':138.6})
         self.request('api/settings',{'settings':values}).close()
@@ -121,6 +180,34 @@ class ApplicationTests(unittest.TestCase):
         with self.assertRaises(urllib.error.HTTPError) as caught:
             self.request('api/aircraft/40621D')
         self.assertEqual(caught.exception.code,404)
+    def test_headless_status_exposes_only_current_plane_finder_match(self):
+        for index in range(32):
+            self.receiver.aircraft.frame(Frame(bytes.fromhex(MESSAGES[index%4])),time.time()+index*.01)
+        service=self.receiver.planefinder
+        # Seed the service cache as if a valid upload reply had just arrived;
+        # no external Plane Finder request is made by this test.
+        service._receiver_active=True
+        service._metadata['4840D6']={
+            'icao':'4840D6','provider':'Plane Finder','registration':'VH-TEST',
+            'type':'A320','flight_number':'QF1','route':'SYD-MEL',
+            'received_at':time.time(),'expires_at':time.time()+60,
+            'encounter_callsign':'KLM1023',
+        }
+        rows=json.load(self.request('api/status'))['aircraft']
+        matched=next(row for row in rows if row['icao']=='4840D6')
+        self.assertEqual(matched['planefinder']['registration'],'VH-TEST')
+        self.assertEqual(matched['planefinder']['flight_number'],'QF1')
+
+        # A call-sign change or expiry drops the provider join in the same
+        # headless status feed, so clients cannot keep an obsolete search hit.
+        service._metadata['4840D6']['encounter_callsign']='OLD-CALL'
+        rows=json.load(self.request('api/status'))['aircraft']
+        self.assertNotIn('planefinder',next(row for row in rows if row['icao']=='4840D6'))
+        service._metadata['4840D6']['encounter_callsign']='KLM1023'
+        service._metadata['4840D6']['expires_at']=time.time()-1
+        rows=json.load(self.request('api/status'))['aircraft']
+        self.assertNotIn('planefinder',next(row for row in rows if row['icao']=='4840D6'))
+
     def test_native_recording_end_to_end(self):
         c=validate({'receiver':'iq-file','iq_file':str(ROOT/'work/decoder-test/synthetic.uc8'),'sample_rate':2000000,'error_correction':0,'raw':True,'raw_port':free_port()})
         self.settings.save(c);self.receiver.start()
@@ -202,14 +289,23 @@ class ApplicationTests(unittest.TestCase):
         finally:
             if child.poll() is None: child.terminate();child.wait(3)
     def test_headless_web_ui_metadata_and_settings_save_contract(self):
-        from frw import __version__
         web_root = ROOT/'src/frw/web'
         index_html = (web_root/'index.html').read_text(encoding='utf-8')
         app_js = (web_root/'app.js').read_text(encoding='utf-8')
-        self.assertIn(f'v{__version__}', index_html)
+        self.assertIn('id="aircraft-table"', index_html)
+        self.assertIn('data-sort-aircraft="registration"', index_html)
+        self.assertIn('data-sort-aircraft="type"', index_html)
+        self.assertIn('data-sort-aircraft="squawk"', index_html)
+        self.assertIn("metadata.registration,metadata.type", app_js)
         self.assertIn('delete next.key_storage', app_js)
         for field in ('bandwidth_khz', 'mode_ac', 'meteo', 'capture_mb'):
             self.assertIn(f"'{field}'", app_js)
+        self.assertIn("['sbs-serial','SBS serial · USB virtual COM']", app_js)
+        self.assertIn("['radarcape-http','Radarcape HTTP snapshot · display only']", app_js)
+        self.assertIn("Number($('setting-input_port').value)===30005)$('setting-input_port').value=80", app_js)
+        self.assertIn("input.disabled=radarcape", app_js)
+        self.assertIn("const displayOnly=status.input==='radarcape-http'", app_js)
+        self.assertIn('Unavailable for display-only snapshots', app_js)
         with self.request('api/settings') as resp:
             public_payload = json.load(resp)
         self.assertIn('has_key', public_payload)

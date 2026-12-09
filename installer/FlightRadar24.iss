@@ -7,7 +7,7 @@
   #define SetupOutput "..\work\installer-dist"
 #endif
 #ifndef AppVersion
-  #define AppVersion "0.12.0"
+  #define AppVersion "0.21.1"
 #endif
 #ifndef PublicRelease
   #define PublicRelease 0
@@ -20,6 +20,89 @@
 #endif
 #if !FileExists(AddBackslash(AppSource) + "runtime\drivers\winusb\manifest.json")
   #error "The offline WinUSB driver manifest is missing from the application package."
+#endif
+#if AppVersion == "0.19.0" || AppVersion == "0.19.1" || AppVersion == "0.20.0" || AppVersion == "0.20.1" || AppVersion == "0.21.0" || AppVersion == "0.21.1"
+  #if !FileExists(AddBackslash(AppSource) + "runtime\decoder\xng\xng.exe")
+    #error "The pinned xng decoder is required for a full Windows installer."
+  #endif
+  #if !FileExists(AddBackslash(AppSource) + "runtime\decoder\xng\provenance.json")
+    #error "The pinned xng provenance is required for a full Windows installer."
+  #endif
+  #if !FileExists(AddBackslash(AppSource) + "runtime\docs\xng\README.md")
+    #error "The upstream xng README is required for a full Windows installer."
+  #endif
+  #if !FileExists(AddBackslash(AppSource) + "runtime\licences\decoder-components\xng-LICENSE-APACHE.txt")
+    #error "The Apache-2.0 xng licence notice is required for a full Windows installer."
+  #endif
+  #if !FileExists(AddBackslash(AppSource) + "runtime\licences\decoder-components\xng-LICENSE-MIT.txt")
+    #error "The MIT xng licence notice is required for a full Windows installer."
+  #endif
+  #if !FileExists(AddBackslash(AppSource) + "runtime\licences\decoder-components\airframes-soapysdr-BSL-1.0.txt")
+    #error "The BSL-1.0 SoapySDR notice is required for a full Windows installer."
+  #endif
+  #if !FileExists(AddBackslash(AppSource) + "runtime\licences\decoder-components\airframes-soapyrtlsdr-MIT.txt")
+    #error "The MIT SoapyRTLSDR notice is required for a full Windows installer."
+  #endif
+  #if !FileExists(AddBackslash(AppSource) + "runtime\licences\decoder-components\airframes-rtl-sdr-GPL-2.0-LGPL-2.1.txt")
+    #error "The RTL-SDR GPL/LGPL notices are required for a full Windows installer."
+  #endif
+  #if !FileExists(AddBackslash(AppSource) + "runtime\licences\decoder-components\airframes-libusb-LGPL-2.1.txt")
+    #error "The libusb LGPL notice is required for a full Windows installer."
+  #endif
+  #if !FileExists(AddBackslash(AppSource) + "runtime\licences\decoder-components\COPYING-GPL-2.0.txt")
+    #error "The bundled WinUSB RTL-SDR GPL notice is required for a full Windows installer."
+  #endif
+  #if !FileExists(AddBackslash(AppSource) + "runtime\decoder\xng\soapy\Library\bin\SoapySDR.dll")
+    #error "The pinned SoapySDR runtime is required for a full Windows installer."
+  #endif
+  #if !FileExists(AddBackslash(AppSource) + "runtime\decoder\xng\soapy\Library\lib\SoapySDR\modules0.8\rtlsdrSupport.dll")
+    #error "The pinned RTL-SDR Soapy module is required for a full Windows installer."
+  #endif
+  #if !FileExists(AddBackslash(AppSource) + "runtime\decoder\xng\soapy\Library\lib\SoapySDR\modules0.8\rtlsdrStableSupport.dll")
+    #error "The verified stable-key RTL-SDR Soapy module is required for a full Windows installer."
+  #endif
+  #if !FileExists(AddBackslash(AppSource) + "runtime\decoder\xng\soapy\Library\bin\rtlsdr.dll")
+    #error "The pinned RTL-SDR library is required for a full Windows installer."
+  #endif
+  #if !FileExists(AddBackslash(AppSource) + "runtime\decoder\xng\soapy\Library\bin\libusb-1.0.dll")
+    #error "The pinned libusb library is required for a full Windows installer."
+  #endif
+  #if !FileExists(AddBackslash(AppSource) + "runtime\decoder\xng\soapy\provenance.json")
+    #error "The Soapy/RTL runtime provenance is required for a full Windows installer."
+  #endif
+  #if !FileExists(AddBackslash(AppSource) + "runtime\decoder\xng\soapy\rtlsdr-stable-provenance.json")
+    #error "The stable-key Soapy module provenance is required for a full Windows installer."
+  #endif
+  #if !FileExists(AddBackslash(AppSource) + "runtime\source\airframes-soapy-rtl\BUILDING.md")
+    #error "The matching Soapy/RTL source and build instructions are required for a full Windows installer."
+  #endif
+  #if !FileExists(AddBackslash(AppSource) + "runtime\source\airframes-soapy-rtl\rtl-sdr-2.0.3.tar.gz")
+    #error "The corresponding GPL/LGPL RTL-SDR source is required for a full Windows installer."
+  #endif
+  #if !FileExists(AddBackslash(AppSource) + "runtime\source\airframes-soapy-rtl\libusb-1.0.29.tar.bz2")
+    #error "The corresponding LGPL libusb source is required for a full Windows installer."
+  #endif
+  #if !FileExists(AddBackslash(AppSource) + "runtime\source\airframes-stable-rtlsdr\BUILDING.md")
+    #error "The stable-key Soapy module source overlay and build recipe are required for a full Windows installer."
+  #endif
+  #if !FileExists(AddBackslash(AppSource) + "runtime\source\airframes-stable-rtlsdr\dump1090-source.zip")
+    #error "The pinned WinUSB RTL-SDR source archive is required for a full Windows installer."
+  #endif
+  #if !FileExists(AddBackslash(AppSource) + "_internal\VCRUNTIME140.dll")
+    #error "App-local Microsoft VC runtime is required for a full Windows installer."
+  #endif
+  #if !FileExists(AddBackslash(AppSource) + "_internal\VCRUNTIME140_1.dll")
+    #error "App-local Microsoft VC runtime is required for a full Windows installer."
+  #endif
+  #if !FileExists(AddBackslash(AppSource) + "_internal\MSVCP140.dll")
+    #error "App-local Microsoft C++ runtime is required for a full Windows installer."
+  #endif
+  #if !FileExists(AddBackslash(AppSource) + "_internal\MSVCP140_1.dll")
+    #error "App-local Microsoft C++ runtime is required for a full Windows installer."
+  #endif
+  #if !FileExists(AddBackslash(AppSource) + "_internal\MSVCP140_2.dll")
+    #error "App-local Microsoft C++ runtime is required for a full Windows installer."
+  #endif
 #endif
 
 [Setup]

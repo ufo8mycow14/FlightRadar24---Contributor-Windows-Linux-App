@@ -36,15 +36,33 @@ The public repository intentionally excludes native/vendor binaries and private 
 ```text
 runtime/
   decoder/dump1090.exe
+  decoder/xng/xng.exe, provenance.json  (complete Windows 0.19.x release)
+  decoder/xng/soapy/Library/  (SoapySDR + RTL-SDR runtime DLLs)
+  decoder/xng/soapy/Library/lib/SoapySDR/modules0.8/rtlsdrStableSupport.dll
+  decoder/xng/soapy/provenance.json
+  decoder/xng/soapy/rtlsdr-stable-provenance.json
+  docs/xng/README.md
   feeder/blink.exe, cygwin1.dll, cyggcc_s-seh-1.dll
   feeder/frw-pty.exe, fr24feed, pgrep, guest-probes
   bin/cygwin-console-helper.exe
   drivers/winusb/wdi-simple.exe, manifest.json, source and licence material
-  licences/  (native components and their exact notices)
+  licences/  (native components and their exact notices, including xng/Soapy/RTL texts)
+  source/airframes-soapy-rtl/  (corresponding sources, recipes, patches and build notes)
+  source/airframes-stable-rtlsdr/  (stable selector module sources and build record)
   licenses/qt/  (Qt/PySide licences, provenance and matching-source references)
 ```
 
 The official `fr24feed` binary is proprietary. The public Windows installer excludes it. Its optional sharing task obtains the unchanged, pinned 1.0.57-1 archive directly from the vendor over HTTPS, verifies the archive and executable SHA-256 values, and retains its notices. The receiver and driver setup work without that optional download. See [release and corresponding-source information](docs/RELEASE.md).
+
+The complete Windows 0.19.x package also includes Airframes xng v0.35.1 (Windows x64) and a verified relocatable SoapySDR/RTL-SDR runtime. Stage the official xng release and sidecars, their source archives, recipes, notices and provenance before building:
+
+```powershell
+& .\scripts\stage-airframes-xng.ps1
+& .\scripts\stage-airframes-soapy-rtlsdr.ps1
+& .\work\source-delivery\build_stable_soapy_rtlsdr.ps1 -Stage
+```
+
+These steps verify the pinned xng release, each Soapy/RTL DLL, the stable RTL selector module, corresponding source archives and licence texts. The stable module hashes the raw Windows SetupAPI device path into the internal selector key and rechecks that path before opening the RTL device. Its source and build procedure are supplied under `work/source-delivery` and `runtime/source/airframes-stable-rtlsdr`; the module version/hash are recorded in `runtime/decoder/xng/soapy/rtlsdr-stable-provenance.json`. The final package preserves the xng README, provenance, notices and corresponding source materials. Build the complete package with `python build.py --full-windows-release`; an alternate staged runtime can be selected with `--xng-runtime-dir`. The normal source build can omit xng, but its Airframes radio-decoder profiles will be unavailable. The full app bundles an app-local Microsoft Visual C++ 2015–2022 x64 runtime (14.44.35211) for xng and sets `SOAPY_SDR_ROOT` and the child decoder's `PATH` to the relocatable sidecar. A source-only runtime needs compatible VC++ runtime 14.44.35208 or newer. The current UI exposes RTL-SDR as the attached xng USB device; it requires a compatible WinUSB driver. The Windows x64 app is the tested host. No SDR hardware is bundled.
 
 Once a complete runtime has been lawfully prepared:
 
@@ -54,7 +72,7 @@ python build.py --dist-dir C:\FlightRadarBuild\dist --work-dir C:\FlightRadarBui
 python installer/build_setup.py --package C:\FlightRadarBuild\dist\FlightRadar24 --output C:\FlightRadarBuild\setup --iscc 'C:\path\to\ISCC.exe'
 ```
 
-For a public receiver package, prepare the runtime without `runtime/feeder/fr24feed` and pass `--public-release` to `installer/build_setup.py`. That option refuses a package containing the proprietary executable and enables the optional vendor-download task. Keep the compatibility runtime, offline driver helper and all notices. Pair the installer with the matching app source, dependency source archive and SHA256SUMS file on the same release page. `docs/RELEASE-SOURCES.json` records the exact dependency source versions and digests for 0.7.0.
+For a public receiver package, prepare the runtime without `runtime/feeder/fr24feed` and pass `--public-release` to `installer/build_setup.py`. That option refuses a package containing the proprietary executable and enables the optional vendor-download task. Keep the compatibility runtime, offline driver helper and all notices. Pair the installer with the matching app source, dependency source archive and SHA256SUMS file on the same release page. `docs/RELEASE-SOURCES.json` records the exact dependency source versions and digests for the base dependencies. The corresponding-source download also includes the newer receiver components.
 
 Test the optional download only in disposable folders with `FRW_TEST_VENDOR_DOWNLOAD=1 python -m unittest discover -s tests -p test_feeder_download.py -v`. Without that variable, the official-network integration test is skipped while rejection/preservation tests still run. These checks do not register an account, run a feeder, change a USB driver or read a receiver profile.
 
@@ -68,6 +86,7 @@ The builder narrows DLL discovery to the interpreter/Windows paths and cleans it
 - Compatibility runtime: [Blink](https://github.com/jart/blink), 1.1.0. Apply `work/source-delivery/blink-windows.patch`. Build with Cygwin x64 using upstream `./configure` and `make -j4`. The development environment used Cygwin 3.6.12-1 and GCC 14.4.0. Copy the matching Blink and runtime DLLs into the feeder directory, plus the matching `cygwin-console-helper.exe` under `runtime/bin`.
 - Terminal supervisor: compile `work/source-delivery/frw-pty.c` using Cygwin `gcc -O2 -Wall -Wextra -Werror … -lutil`. It uses a controlling terminal for official signup and a Windows job for child cleanup. Its source has an MIT licence.
 - Discovery helpers: run `python work/source-delivery/build_guest_pgrep.py work/runtime/feeder/pgrep` and `python work/source-delivery/build_guest_probe_dispatcher.py work/runtime/feeder/guest-probes`. These are narrow vendor-probe responses, not a general Linux shell.
+- Airframes radio decoder: [airframesio/xng](https://github.com/airframesio/xng), v0.35.1 Windows x64. Run `scripts/stage-airframes-xng.ps1`, `scripts/stage-airframes-soapy-rtlsdr.ps1` and `work/source-delivery/build_stable_soapy_rtlsdr.ps1 -Stage`, then use `build.py --full-windows-release`. The full official binary and SoapySDR 0.8.1, SoapyRTLSDR 0.3.4, RTL-SDR 2.0.3, libusb 1.0.29 and stable RTL selector module are staged with provenance, corresponding sources and notices; see [third-party notices](THIRD-PARTY-NOTICES.md). The current UI exposes attached RTL-SDR only, which needs a compatible WinUSB driver. Airframes feed routes remain distinct from the xng modes that decode locally.
 - USB provisioning: the complete development package uses libwdi 1.5.1 with AMD64-only, device/interface restrictions. The public installer source validates the manifest and pinned helper hash but does not contain the helper payload. See [third-party notices](THIRD-PARTY-NOTICES.md) before packaging.
 
 The Blink patch implements `FUTEX_WAIT_BITSET` only for `MATCH_ANY` waits with absolute realtime/monotonic deadlines. It does not establish general Linux syscall compatibility. The unchanged official feeder's Windows path remains a user-mode compatibility integration. TLS certificate/hostname verification is retained.
@@ -84,6 +103,5 @@ The Linux build is experimental and needs a Linux graphical session, radio and s
 
 `src/frw/__init__.py` supplies the displayed application version and the installer's Python default. Keep the `.iss` fallback consistent when changing it. The project licence is in `LICENSE`/`COPYRIGHT`; dependencies keep their own terms.
 
-The private canonical checkout has historical runtime payloads and operational evidence. Public publication uses an explicit source allowlist and a fresh root commit, preserving the private remote/history. Do not make that existing private repository public or upload a whole data/profile directory as a shortcut.
+The private canonical checkout has historical runtime payloads and operational evidence. Public releases use an explicit source allowlist. Each release commit follows the previous public commit on `master`. Do not make that existing private repository public or upload a whole data/profile directory as a shortcut.
 The 0.9.0 Windows decoder adds optional Mode A/C demodulation and native 2.4 MHz Mode S signal/correction metadata. The upstream ZIP is pinned in `docs/RELEASE-SOURCES.json`. Patch SHA-256: `dcfc923da045e146f664b01ecd1ccddc40c9db6ee69217de4e2716d6cbde671f`; packaged decoder SHA-256: `336b5f3dee8855d3a6df15721a11a8ba8262b06cf46eef29ac8dd364a543c513`. Run `python -m unittest discover -s tests -p test_receiver_waveforms.py` on Windows with the built decoder under `work/runtime/decoder` (or set `FRW_TEST_DECODER`). The test uses synthetic UC8, not a live radio.
-

@@ -25,6 +25,7 @@ else:
     from PySide6.QtWidgets import QApplication
     from PySide6.QtTest import QTest
     from frw.config import DEFAULT
+    from frw.planefinder import PlaneFinderService
     from frw.desktop import FlightRadarWindow
     from frw.native_map import _MapCanvas
     QT_AVAILABLE = True
@@ -41,6 +42,8 @@ class FakeReceiver:
         self.feeder = SimpleNamespace(signup_process=None, signup_stop=Mock(),
                                       signup_snapshot=lambda: {'running': False, 'text': ''})
         self.aircraft = SimpleNamespace(detail=self.detail)
+        self.planefinder = PlaneFinderService(self.directory)
+        self.planefinder_status = self.planefinder.snapshot
         self.thread = None
         self.status_error = False
         self.shutdown_failures = 0
@@ -144,6 +147,119 @@ class DesktopIntegrationTests(unittest.TestCase):
         self.window.poll()
         self.wait_for(lambda: not self.window._poll_pending)
 
+    def test_airframes_lookup_is_explicit_and_retries_from_the_details_panel(self):
+        view = next(action.menu() for action in self.window.menuBar().actions()
+                    if action.menu() and action.text().replace("&", "") == "View")
+        self.assertIn("Airframes and radio sources…", [action.text() for action in view.actions()])
+        now = time.time()
+        self.window.rows = [
+            {"icao": "A00001", "callsign": "FIRST", "seen": 0, "last_seen": now, "first_seen": now - 10},
+            {"icao": "A00002", "callsign": "SECOND", "seen": 0, "last_seen": now, "first_seen": now - 20},
+        ]
+        self.window._merged_rows = None
+        self.window.last_status = {
+            "state": "receiving", "input": "usb",
+            "airframes": {"lookup_enabled": True, "lookup_revision": 4},
+        }
+        requests, details = [], []
+
+        def invoke(path, data, callback):
+            if path.startswith("/api/aircraft/") and path.endswith("/enrichment"):
+                requests.append((path, data, callback))
+            else:
+                details.append(path)
+                icao = path.rsplit("/", 1)[-1]
+                callback({"icao": icao, "callsign": next(row["callsign"] for row in self.window.rows
+                                                            if row["icao"] == icao),
+                          "first_seen": next(row["first_seen"] for row in self.window.rows
+                                             if row["icao"] == icao),
+                          "last_seen": now, "seen": 0}, None)
+
+        with patch.object(self.window.dispatcher, "invoke", side_effect=invoke):
+            self.window.select_aircraft("A00001")
+            self.assertEqual(len(requests), 1)
+            self.assertEqual(requests[0][:2], ("/api/aircraft/A00001/enrichment", {}))
+
+            # Ordinary detail/status refreshes do not call Airframes again.
+            self.window._poll_detail()
+            self.window._poll_detail()
+            self.assertEqual(len(requests), 1)
+
+            requests[0][2]({
+                "icao": "A00001", "callsign": "FIRST", "first_seen": now - 10,
+                "local": {"radio_source": {"registration": "VH-ONE"}, "messages": []},
+                "airframes": {"state": "empty", "message": "No matching aircraft."},
+                "flight": {"state": "empty", "source": "Airframes.io",
+                           "message": "No flight information returned."},
+            }, None)
+            self.assertIn("No flight information", self.window.details.airframes_lookup_status.text())
+            self.window.details.airframes_lookup_button.click()
+            self.assertEqual(len(requests), 2)
+
+            stale = requests[-1][2]
+            self.window.select_aircraft("A00002")
+            self.assertEqual(len(requests), 3)
+            stale({"icao": "A00001", "callsign": "FIRST", "first_seen": now - 10,
+                   "local": {}, "airframes": {"state": "ready", "airframe": {"tail": "STALE"}}}, None)
+            self.assertNotEqual(self.window.details.snapshot.get("icao"), "A00001")
+
+    def test_airframes_lookup_does_not_run_for_playback_expired_or_api_only_rows(self):
+        self.window.rows = [
+            {"icao": "A00001", "callsign": "FIRST", "seen": 9999, "last_seen": time.time()},
+        ]
+        self.window._merged_rows = None
+        calls = []
+        with patch.object(self.window.dispatcher, "invoke", side_effect=lambda *args: calls.append(args)):
+            self.window.config["receiver"] = "iq-file"
+            self.window.last_status = {"state": "receiving", "input": "iq-file"}
+            self.window.select_aircraft("A00001")
+            self.assertFalse(any(path.endswith("/enrichment") for path, *_ in calls))
+            self.window.config["receiver"] = "usb"
+            self.window.last_status = {"state": "receiving", "input": "usb"}
+            self.window.rows[0]["seen"] = 0
+            self.window.select_aircraft("A00001")
+            self.assertTrue(any(path.endswith("/A00001") and not path.endswith("/enrichment")
+                                for path, *_ in calls))
+            self.window._request_aircraft_enrichment("A00001")
+            self.assertTrue(any(path.endswith("/enrichment") for path, *_ in calls))
+            self.window.rows[0]["seen"] = 0
+            self.window._merged_rows = [{"icao": "A00001", "source": "fr24-api"}]
+            self.window._request_aircraft_enrichment("A00001")
+            self.assertEqual(sum(path.endswith("/enrichment") for path, *_ in calls), 1)
+
+    def test_keyboard_aircraft_selection_requests_enrichment_once(self):
+        now = time.time()
+        self.window.rows = [
+            {"icao": "A00001", "callsign": "FIRST", "seen": 0, "last_seen": now, "first_seen": now - 10},
+            {"icao": "A00002", "callsign": "SECOND", "seen": 0, "last_seen": now, "first_seen": now - 20},
+        ]
+        self.window._merged_rows = None
+        self.window.last_status = {"state": "receiving", "input": "usb",
+                                   "airframes": {"lookup_enabled": True, "lookup_revision": 4}}
+        requests = []
+
+        def invoke(path, data, callback):
+            if path.endswith("/enrichment"):
+                requests.append(path)
+                callback({"icao": path.split("/")[-2], "local": {},
+                          "airframes": {"state": "empty"}, "flight": {}}, None)
+            else:
+                icao = path.rsplit("/", 1)[-1]
+                row = next(row for row in self.window.rows if row["icao"] == icao)
+                callback({**row, "data_source": "ADS-B"}, None)
+
+        with patch.object(self.window.dispatcher, "invoke", side_effect=invoke):
+            self.window._update_table()
+            self.window.select_aircraft("A00001")
+            requests.clear()
+            self.window.table.setFocus()
+            self.window.table.setCurrentCell(0, 0)
+            QTest.keyClick(self.window.table, Qt.Key.Key_Down)
+            self.assertEqual(self.window.selected, "A00002")
+            self.window._poll_detail()
+            self.window._poll_detail()
+        self.assertEqual(requests, ["/api/aircraft/A00002/enrichment"])
+
     def test_conflicts_include_hidden_partners_and_expire_during_poll_failure(self):
         now = time.time()
         rows = []
@@ -161,7 +277,7 @@ class DesktopIntegrationTests(unittest.TestCase):
         self.window._update_table()
         self.assertEqual(set(self.window.conflicts['alerts']), {'A00001', 'A00002'})
         self.assertEqual(len(self.window.map.canvas.rows), 1)
-        self.assertIn('red', self.window.table.item(0, 10).text())
+        self.assertIn('red', self.window.table.item(0, 12).text())
         self.window.selected = 'A00001'
         self.window._update_positions()
         self.assertFalse(self.window.conflict_detail.isHidden())
@@ -175,8 +291,46 @@ class DesktopIntegrationTests(unittest.TestCase):
         self.assertFalse(self.window.conflicts['alerts'])
         self.assertEqual(self.window.conflicts['unassessed'], 2)
         self.assertTrue(self.window.conflict_detail.isHidden())
-        self.assertNotIn('conflict', self.window.table.item(0, 10).text())
+        self.assertNotIn('conflict', self.window.table.item(0, 12).text())
         self.window._poll_pending = False
+
+    def test_selecting_aircraft_loads_its_photo_without_blocking_receiver_details(self):
+        self.receiver.status.update(state='receiving', aircraft=list(self.receiver.details.values()))
+        first_lookup = threading.Event()
+        release_first = threading.Event()
+        send_first = threading.Event()
+        registrations = []
+
+        def metadata(icao, callsign):
+            registration = {'A00001': 'VH-OLD', 'A00002': 'VH-NEW'}[icao]
+            return {'registration': registration, 'received_at': time.time(), 'type': 'A320'}
+
+        def lookup(registration):
+            registrations.append(registration)
+            if registration == 'VH-OLD':
+                first_lookup.set()
+                release_first.wait(4)
+                send_first.set()
+            return {'state': 'empty', 'photos': []}
+
+        with patch.object(self.receiver.planefinder, 'metadata_for', side_effect=metadata), \
+             patch('frw.control.lookup_aircraft_photos', side_effect=lookup):
+            try:
+                self.refresh()
+                self.assertEqual(registrations, [])
+                self.window.table.selectRow(0)
+                self.wait_for(first_lookup.is_set)
+                self.window.map.aircraftSelected.emit('A00002')
+                self.wait_for(lambda: self.window.details.snapshot.get('icao') == 'A00002'
+                              and 'VH-NEW' in registrations)
+                self.assertEqual(self.window.details.planefinder_rows['registration'].text(), 'VH-NEW')
+                self.refresh()
+                self.wait_for(lambda: not self.window._detail_pending)
+                self.assertEqual(registrations, ['VH-OLD', 'VH-NEW'])
+            finally:
+                release_first.set()
+                if first_lookup.is_set():
+                    self.wait_for(send_first.is_set)
 
     def test_slow_mutation_does_not_block_gui_or_status(self):
         self.receiver.start_release.clear()
@@ -200,6 +354,25 @@ class DesktopIntegrationTests(unittest.TestCase):
         self.wait_for(lambda: not self.window._action_pending and not self.window._poll_pending)
         self.assertTrue(self.window.message.isHidden())
         self.assertIn('stopped', self.window.health.text())
+
+    def test_secondary_flarm_track_selects_from_table_and_expires(self):
+        now = time.time()
+        track = {'id': 'flarm-001', 'latitude': -34.6, 'longitude': 138.7,
+                 'observed_at': now, 'expires_at': now + 30, 'altitude_m': 500}
+        self.receiver.status['flarm'] = {'tracks': [track]}
+        with patch.object(self.receiver.aircraft, 'detail') as adsb_detail:
+            self.refresh()
+            self.assertEqual(self.window.table.rowCount(), 1)
+            self.assertEqual(self.window.rows, [])
+            self.window.table.selectRow(0)
+            self.assertEqual(self.window.selected, 'FLARM:flarm-001')
+            self.assertEqual(self.window.details.snapshot['source'], 'flarm')
+            self.assertAlmostEqual(self.window.details.snapshot['altitude'], 1640.42, places=2)
+            track['expires_at'] = now - 1
+            self.refresh()
+            self.assertEqual(self.window.table.rowCount(), 0)
+            self.assertEqual(self.window.selected, '')
+            adsb_detail.assert_not_called()
 
     def test_mixed_api_airspace_keeps_local_stats_details_and_export_separate(self):
         self.receiver.status['aircraft'] = [{'icao': 'A00001', 'callsign': 'LOCAL', 'latitude': 1, 'longitude': 2}]
@@ -319,13 +492,13 @@ class DesktopIntegrationTests(unittest.TestCase):
         self.refresh()
         self.assertIn('Recorded playback', self.window.health.text())
         self.assertIn('Recorded playback', self.window.map.summary.text())
-        self.assertEqual(self.window.table.item(0, 10).text(), 'Recorded')
+        self.assertEqual(self.window.table.item(0, 12).text(), 'Recorded')
         self.assertIn('Upload: Disabled (recorded playback)', self.window.feed_status.text())
         self.window.config.update(receiver='usb', feed_enabled=False)
         self.receiver.status['input'] = 'usb'
         self.refresh()
         self.assertIn('Live positions', self.window.map.summary.text())
-        self.assertEqual(self.window.table.item(0, 10).text(), 'Live')
+        self.assertEqual(self.window.table.item(0, 12).text(), 'Live')
         self.assertIn('Upload: Disabled', self.window.feed_status.text())
         self.assertNotIn('Upload: connected', self.window.feed_status.text())
 
@@ -389,6 +562,39 @@ class DesktopIntegrationTests(unittest.TestCase):
         self.assertEqual(self.window.list_panel.y(), self.window.map.canvas.height() - 290)
         self.assertFalse(self.window._closing)
         self.assertEqual(self.window.selected, 'A00002')
+
+    def test_find_and_sort_plane_finder_identity_and_clear_stale_match(self):
+        self.window.rows = [
+            {'icao': 'A00001', 'callsign': 'QFA123', 'squawk': '1200',
+             'planefinder': {'registration': 'VH-ZZZ', 'type': 'B738'}},
+            {'icao': 'A00002', 'callsign': 'VOZ456', 'squawk': '7700',
+             'planefinder': {'registration': 'VH-AAA', 'type': 'A320'}},
+            {'icao': 'A00003', 'callsign': 'TEST', 'squawk': '7000'},
+        ]
+        self.window._update_table()
+        self.window.search_box.setText('vh-aaa')
+        self.assertEqual(self.window.table.rowCount(), 1)
+        self.assertEqual(self.window.table.item(0, 0).text(), 'VOZ456')
+        self.assertEqual(self.window.table.item(0, 2).text(), 'VH-AAA')
+
+        # A provider column sorts by its underlying metadata, while missing
+        # values stay at the end in either direction.
+        self.window.search_box.clear()
+        self.window._sort_by_column(2)
+        self.assertEqual([self.window.table.item(i, 2).text() for i in range(3)],
+                         ['VH-AAA', 'VH-ZZZ', '—'])
+        self.window._sort_by_column(2)
+        self.assertEqual([self.window.table.item(i, 2).text() for i in range(3)],
+                         ['VH-ZZZ', 'VH-AAA', '—'])
+
+        # A fresh receiver snapshot without the provider field must remove its
+        # old search match instead of leaving an obsolete table row visible.
+        self.window.search_box.setText('vh-aaa')
+        self.window.rows = [dict(self.window.rows[1])]
+        self.window.rows[0].pop('planefinder')
+        self.window._update_table()
+        self.assertEqual(self.window.table.rowCount(), 0)
+        self.assertEqual(self.window.visible_rows(), [])
 
     def test_both_windows_support_independent_fullscreen_and_screen_movement(self):
         self.window._detach_action.trigger()

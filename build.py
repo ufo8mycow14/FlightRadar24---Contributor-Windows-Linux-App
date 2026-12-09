@@ -6,6 +6,11 @@ parser=argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--dist-dir',type=Path,default=ROOT/'work/package',help='Portable application output directory')
 parser.add_argument('--work-dir',type=Path,default=ROOT/'work/pyinstaller',help='PyInstaller temporary build directory')
 parser.add_argument('--runtime-dir',type=Path,default=ROOT/'work/runtime',help='Runtime built for the target operating system')
+parser.add_argument('--full-windows-release',action='store_true',
+                    help='Require and bundle the pinned xng decoder in a complete Windows 0.19.x, 0.20.x, or 0.21.x release')
+parser.add_argument('--xng-runtime-dir',type=Path,
+                    default=ROOT/'work/airframes-decoders/runtime',
+                    help='Staged runtime tree with verified xng, upstream README, and licence notices')
 args=parser.parse_args()
 if struct.calcsize('P') != 8: raise SystemExit('FlightRadar24 requires a 64-bit Python build.')
 if os.name == 'nt':
@@ -19,9 +24,18 @@ if os.name == 'nt':
     os.environ['PATH'] = os.pathsep.join(map(str, (Path(sys.executable).parent,
                                                  windows/'System32', windows)))
 dist=args.dist_dir.resolve(); work=args.work_dir.resolve()
-work.mkdir(parents=True,exist_ok=True)
 sys.path[:0]=[str(ROOT/'work/pythonlibs'),str(ROOT/'work/desktoplibs'),str(ROOT/'work/applibs')]
 sys.path.insert(0,str(ROOT/'src'))
+from frw import __version__
+if args.full_windows_release:
+    if os.name != 'nt': raise SystemExit('--full-windows-release is only valid for a Windows build.')
+    if __version__ not in ('0.19.0', '0.19.1', '0.20.0', '0.20.1', '0.21.0', '0.21.1'):
+        raise SystemExit('--full-windows-release requires a supported 0.19.x, 0.20.x, or 0.21.x application version.')
+    sys.path.insert(0,str(ROOT/'work'))
+    from xng_package import validate_xng_runtime
+    try: validate_xng_runtime(args.xng_runtime_dir)
+    except (OSError, ValueError, RuntimeError) as error: raise SystemExit(str(error)) from error
+work.mkdir(parents=True,exist_ok=True)
 from frw.app_icon import write_windows_icon
 from PyInstaller.__main__ import run
 icon_path=work/'FlightRadar24.ico'
@@ -44,6 +58,11 @@ run([str(ROOT/'src/launcher.py'),'--name','FlightRadar24','--onedir','--windowed
      '--exclude-module','PySide6.QtQuick','--noupx']+extra_data)
 dest=dist/'FlightRadar24'
 shutil.copytree(args.runtime_dir,dest/'runtime',dirs_exist_ok=True)
+if args.full_windows_release:
+    from xng_package import copy_xng_runtime, validate_app_local_msvc
+    copy_xng_runtime(args.xng_runtime_dir,dest/'runtime')
+    msvc_runtime=validate_app_local_msvc(dest)
+    print('Validated app-local MSVC runtime:',msvc_runtime)
 python_license=Path(sys.executable).with_name('LICENSE.txt')
 if python_license.is_file():
     license_target=dest/'runtime/licences/PYTHON-LICENSE.txt'
@@ -54,5 +73,6 @@ if not (dest/'runtime/licenses/qt').is_dir():
 for name in ('README.md','LICENSE','COPYRIGHT','THIRD-PARTY-NOTICES.md','BUILDING.md','CONTRIBUTING.md','CHANGELOG.md'):
     if (ROOT/name).exists():shutil.copyfile(ROOT/name,dest/name)
 if (ROOT/'docs').is_dir():
-    shutil.copytree(ROOT/'docs',dest/'docs',dirs_exist_ok=True)
+    shutil.copytree(ROOT/'docs',dest/'docs',dirs_exist_ok=True,
+                    ignore=shutil.ignore_patterns('PLANEFINDER-INTEGRATION.md'))
 print('Built:',dest)

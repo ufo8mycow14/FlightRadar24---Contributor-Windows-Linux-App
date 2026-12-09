@@ -88,6 +88,15 @@
       "bytes": 2341756,
       "sha256": "9bdf6fa4b5a2d91c3eaa2edd12263fdff0ae19d0ac25d3c99946cd4189a07123",
       "verified_against": "sha256"
+    },
+    {
+      "name": "xng-0.35.1-2abb3e9-source.tar.gz",
+      "version": "0.35.1",
+      "url": "https://codeload.github.com/airframesio/xng/tar.gz/2abb3e9b2523ad7ce1d1dd56149aa2716cf24392",
+      "bytes": 19531911,
+      "sha256": "ada04387ffbd57f1f0e6bbb2b413274f6123e645ecb3c711adac366d01b9a04c",
+      "verified_against": "GitHub v0.35.1 tag and its target commit. SHA-256 calculated on download. Both licence files match the distributed binary package.",
+      "checked_at_utc": "2026-12-09T02:00:36.275491+00:00"
     }
   ],
   "errors": []

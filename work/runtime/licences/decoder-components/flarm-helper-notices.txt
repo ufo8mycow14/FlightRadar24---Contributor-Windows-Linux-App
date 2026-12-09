@@ -1,0 +1,16 @@
+FlightRadar24 FLARM RTL-SDR capture helper
+Source: work/source-delivery/flarm-iq.c
+Licence: GPL-3.0-or-later. See the project root LICENSE file.
+
+The helper statically links the Windows RTL-SDR implementation from the
+project's pinned gvanem/Dump1090 source archive. Its librtlsdr and tuner
+sources are GPL-2.0-or-later. The complete GPL version 2 licence and exact
+source notices are retained in this directory as COPYING-GPL-2.0.txt and
+rtlsdr-notices.txt. The corresponding source archive is
+work/dump1090-source.zip, SHA-256
+b5d0b606965eaeada24a8c67aa4ec3b2227f6857954b1500b61f2412987eccb5.
+
+The helper-only identity accessor in work/source-delivery/flarm-iq-identity.inc
+uses the same librtlsdr List_Devices routine and is GPL-2.0-or-later.
+
+No separate RTL-SDR DLL is linked or redistributed by the helper.

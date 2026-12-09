@@ -1,0 +1,384 @@
+{
+  "source": "https://raw.githubusercontent.com/airframesio/docs/956a2519feb69485d4df05384902c65b17fb7c8a/api/openapi.yaml",
+  "source_commit": "956a2519feb69485d4df05384902c65b17fb7c8a",
+  "source_sha256": "3276ecdb106160d9f2f98aaa9f2477a6846aee2563845ca2a24e0695df337f1f",
+  "upstream_license": "Not identified by GitHub license endpoint; no permission to redistribute upstream OpenAPI text is claimed.",
+  "routes": [
+    {
+      "path": "/v1/acars/decode",
+      "method": "POST"
+    },
+    {
+      "path": "/v1/acars/stats",
+      "method": "GET"
+    },
+    {
+      "path": "/v1/airframes",
+      "method": "GET"
+    },
+    {
+      "path": "/v1/airframes/{id}",
+      "method": "GET"
+    },
+    {
+      "path": "/v1/airframes/flights/{id}",
+      "method": "GET"
+    },
+    {
+      "path": "/v1/airframes/flights/active",
+      "method": "GET"
+    },
+    {
+      "path": "/v1/airframes/flights/active/arrdep",
+      "method": "GET"
+    },
+    {
+      "path": "/v1/airframes/flights/bbox/{xmin},{ymin},{xmax},{ymax}",
+      "method": "GET"
+    },
+    {
+      "path": "/v1/airframes/iata/{iata}",
+      "method": "GET"
+    },
+    {
+      "path": "/v1/airframes/icao/{icao}",
+      "method": "GET"
+    },
+    {
+      "path": "/v1/airframes/tail/{tail}",
+      "method": "GET"
+    },
+    {
+      "path": "/v1/airlines",
+      "method": "GET"
+    },
+    {
+      "path": "/v1/airlines/{id}",
+      "method": "GET"
+    },
+    {
+      "path": "/v1/airlines/iata/{iata}",
+      "method": "GET"
+    },
+    {
+      "path": "/v1/airlines/icao/{icao}",
+      "method": "GET"
+    },
+    {
+      "path": "/v1/airport-charts/sources",
+      "method": "GET"
+    },
+    {
+      "path": "/v1/airports",
+      "method": "GET"
+    },
+    {
+      "path": "/v1/airports/{icao}/flights",
+      "method": "GET"
+    },
+    {
+      "path": "/v1/airports/{id}",
+      "method": "GET"
+    },
+    {
+      "path": "/v1/airports/{ident}/charts",
+      "method": "GET"
+    },
+    {
+      "path": "/v1/airports/bbox/{xmin},{ymin},{xmax},{ymax}",
+      "method": "GET"
+    },
+    {
+      "path": "/v1/airports/iata/{iata}",
+      "method": "GET"
+    },
+    {
+      "path": "/v1/airports/icao/{icao}",
+      "method": "GET"
+    },
+    {
+      "path": "/v1/airports/ident/{ident}",
+      "method": "GET"
+    },
+    {
+      "path": "/v1/airports/type/{type}",
+      "method": "GET"
+    },
+    {
+      "path": "/v1/airways",
+      "method": "GET"
+    },
+    {
+      "path": "/v1/airways/{designation}",
+      "method": "GET"
+    },
+    {
+      "path": "/v1/atc/facilities",
+      "method": "GET"
+    },
+    {
+      "path": "/v1/atc/facilities/{id}",
+      "method": "GET"
+    },
+    {
+      "path": "/v1/atc/frequencies",
+      "method": "GET"
+    },
+    {
+      "path": "/v1/atc/frequencies/{id}",
+      "method": "GET"
+    },
+    {
+      "path": "/v1/atc/frequencies/match",
+      "method": "GET"
+    },
+    {
+      "path": "/v1/atc/meta",
+      "method": "GET"
+    },
+    {
+      "path": "/v1/atis",
+      "method": "GET"
+    },
+    {
+      "path": "/v1/atis/{id}",
+      "method": "GET"
+    },
+    {
+      "path": "/v1/atis/latest",
+      "method": "GET"
+    },
+    {
+      "path": "/v1/decode/coverage",
+      "method": "GET"
+    },
+    {
+      "path": "/v1/decode/coverage/labels",
+      "method": "GET"
+    },
+    {
+      "path": "/v1/fixes",
+      "method": "GET"
+    },
+    {
+      "path": "/v1/fixes/{ident}",
+      "method": "GET"
+    },
+    {
+      "path": "/v1/fixes/point/{key}",
+      "method": "GET"
+    },
+    {
+      "path": "/v1/fixes/search",
+      "method": "GET"
+    },
+    {
+      "path": "/v1/fixes/sources",
+      "method": "GET"
+    },
+    {
+      "path": "/v1/flights",
+      "method": "GET"
+    },
+    {
+      "path": "/v1/flights/{id}",
+      "method": "GET"
+    },
+    {
+      "path": "/v1/flights/{id}/events",
+      "method": "GET"
+    },
+    {
+      "path": "/v1/flights/{id}/positions",
+      "method": "GET"
+    },
+    {
+      "path": "/v1/flights/{id}/stations",
+      "method": "GET"
+    },
+    {
+      "path": "/v1/flights/{id}/weather-observations",
+      "method": "GET"
+    },
+    {
+      "path": "/v1/flights/active",
+      "method": "GET"
+    },
+    {
+      "path": "/v1/flights/active/{id}",
+      "method": "GET"
+    },
+    {
+      "path": "/v1/flights/bbox/{xmin},{ymin},{xmax},{ymax}",
+      "method": "GET"
+    },
+    {
+      "path": "/v1/flights/live",
+      "method": "GET"
+    },
+    {
+      "path": "/v1/flights/live/{cacheId}",
+      "method": "GET"
+    },
+    {
+      "path": "/v1/hfdl/ground-stations",
+      "method": "GET"
+    },
+    {
+      "path": "/v1/marine/stations/{uuid}/messages",
+      "method": "GET"
+    },
+    {
+      "path": "/v1/marine/vessels/{mmsi}",
+      "method": "GET"
+    },
+    {
+      "path": "/v1/marine/voyages",
+      "method": "GET"
+    },
+    {
+      "path": "/v1/marine/voyages/{id}",
+      "method": "GET"
+    },
+    {
+      "path": "/v1/marine/voyages/{id}/messages",
+      "method": "GET"
+    },
+    {
+      "path": "/v1/marine/voyages/{id}/positions",
+      "method": "GET"
+    },
+    {
+      "path": "/v1/marine/voyages/active",
+      "method": "GET"
+    },
+    {
+      "path": "/v1/marine/voyages/bbox/{xmin},{ymin},{xmax},{ymax}",
+      "method": "GET"
+    },
+    {
+      "path": "/v1/sonde/flights",
+      "method": "GET"
+    },
+    {
+      "path": "/v1/sonde/flights/{id}",
+      "method": "GET"
+    },
+    {
+      "path": "/v1/sonde/flights/{id}/messages",
+      "method": "GET"
+    },
+    {
+      "path": "/v1/sonde/flights/{id}/positions",
+      "method": "GET"
+    },
+    {
+      "path": "/v1/sonde/flights/{id}/profile",
+      "method": "GET"
+    },
+    {
+      "path": "/v1/sonde/flights/active",
+      "method": "GET"
+    },
+    {
+      "path": "/v1/sonde/flights/bbox/{xmin},{ymin},{xmax},{ymax}",
+      "method": "GET"
+    },
+    {
+      "path": "/v1/sonde/sites",
+      "method": "GET"
+    },
+    {
+      "path": "/v1/sonde/sites/{id}",
+      "method": "GET"
+    },
+    {
+      "path": "/v1/sonde/sondes/{serial}",
+      "method": "GET"
+    },
+    {
+      "path": "/v1/space/launches",
+      "method": "GET"
+    },
+    {
+      "path": "/v1/space/launches/{id}",
+      "method": "GET"
+    },
+    {
+      "path": "/v1/space/sites",
+      "method": "GET"
+    },
+    {
+      "path": "/v1/space/sites/{code}",
+      "method": "GET"
+    },
+    {
+      "path": "/v1/space/sources",
+      "method": "GET"
+    },
+    {
+      "path": "/v1/space/summary",
+      "method": "GET"
+    },
+    {
+      "path": "/v1/space/vehicles",
+      "method": "GET"
+    },
+    {
+      "path": "/v1/stations",
+      "method": "GET"
+    },
+    {
+      "path": "/v1/stations/{id}",
+      "method": "GET"
+    },
+    {
+      "path": "/v1/stations/{id}/coverage",
+      "method": "GET"
+    },
+    {
+      "path": "/v1/stations/{id}/feeds",
+      "method": "GET"
+    },
+    {
+      "path": "/v1/stations/counts_24_hours",
+      "method": "GET"
+    },
+    {
+      "path": "/v1/stations/ident/{ident}",
+      "method": "GET"
+    },
+    {
+      "path": "/v1/stats",
+      "method": "GET"
+    },
+    {
+      "path": "/v1/stats/frequency-usage",
+      "method": "GET"
+    },
+    {
+      "path": "/v1/vdl/coverage",
+      "method": "GET"
+    },
+    {
+      "path": "/v1/vdl/coverage/geojson",
+      "method": "GET"
+    },
+    {
+      "path": "/v1/vdl/stations",
+      "method": "GET"
+    },
+    {
+      "path": "/v1/vdl/stations/{id}",
+      "method": "GET"
+    },
+    {
+      "path": "/v1/vdl/stations/geojson",
+      "method": "GET"
+    },
+    {
+      "path": "/v1/weather-observations",
+      "method": "GET"
+    }
+  ]
+}

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import base64
 import sys
 import time
 import unittest
@@ -18,8 +19,8 @@ except ImportError as exc:  # Qt itself is optional in protocol-only test enviro
     QApplication = None
     QT_IMPORT_ERROR = str(exc)
 else:
-    from PySide6.QtGui import QFontDatabase
-    from PySide6.QtCore import QPoint, Qt
+    from PySide6.QtGui import QFontDatabase, QImage
+    from PySide6.QtCore import QByteArray, QBuffer, QIODevice, QPoint, Qt
     from PySide6.QtTest import QTest
     from PySide6.QtWidgets import QApplication, QLabel, QPushButton, QToolButton
     from frw.native_details import NativeAircraftDetails
@@ -66,6 +67,44 @@ class NativeAircraftDetailsTests(unittest.TestCase):
                               "groundspeed": "ADS-B TC 19"},
             "history": history, "df": 17, "typecode": 19,
         }
+
+    def test_custom_group_follows_aircraft_and_does_not_keep_removed_or_stale_fields(self):
+        panel = self.widget
+        local = self.detail()
+        local['api_data'] = {'flights': [{'provider': 'flightaware', 'received_at': time.time(),
+                                          'row': {'gate_origin': 'A17'}}]}
+        panel.set_detail(local)
+        key = ('api_flights', 'flightaware:gate_origin')
+        panel.detail_layout['custom_groups'] = {'board': {'title': 'My board', 'order': 0, 'fields': [
+            {'section_id': key[0], 'field_id': key[1], 'label': 'Gate'},
+        ]}}
+        panel._apply_layout()
+        fields = panel.custom_group_rows['board']
+        gate_label, gate_value = fields[key]
+        self.assertEqual(gate_label.text(), 'Gate')
+        self.assertEqual(gate_value.text(), 'A17')
+        self.assertTrue(panel.custom_group_widgets['board']['section'].toggle.isChecked())
+        panel.set_detail(self.detail('A00022'))
+        self.assertEqual(gate_value.text(), '—')
+
+        old_size = panel.callsign.font().pixelSize()
+        panel.detail_layout['text_size'] = 'extra_large'
+        panel._apply_layout()
+        self.app.processEvents()
+        self.assertGreater(panel.callsign.font().pixelSize(), old_size)
+        panel.detail_layout['custom_groups']['board']['fields'] = []
+        panel._apply_layout()
+        self.assertFalse(panel.custom_group_rows['board'])
+        self.assertTrue(gate_value.isHidden())
+
+    def test_incoming_flight_times_are_absolute_utc_and_format_provider_units(self):
+        display = self.widget._format_api_data_field
+        for key in ('last_movement', 'last_seen'):
+            self.assertEqual(display(key, 1700000000, 'text'), '2023-11-14 22:13:20 UTC')
+        self.assertEqual(display('estimated_in', '2030-03-01T11:00:00+10:30', 'text'), '2030-03-01 00:30:00 UTC')
+        self.assertIn('ft', display('filed_altitude_ft', 35000, 'text'))
+        self.assertIn('statute mi', display('route_distance_miles', 192, 'text'))
+        self.assertIn('-120', display('arrival_delay_seconds', -120, 'text'))
 
     def test_received_zero_false_sources_and_sparse_history(self):
         detail = self.detail()
@@ -121,6 +160,28 @@ class NativeAircraftDetailsTests(unittest.TestCase):
         self.assertEqual(self.widget.extra_rows["api_registration"][0].text(), "Flightradar24 · Registration")
         self.assertEqual(self.widget.extra_rows["api_optional"][1].text(), "Not reported")
         self.assertEqual(self.widget.extra_rows["api_nested"][1].text(), '{"value": 4}')
+
+    def test_radarcape_snapshot_details_do_not_request_receiver_or_photo_enrichment(self):
+        now = time.time()
+        photos, providers, lookups = [], [], []
+        self.widget.photoRequested.connect(lambda *args: photos.append(args))
+        self.widget.photoProviderRequested.connect(lambda *args: providers.append(args))
+        self.widget.airframesLookupRequested.connect(lookups.append)
+        self.widget.set_detail({
+            "icao": "ABC123", "source": "radarcape-http",
+            "data_source": "Jetvision MLAT · Radarcape display data",
+            "last_seen": now - 30, "seen": 30, "callsign": "RADAR1",
+            "latitude": 51.5, "longitude": -0.12,
+            "planefinder": {"registration": "VH-ABC", "received_at": now},
+            "airframes_enrichment_context": {"first_seen": now - 60},
+        })
+        self.app.processEvents()
+
+        self.assertEqual(self.widget.status.text(), "Radarcape aircraft-list data")
+        self.assertEqual(self.widget.source.text(), "Jetvision MLAT · Radarcape display data")
+        self.assertIn("Radarcape snapshot", self.widget.subtitle.text())
+        self.assertFalse(self.widget.planefinder_photo_button.isVisible())
+        self.assertEqual((photos, providers, lookups), ([], [], []))
 
     def test_scroll_identity_extra_rows_and_close_signal(self):
         detail = self.detail()
@@ -300,6 +361,246 @@ class NativeAircraftDetailsTests(unittest.TestCase):
         self.assertEqual(self.widget.extra_rows["custom_report"][1].text(), "Stale · unavailable")
         self.assertIn("Last known", self.widget.extra_notes["custom_report"].text())
         self.assertIn("via Synthetic source", self.widget.extra_notes["custom_report"].text())
+
+    def test_planefinder_photo_lookup_starts_on_selection_and_is_credited_and_scoped(self):
+        detail = self.detail()
+        detail["planefinder"] = {"registration": "VH-OQA", "received_at": time.time(), "provider": "Plane Finder"}
+        requested = []
+        self.widget.photoRequested.connect(lambda *args: requested.append(args))
+        self.widget.set_detail(detail)
+        self.app.processEvents()
+        self.assertEqual(len(requested), 1)
+        icao, registration, sequence = requested[0]
+        self.assertEqual((icao, registration), ("A00010", "VH-OQA"))
+        self.assertFalse(self.widget.planefinder_photo_button.isEnabled())
+
+        missing = {"state": "empty", "photos": [], "message": "No public photos"}
+        self.widget.setPlaneFinderPhotoResult(icao, registration, sequence, missing)
+        self.assertIn("No public photos", self.widget.planefinder_photo_status.text())
+        self.widget.set_detail(detail)
+        self.widget._refresh_ages()
+        self.assertIn("No public photos", self.widget.planefinder_photo_status.text())
+        for _ in range(3):
+            self.widget.set_detail(detail)
+        self.assertEqual(len(requested), 1, "status refreshes must not repeat the same lookup")
+        self.widget.planefinder_photo_button.click()
+        self.widget.setPlaneFinderPhotoResult(*requested[-1], {"state": "error", "photos": [],
+                                                              "message": "Wikimedia Commons is unavailable."})
+        self.assertEqual(self.widget.planefinder_photo_status.text(), "Wikimedia Commons is unavailable.")
+        self.widget.set_detail(detail)
+        self.widget._refresh_ages()
+        self.assertEqual(self.widget.planefinder_photo_status.text(), "Wikimedia Commons is unavailable.")
+
+        # A response from a request for the old aircraft cannot populate the new selection.
+        self.widget.planefinder_photo_button.click()
+        stale_sequence = requested[-1][2]
+        other = self.detail("A00011")
+        other["planefinder"] = {"registration": "VH-NEW", "received_at": time.time()}
+        self.widget.set_detail(other)
+        self.assertEqual(requested[-1][:2], ("A00011", "VH-NEW"))
+        self.widget.setPlaneFinderPhotoResult("A00010", "VH-OQA", stale_sequence,
+                                              {"state": "ready", "photos": []})
+        self.assertIn("Loading aircraft photos", self.widget.planefinder_photo_status.text())
+        self.assertEqual(self.widget.photo_request_target, ("A00011", "VH-NEW"))
+
+        new_icao, new_registration, new_sequence = requested[-1]
+        image = QImage(2, 2, QImage.Format.Format_RGB32)
+        image.fill(Qt.GlobalColor.red)
+        buffer = QBuffer()
+        buffer.setData(QByteArray())
+        buffer.open(QIODevice.OpenModeFlag.WriteOnly)
+        image.save(buffer, "PNG")
+        image_data = base64.b64encode(bytes(buffer.data())).decode("ascii")
+        self.widget.setPlaneFinderPhotoResult(new_icao, new_registration, new_sequence, {"state": "ready", "photos": [{
+            "title": "Aircraft photo", "image_data_url": "data:image/png;base64," + image_data,
+            "photo_url": "https://commons.wikimedia.org/wiki/File:aircraft.png", "author": "Photo author",
+            "author_url": "https://commons.wikimedia.org/wiki/User:Photo_author", "license_name": "CC BY-SA",
+            "license_url": "https://creativecommons.org/licenses/by-sa/4.0/", "source": "Wikimedia Commons",
+            "attribution": "Photo by Photo author under CC BY-SA",
+        }]})
+        self.assertIn("Photo author", self.widget.planefinder_photo_layout.itemAt(1).widget().text())
+        self.assertIn("CC BY-SA", self.widget.planefinder_photo_layout.itemAt(1).widget().text())
+        self.assertFalse(self.widget.planefinder_photo_button.isVisible())
+        self.widget.set_detail(other)
+        self.widget.set_detail(other)
+        self.widget._refresh_ages()
+        self.assertEqual(self.widget.planefinder_photo_layout.count(), 2)
+        self.assertIn("Photo author", self.widget.planefinder_photo_layout.itemAt(1).widget().text())
+
+        # Opted-out/API-only rows do not expose a Plane Finder photo action.
+        self.widget.set_detail({"icao": "FR24:test", "source": "fr24-api",
+                                "planefinder": detail["planefinder"]})
+        self.assertFalse(self.widget.planefinder_photo_button.isVisible())
+
+    def test_aircraft_photos_load_when_registration_arrives_after_selection(self):
+        requested = []
+        self.widget.photoRequested.connect(lambda *args: requested.append(args))
+        detail = self.detail()
+        self.widget.set_detail(detail)
+        self.assertEqual(requested, [])
+        detail["planefinder"] = {"registration": "VH-OQA", "received_at": time.time()}
+        self.widget.set_detail(detail)
+        self.assertEqual(len(requested), 1)
+        self.widget.set_detail(detail)
+        self.assertEqual(len(requested), 1)
+
+    def test_airframes_enrichment_shows_local_decoder_reports_and_uses_exact_tail_for_photos(self):
+        requested = []
+        self.widget.photoProviderRequested.connect(lambda *args: requested.append(args))
+        enrichment = {
+            "icao": "A00010",
+            "local": {
+                "radio_source": {"registration": "VH-ABC", "flight": "TEST10", "type": "A320",
+                                  "received_at": time.time()},
+                "messages": [{"protocol": "acars", "icao": "A00010", "registration": "VH-ABC",
+                              "timestamp": time.time(), "text": "LOCAL ACARS REPORT"}],
+            },
+            "airframes": {"state": "ready", "airframe": {"icao": "A00010", "tail": "VH-ABC",
+                          "manufacturer": "Example", "updated_at": "2026-12-07T00:00:00Z",
+                          "source": "Airframes"}},
+            "photo_registration": "VH-ABC",
+        }
+        self.assertTrue(self.widget.set_enrichment(enrichment))
+        self.widget.set_detail(self.detail())  # enrichment may arrive before the receiver detail response
+        self.assertEqual(self.widget.airframes_rows["tail"].text(), "VH-ABC")
+        self.assertIn("Data provided by Airframes.io and its community of feeders",
+                      self.widget.airframes_note.text())
+        self.assertTrue(any("LOCAL ACARS REPORT" in item.widget().text()
+                            for item in (self.widget.radio_reports_layout.itemAt(i)
+                                         for i in range(self.widget.radio_reports_layout.count()))
+                            if item and item.widget()))
+        self.assertEqual(requested[0][:3], ("A00010", "VH-ABC", "airframes"))
+        sequence = requested[0][3]
+        self.widget.setPhotoResult("A00010", "VH-ABC", sequence,
+                                   {"state": "empty", "photos": []}, provider="airframes")
+        self.assertIn("No public photos", self.widget.planefinder_photo_status.text())
+
+    def test_airframes_photo_registration_must_equal_returned_airframe_tail(self):
+        requested = []
+        self.widget.photoProviderRequested.connect(lambda *args: requested.append(args))
+        self.widget.set_detail(self.detail())
+        self.widget.set_enrichment({
+            "icao": "A00010", "local": {},
+            "airframes": {"state": "ready", "airframe": {"icao": "A00010", "tail": "VH-REAL"}},
+            "photo_registration": "VH-OTHER",
+        })
+        self.assertEqual(requested, [])
+
+    def test_airframes_lookup_requires_explicit_button_and_can_be_retried(self):
+        requests = []
+        self.widget.airframesLookupRequested.connect(requests.append)
+        detail = self.detail()
+        detail["first_seen"] = 1000.0
+        self.widget.set_detail(detail)
+        for _ in range(3):
+            self.widget.set_detail(detail)
+            self.widget._refresh_ages()
+        self.assertEqual(requests, [])
+        self.assertFalse(self.widget.airframes_lookup_button.isHidden())
+        self.widget._request_airframes_lookup()
+        self.assertEqual(requests, ["A00010"])
+        self.assertIn("Looking up", self.widget.airframes_lookup_status.text())
+
+        self.widget.set_enrichment({
+            "icao": "A00010", "callsign": detail["callsign"], "first_seen": 1000.0,
+            "local": {}, "airframes": {"state": "empty", "message": "No matching aircraft."},
+            "flight": {"state": "empty", "source": "Airframes.io", "message": "No flight information returned."},
+        })
+        self.assertIn("No flight information", self.widget.airframes_lookup_status.text())
+        self.assertTrue(self.widget.airframes_lookup_button.isEnabled())
+        self.widget._request_airframes_lookup()
+        self.assertEqual(requests, ["A00010", "A00010"])
+
+    def test_airframes_results_are_bound_to_callsign_and_encounter(self):
+        detail = self.detail()
+        detail["callsign"] = "QFA123"
+        detail["first_seen"] = 1000.0
+        self.widget.set_detail(detail)
+        stale = {
+            "icao": "A00010", "callsign": "OTHER123", "first_seen": 1000.0,
+            "local": {}, "airframes": {"state": "ready", "airframe": {"tail": "STALE"}},
+        }
+        self.assertFalse(self.widget.set_enrichment(stale))
+        current = {
+            "icao": "A00010", "callsign": "QFA123", "first_seen": 1000.0,
+            "local": {}, "airframes": {"state": "ready", "airframe": {"tail": "VH-ONE"}},
+            "flight": {"state": "ready", "flight_number": "QF123"},
+        }
+        self.assertTrue(self.widget.set_enrichment(current))
+        self.assertEqual(self.widget.airframes_rows["tail"].text(), "VH-ONE")
+        self.assertEqual(self.widget.airframes_flight_rows["flight_number"].text(), "QF123")
+        changed = {**detail, "callsign": "QFA999", "first_seen": 2000.0}
+        self.widget.set_detail(changed)
+        self.assertEqual(self.widget.airframes_rows["tail"].text(), "Not reported")
+        self.assertEqual(self.widget.airframes_flight_rows["flight_number"].text(), "Not returned")
+
+    def test_airframes_flight_status_and_estimated_time_are_shown_when_returned(self):
+        self.widget.set_detail(self.detail())
+        self.widget.set_enrichment({
+            "icao": "A00010", "local": {},
+            "airframes": {"state": "empty"},
+            "flight": {
+                "state": "ready", "origin": "LHR", "origin_name": "London Heathrow",
+                "destination": "SYD", "destination_name": "Sydney",
+                "flight_status": "En route", "arrival_time": "2026-12-08T08:00:00Z",
+                "arrival_time_kind": "estimated", "flight_updated_at": "2026-12-07T08:00:00Z",
+            },
+        })
+        self.assertEqual(self.widget.airframes_flight_rows["origin"].text(), "LHR — London Heathrow")
+        self.assertEqual(self.widget.airframes_flight_rows["destination"].text(), "SYD — Sydney")
+        self.assertEqual(self.widget.airframes_flight_rows["flight_status"].text(), "En route")
+        self.assertEqual(self.widget.airframes_flight_rows["flight_updated_at"].text(), "2026-12-07T08:00:00Z")
+        labels = [self.widget.airframes_flight_grid.itemAtPosition(i, 0).widget().text()
+                  for i in range(self.widget.airframes_flight_grid.rowCount())]
+        self.assertIn("Arrival (estimated)", labels)
+
+    def test_replacement_encounter_does_not_retrigger_photos_or_keep_enrichment(self):
+        requested = []
+        self.widget.photoRequested.connect(lambda *args: requested.append(args))
+        first = self.detail()
+        first["first_seen"] = 1000.0
+        first["callsign"] = "QFA123"
+        first["planefinder"] = {"registration": "VH-OQA", "received_at": time.time()}
+        self.widget.set_detail(first)
+        self.assertEqual(len(requested), 1)
+        replacement = dict(first, callsign="QFA999", first_seen=2000.0)
+        self.widget.set_detail(replacement)
+        self.assertEqual(len(requested), 1)
+        self.assertEqual(self.widget.airframes_rows["tail"].text(), "Not reported")
+
+    def test_aircraft_photos_do_not_load_for_playback_expired_or_non_adsb_rows(self):
+        requested = []
+        self.widget.photoRequested.connect(lambda *args: requested.append(args))
+        fresh = {"registration": "VH-OQA", "received_at": time.time()}
+        for input_type, row in (
+            ("iq-file", {"icao": "A00010", "planefinder": fresh}),
+            ("practice", {"icao": "A00010", "planefinder": fresh}),
+            ("usb", {"icao": "A00010", "source": "fr24-api", "planefinder": fresh}),
+            ("usb", {"icao": "A00010", "source": "flarm", "planefinder": fresh}),
+            ("usb", {"icao": "A00010", "source": "practice", "planefinder": fresh}),
+            ("usb", {"icao": "A00010", "planefinder": {
+                "registration": "VH-OQA", "received_at": time.time() - 7 * 60 * 60,
+            }}),
+        ):
+            self.widget.set_detail(row, input_type)
+        self.assertEqual(requested, [])
+
+    def test_photo_completion_is_discarded_if_input_switches_to_playback(self):
+        requested = []
+        self.widget.photoRequested.connect(lambda *args: requested.append(args))
+        detail = self.detail()
+        detail["planefinder"] = {"registration": "VH-OQA", "received_at": time.time()}
+        self.widget.set_detail(detail, "usb")
+        self.assertEqual(len(requested), 1)
+        self.widget.set_detail(detail, "iq-file")
+        self.assertIsNone(self.widget.photo_request_target)
+        self.widget.setPlaneFinderPhotoResult(*requested[0], {"state": "ready", "photos": [{
+            "title": "Should not appear", "image_data_url": "data:image/png;base64,",
+            "photo_url": "https://commons.wikimedia.org/wiki/File:old.png",
+        }]})
+        self.assertEqual(self.widget.planefinder_photo_layout.count(), 0)
+        self.widget.set_detail(detail, "usb")
+        self.assertEqual(len(requested), 2)
 
 
 if __name__ == "__main__":

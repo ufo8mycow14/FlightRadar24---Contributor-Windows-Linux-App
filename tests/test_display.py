@@ -99,6 +99,23 @@ class DisplayFormattingTests(unittest.TestCase):
         self.assertTrue(quick_match({'icao': '7C1234'}, '7c12'))
         self.assertFalse(quick_match({'callsign': 'QFA123'}, 'vir'))
 
+    def test_search_and_sort_plane_finder_metadata(self):
+        rows = [
+            {'icao': '7C0001', 'callsign': 'QFA123', 'squawk': '1200',
+             'planefinder': {'registration': 'VH-ABC', 'type': 'A320'}},
+            {'icao': '7C0002', 'callsign': 'VOZ456', 'squawk': '7700',
+             'planefinder': {'registration': 'VH-XYZ', 'type': 'B738'}},
+            {'icao': '7C0003', 'callsign': 'TEST', 'squawk': '7000'},
+        ]
+        self.assertTrue(quick_match(rows[0], 'vh-abc'))
+        self.assertTrue(quick_match(rows[1], 'B738'))
+        self.assertTrue(quick_match(rows[1], '7700'))
+        self.assertFalse(quick_match(rows[2], 'vh-abc'))
+        self.assertEqual([row['icao'] for row in sort_rows(rows, 'registration')],
+                         ['7C0001', '7C0002', '7C0003'])
+        self.assertEqual([row['icao'] for row in sort_rows(rows, 'type', reverse=True)],
+                         ['7C0002', '7C0001', '7C0003'])
+
     def test_display_validation_and_feature_migration(self):
         self.assertEqual(validate_display({})['units'], 'aviation')
         self.assertEqual(validate_display({'units': 'metric'})['map_labels'], 'callsign')
@@ -182,10 +199,14 @@ class WorkspaceTests(unittest.TestCase):
         self.window = FlightRadarWindow(self.receiver)
         now = time.time()
         self.window.rows = [
-            {'icao': '7C0001', 'callsign': 'QFA123', 'altitude': 35000, 'groundspeed': 450,
+            {'icao': '7C0001', 'callsign': 'QFA123',
+             'planefinder': {'registration': 'VH-ABC', 'type': 'A320'},
+             'altitude': 35000, 'groundspeed': 450,
              'track': 90, 'vertical_rate': 0, 'squawk': '1200', 'seen': 2.0,
              'latitude': 0.0, 'longitude': 1.0, 'last_seen': now},
-            {'icao': '7C0002', 'callsign': 'VOZ456', 'altitude': 5000, 'groundspeed': 180,
+            {'icao': '7C0002', 'callsign': 'VOZ456',
+             'planefinder': {'registration': 'VH-XYZ', 'type': 'B738'},
+             'altitude': 5000, 'groundspeed': 180,
              'track': 270, 'vertical_rate': -1500, 'squawk': '7700', 'seen': 5.0,
              'latitude': 0.5, 'longitude': 0.0, 'last_seen': now},
             {'icao': '7C0003', 'callsign': '', 'seen': 9.0, 'last_seen': now},
@@ -199,22 +220,32 @@ class WorkspaceTests(unittest.TestCase):
 
     def test_table_formats_units_distance_and_emergency(self):
         table = self.window.table
-        self.assertEqual(table.columnCount(), 11)
-        self.assertEqual(table.item(0, 2).text(), '35,000 ft · FL350')
-        self.assertEqual(table.item(0, 7).text(), '60 NM')
-        self.assertEqual(table.item(0, 8).text(), '090°')
-        self.assertIn('General emergency', table.item(1, 6).toolTip())
-        self.assertEqual(table.item(2, 2).text(), '—')
-        self.assertEqual(table.item(2, 10).text(), 'Not received')
+        self.assertEqual(table.columnCount(), 13)
+        self.assertEqual(table.item(0, 2).text(), 'VH-ABC')
+        self.assertEqual(table.item(0, 3).text(), 'A320')
+        self.assertEqual(table.item(0, 4).text(), '35,000 ft · FL350')
+        self.assertEqual(table.item(0, 9).text(), '60 NM')
+        self.assertEqual(table.item(0, 10).text(), '090°')
+        self.assertIn('General emergency', table.item(1, 8).toolTip())
+        self.assertEqual(table.item(2, 4).text(), '—')
+        self.assertEqual(table.item(2, 12).text(), 'Not received')
 
     def test_find_box_and_sorting(self):
-        self.window._search_changed('voz')
+        self.window._search_changed('vh-xyz')
         self.assertEqual([r['icao'] for r in self.window.visible_rows()], ['7C0002'])
         self.window._search_changed('')
-        self.window._sort_by_column(2)  # altitude ascending, missing last
+        self.window.selected = '7C0002'
+        self.window._sort_by_column(4)  # altitude ascending, missing last
         self.assertEqual([r['icao'] for r in self.window.visible_rows()], ['7C0002', '7C0001', '7C0003'])
-        self.window._sort_by_column(2)  # toggle descending
+        self.assertEqual(self.window.table.item(self.window.table.currentRow(), 0).text(), 'VOZ456')
+        self.window._sort_by_column(4)  # toggle descending
         self.assertEqual([r['icao'] for r in self.window.visible_rows()], ['7C0001', '7C0002', '7C0003'])
+        self.window._sort_key = None
+        self.window._sort_by_column(3)
+        self.assertEqual([r['icao'] for r in self.window.visible_rows()], ['7C0001', '7C0002', '7C0003'])
+        self.window._sort_key = None
+        self.window._search_changed('7700')
+        self.assertEqual([r['icao'] for r in self.window.visible_rows()], ['7C0002'])
 
     def test_map_first_layout_and_list_overlay(self):
         # The range-radar box is gone; reception/sharing status is in the very
@@ -233,12 +264,23 @@ class WorkspaceTests(unittest.TestCase):
         anchors = {id(widget): anchor for widget, anchor in self.window.map._overlays}
         self.assertEqual(anchors[id(self.window.list_panel)], 'bottom-full')
         self.assertEqual(anchors[id(self.window.details_panel)], 'details-left')
+        self.assertEqual(anchors[id(self.window.paths_panel)], 'paths-top')
+        self.assertEqual(anchors[id(self.window.weather_card)], 'weather-bottom-right')
         self.assertEqual(anchors[id(self.window.message)], 'top-message')
         self.assertIs(self.window.table.parent(), self.window._list_body)
+        # Aircraft list is hidden by default on startup (no bottom bar across map).
+        self.assertTrue(self.window._list_collapsed)
+        self.assertTrue(self.window.list_panel.isHidden())
+        self.assertFalse(self.window.map.list_button.isChecked())
+        self.assertEqual(self.window.map.canvas.bottom_reserved, 0)
+        self.window.map.list_button.click()
+        self.assertFalse(self.window._list_collapsed)
+        self.assertFalse(self.window.list_panel.isHidden())
         self.assertEqual(self.window.list_panel._overlay_height, 280)
+        self.assertGreater(self.window.map.canvas.bottom_reserved, 0)
         self.window._set_list_collapsed(True)
-        self.assertEqual(self.window.list_panel._overlay_height, 42)
-        self.assertLess(self.window.list_panel.height(), 280)
+        self.assertTrue(self.window.list_panel.isHidden())
+        self.assertEqual(self.window.map.canvas.bottom_reserved, 0)
         self.window._set_list_collapsed(False)
         self.assertEqual(self.window.details_panel._overlay_height, 540)
         self.assertTrue(self.window.details_panel.isHidden())
@@ -246,22 +288,22 @@ class WorkspaceTests(unittest.TestCase):
         self.assertFalse(self.window.details_panel.isHidden())
         self.window.clear_selection()
         self.assertTrue(self.window.details_panel.isHidden())
-        headers = [self.window.table.horizontalHeaderItem(i).text() for i in range(11)]
-        self.assertIn('°T', headers[8])
+        headers = [self.window.table.horizontalHeaderItem(i).text() for i in range(13)]
+        self.assertIn('°T', headers[10])
         self.window.features = validate_features({'display': {'north_reference': 'magnetic', 'magnetic_variation': 10}})
         self.window._update_table_headers()
         self.window._update_table()
-        headers = [self.window.table.horizontalHeaderItem(i).text() for i in range(11)]
-        self.assertIn('°M', headers[8])
-        self.assertEqual(self.window.table.item(0, 8).text(), '080°')  # 090 true - 10 variation
+        headers = [self.window.table.horizontalHeaderItem(i).text() for i in range(13)]
+        self.assertIn('°M', headers[10])
+        self.assertEqual(self.window.table.item(0, 10).text(), '080°')  # 090 true - 10 variation
 
     def test_metric_units_change_headers_and_values(self):
         self.window.features = validate_features({'display': {'units': 'metric'}})
         self.window._update_table_headers()
         self.window._update_table()
-        headers = [self.window.table.horizontalHeaderItem(i).text() for i in range(11)]
-        self.assertIn('km/h', headers[3])
-        self.assertEqual(self.window.table.item(0, 2).text(), '10,668 m')
+        headers = [self.window.table.horizontalHeaderItem(i).text() for i in range(13)]
+        self.assertIn('km/h', headers[5])
+        self.assertEqual(self.window.table.item(0, 4).text(), '10,668 m')
 
     def test_profile_local_ui_settings_and_escape_ctrl_e_shortcuts(self):
         from PySide6.QtTest import QTest

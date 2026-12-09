@@ -20,6 +20,11 @@ class ControlServer(ThreadingHTTPServer):
         threading.Thread(target=self.shutdown,daemon=True).start()
     @property
     def url(self): return f'http://127.0.0.1:{self.server_port}/'
+    def service_actions(self):
+        tick = getattr(self.receiver, 'tick_api_data', None)
+        if tick:
+            tick()
+        super().service_actions()
 
 class Handler(BaseHTTPRequestHandler):
     server_version = f'FlightRadar24/{__version__}'
@@ -50,12 +55,20 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         path = urlsplit(self.path).path
         if not path.startswith('/api/'):
-            files = {'/':'index.html','/app.js':'app.js','/map.js':'map.js','/details.js':'details.js','/style.css':'style.css',
+            files = {'/':'index.html','/app.js':'app.js','/map.js':'map.js','/details.js':'details.js','/details-window.js':'details-window.js','/style.css':'style.css',
+                     '/airframes-catalog.js':'airframes-catalog.js','/airframes.js':'airframes.js',
+                     '/airframes.css':'airframes.css',
+                     '/receiver-views.js':'receiver-views.js','/receiver-views.css':'receiver-views.css',
+                     '/api-data.js':'api-data.js',
+                     '/radarcape-display.js':'radarcape-display.js',
                      '/vendor/leaflet/leaflet.js':'vendor/leaflet/leaflet.js',
                      '/vendor/leaflet/leaflet.css':'vendor/leaflet/leaflet.css'}
             if path not in files: return self.send_body(404,{'error':'Not found.'})
             target = self.server.webroot/files[path]
-            return self.send_body(200,target.read_bytes(),mimetypes.guess_type(target.name)[0] or 'application/octet-stream')
+            content = target.read_bytes()
+            if path == '/':
+                content = content.replace(b'{{app_version}}', __version__.encode('ascii'))
+            return self.send_body(200,content,mimetypes.guess_type(target.name)[0] or 'application/octet-stream')
         if self.allowed(): return self.send_result(self.server.controller.execute(self.path,'GET'))
     def do_POST(self):
         if not self.allowed(): return

@@ -34,6 +34,15 @@ def observation(icao='ABC123',**changes):
         'track':0,'vertical_rate':0,'on_ground':False,'squawk':'1200','data_source':'ADS-B',**changes}
 
 class FilterTests(unittest.TestCase):
+    def test_radarcape_snapshot_has_a_separate_display_filter(self):
+        row = {"source": "radarcape-http", "data_source": "Radarcape"}
+        requested = validate_filter({"source": "Radarcape aircraft list"})
+        self.assertTrue(matches(row, requested))
+        self.assertFalse(matches(row, validate_filter({"source": "Local receiver only"})))
+        self.assertFalse(matches({"source": "sbs-serial"}, requested))
+        with self.assertRaises(ConfigError):
+            validate_features({**FEATURE_DEFAULT, "rules": [rule(filter=requested)]})
+
     def test_exact_prefix_or_and_unknown_values(self):
         criteria=validate_filter({'callsigns':'ABC*, TEST123','icaos':'ABC123,ABC124','altitude_min':0,'altitude_max':1000,'speed_max':100})
         self.assertTrue(matches(observation(),criteria,(0,0)))

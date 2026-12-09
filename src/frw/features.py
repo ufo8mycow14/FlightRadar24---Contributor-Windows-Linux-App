@@ -23,7 +23,7 @@ RECEIVER_SOURCES = (
     'Mode S / Comm-B',
     'SBS/BaseStation input',
 )
-DISPLAY_ONLY_SOURCES = ('Local receiver only', 'Flightradar24 API')
+DISPLAY_ONLY_SOURCES = ('Local receiver only', 'Flightradar24 API', 'Radarcape aircraft list')
 ALL_FILTER_SOURCES = RECEIVER_SOURCES + DISPLAY_ONLY_SOURCES
 CHANNELS = ('in_app', 'sound', 'desktop', 'email', 'webhook')
 FEATURE_DEFAULT = {
@@ -105,10 +105,13 @@ def matches(row, criteria, station=None):
             return False
     source_filter = criteria.get('source', 'any')
     if source_filter == 'Local receiver only':
-        if row.get('source') == 'fr24-api' or row.get('data_source') == 'Flightradar24 API':
+        if row.get('source') in ('fr24-api', 'radarcape-http') or row.get('data_source') == 'Flightradar24 API':
             return False
     elif source_filter == 'Flightradar24 API':
         if row.get('source') != 'fr24-api' and row.get('data_source') != 'Flightradar24 API':
+            return False
+    elif source_filter == 'Radarcape aircraft list':
+        if row.get('source') != 'radarcape-http':
             return False
     elif source_filter != 'any' and row.get('data_source') != source_filter:
         return False

@@ -1,5 +1,81 @@
 # Changes
 
+## 0.21.1 — 9 December 2026
+
+- Plane Finder sharing now recovers after temporary upload failures and rejected batches. It retries with fresh observations, honours the provider’s retry delay and records delivery status changes in diagnostics. If Plane Finder rejects the credentials (HTTP 401 or 403), sharing pauses for the operator to check the receiver code.
+
+## 0.21.0
+
+- Redesign Aircraft Details in the Windows and web apps with saved field and section layouts, custom labels, adjustable spacing and multiple columns. Detach the panel to another screen and keep it in sync with selections on the main map and aircraft table.
+- Show available incoming aircraft and flight fields with their provider and retrieval time. Open a specific cached result from API Data, including a named flight without an ICAO24 address.
+
+## 0.20.1
+
+- Save a Plane Finder receiver share code before entering antenna coordinates. Both the Windows and web settings confirm when Windows has stored the code. If sharing still needs a location, the app keeps the code and explains how to enable sharing.
+
+## 0.20.0
+
+- Display a Jetvision Radarcape’s published aircraft list over HTTP while its own feeders continue running. A Radarcape configured for BaseStation output on its rear USB gadget can also supply decoded reports through SBS serial.
+- Read a standalone receiver’s decoded output over USB serial or an incoming TCP connection. The desktop and web radio-source settings also support connecting to an existing TCP server or listening for UDP. Added setup guides for Airframes, Flightradar24, FlightAware, OpenSky and Plane Finder hardware.
+- Accept additional standard baud rates on the main Beast and AVR serial inputs. Reassemble multipart AIS sentences separately for each sender and connection, and forward all original sentences from a completed report when sharing is enabled.
+
+## 0.19.1
+
+- Changed Airframes enrichment to run only when an operator selects a live locally received aircraft. A fresh exact civil match on ICAO and locally received callsign can return flight number, airline only when supplied, origin/destination and departure/arrival times labelled actual, estimated or scheduled. Stale results are discarded when the aircraft encounter changes. Retry or reselect to request again. New settings default lookups on, while a saved lookup-off preference remains off. Local receiver updates continue while enrichment runs.
+- Search credited public photos only for the selected aircraft with a matching registration. Photo images remain in process memory and are not saved to disk.
+- Verified the selected flight lookup with anonymous access. Selecting the same aircraft can reuse its cached result. Idle receiver updates make no Airframes lookup requests.
+
+## 0.19.0
+
+- Added Airframes settings in desktop and web controls, separate opt-in feed sharing and display-only ICAO airframe lookups. The identity lookup supported public access and an optional account key. Added on-demand catalogue queries and up to eight additional radio-source profiles. Confirm station credit in the Airframes account after sending live traffic.
+- Added documented Airframes ingest routes for ACARS, VDL2, HFDL, Inmarsat Aero, Iridium ACARS, AIS and radiosonde sources. Iridium is available in this app as an external aviation ACARS TCP input. ADS-B/UAT are not uploaded to Airframes, and decoder support for other modes does not imply a feed route.
+- Added the pinned Airframes xng v0.35.1 Windows x64 decoder and verified SoapySDR 0.8.1, SoapyRTLSDR 0.3.4, RTL-SDR 2.0.3 and libusb 1.0.29 sidecars to complete Windows packages, with corresponding sources, licence notices and hash provenance. The app supplies an app-local VC++ runtime; RTL still needs a compatible WinUSB driver. No live radio hardware was tested.
+
+## 0.18.1
+
+- Load credited public aircraft photos automatically inline when an aircraft is selected and a fresh Plane Finder registration is available. The selected registration is searched on Wikimedia Commons; retrieved images remain in memory and are not saved as a local archive.
+
+## 0.18.0
+
+- Extended the existing Plane Finder returned metadata with searchable/sortable registration and aircraft-type columns. Flight number and route remain in the attributed details panel, with a link to the matching Plane Finder aircraft page. Added credited Wikimedia Commons photo lookups by exact registration; these are on demand and do not use Plane Finder's undocumented photo endpoint.
+- Added native and web receiver views for a 3D view of fresh received aircraft, 24-hour observed-position coverage, and receiver input/message performance. Coverage is based on observed positions and does not promise RF range; hardware telemetry is shown only when the receiver reports it.
+- Added a Plane Finder client dashboard link on port 30053 and clear availability states for GPS, power and survey information that the selected receiver cannot report.
+
+## 0.17.0
+
+- FlightAware PiAware and the OpenSky Network feeder can now connect simultaneously to a dedicated live Beast output while Flightradar24 uses its official feeder. Configure the output in desktop or web settings. It defaults to off and pauses for recorded playback and unsupported inputs.
+- Added feeder setup instructions and a local connection count. Check each provider's station page to confirm recent uploads.
+
+## 0.16.0
+
+- Added a secondary Windows RTL-SDR receiver setting for Australian FLARM. Nearby aircraft with a supported, trackable position report can appear on the map and in the aircraft list. The app remembers the selected Windows USB device, including receivers that report a blank serial number.
+- Added separate MLAT diagnostics for Flightradar24 and Plane Finder. Flightradar24 shows the feeder's decision alongside the local request. Plane Finder shows whether the sender can contribute timed observations.
+- Excluded synthetic MLAT result frames carrying the reserved `FF004D4C4154` timestamp from timestamped AVR and Beast receiver inputs so a calculated position cannot be uploaded as a local radio observation.
+
+## 0.15.1
+
+- Added **Create receiver share code** to the Windows and web Plane Finder settings. The app submits your email address and saved antenna coordinates over HTTPS when you select the button. It stores an issued code on the receiver computer and leaves sharing off until you enable it.
+- Added a copy action for linking the saved code in the Plane Finder receiver dashboard. You can also enter a code you already have or open a support email draft.
+
+## 0.15.0
+
+- Added **Receiver & settings → Plane Finder** to the Windows desktop and headless control panel. Operators can prepare a share-code request for Plane Finder support, store an issued code with Windows DPAPI, and switch sharing on or off during reception.
+- Added an independent HTTPS sender for live local USB, Beast and AVR observations. The aircraft detail view can show provider-attributed registration, type, flight number and route when Plane Finder includes them in the upload reply. Live acceptance and station credit still require a check with an issued receiver code.
+
+## 0.14.0
+
+- **Per-airport observed flight paths (runway & wind filters).** Bundled public-domain OurAirports runway geometry (`src/frw/data/runways.json`, 12,532 airports / 15,748 runways with provenance) and added a per-airport **Airport flight paths** layer (`PTH` map button or `View → Airport flight paths`). Reconstructs observed arrival, departure and overflight tracks from your own local SQLite `samples` history (`GET /api/airport-paths`), lets you toggle each airport on or off independently (persisted in `airport-paths-ui.json`), and filters tracks by **All flows**, **By runway** (highlighting the selected runway in gold), or **By wind** (8-point wind direction matching headwind runways with an airfield wind arrow).
+- **Dotted aircraft trails & Arrival / Departure colour-coding.** Changed live plane trailing lines to a crisp single dotted line and colour-coded live aircraft icons and trails by observed vertical/terminal flow: **Emerald Green** for descending arrivals, **Royal Blue** for climbing departures, **Teal** for en-route/cruise traffic, and **Slate** for aircraft on the ground (while preserving Amber for selected, flashing Red for emergencies, and Yellow/Red conflict alerts at highest priority).
+- **Road vs Aerial (Satellite) map layer.** Added a right-hand `SAT` map toggle (plus `View → Aerial (Satellite) map layer` and `Display & units`) switching between OpenStreetMap Road tiles and Esri World Imagery satellite tiles with matching dynamic attribution and separate tile-cache keys.
+- **Bottom-right Airport Weather card.** Added a compact closable **Weather** overlay (`WX` map button or `View → Weather card`) displaying public NOAA AviationWeather.gov METAR observations by 4-letter airport ICAO code only (never sending station coordinates): custom-painted sky icon, condition, spoken wind speed/direction, observation time, temperature, pressure, visibility, and a one-click button linking the current airport wind direction directly into **Airport flight paths**.
+- **Clean map-first startup without an automatic bottom aircraft list bar.** Hid the bottom **Aircraft list** overlay by default when the program loads; enable or hide it on demand via the `LIST` button on the right-hand map toolbar, `View → Aircraft list`, or `Ctrl+F` (multi-monitor Detach remains available whenever the list is open).
+
+## 0.13.0
+
+- **Complete received-data display in Aircraft details & Receiver quality.** Exposed list-valued Comm-B registers (`supported_bds` under **Signal integrity & capability** and `bds_candidates` under **Additional received data**), per-aircraft 48-bit 12 MHz receiver clock ticks (`receiver_clock_ticks`), last raw Mode S hex frame (`last_raw_frame`), and previously ignored BaseStation/SBS columns (`sbs_msg_type`, `sbs_session_id`, `sbs_aircraft_id`, `sbs_flight_id`, `sbs_generated`, `sbs_logged`) across both the native desktop and headless web UIs. Added a live session decoder rejection breakdown (CRC fail, untrusted ICAO, position rejected/out-of-range, altitude/velocity mismatch, CPR bootstrap held/reset, ambiguous Comm-B, reserved ADS-B) and a live **Anonymous Mode A/C replies** table (showing alternative Mode A squawk, SPI, and possible Mode C Gillham pressure altitude without linking them to ICAO24 tracks) on **Receiver → Reception quality**.
+- **Richer SQLite history (`user_version = 3`) & new Statistics views.** Migrated `airspace.sqlite3` cleanly to schema v3 without losing retained data: expanded `encounters` with `min_alt`, `max_distance`, `squawk`, `category`, `emergency_state`, mean signal level (`signal_sum`/`signal_count`), `corrected_count`, and vertical-rate extremes (`min_vr`/`max_vr`); expanded `samples` with callsign, altitude source, GNSS altitude, vertical rate, squawk, flight state, category, emergency state, signal level, corrected bits, IAS/TAS/Mach, heading, roll, selected altitude, pressure setting, data source, and sparse JSON extras (autopilot modes, integrity codes, `supported_bds`, and opt-in Comm-B weather); and added a retention-bounded `quality_history` table recording RF signal quality, Mode A/C counts, and decoder rejection diagnostics independently of log files. Surfaced both **Sampled observations** (with live search filtering) and **Reception quality** as dedicated exportable tabs in **Statistics**.
+- **Expanded receiver CSV exports.** Expanded desktop (`File → Export aircraft CSV…`) and headless web CSV exports from 10 columns to full receiver telemetry (including distance, bearing, altitude/vertical-rate sources, airspeeds, heading/roll, selected targets/autopilot modes, signal strength/corrections, integrity codes, `supported_bds`, opt-in weather, clock ticks, raw hex, and message counts) while preserving formula-injection neutralisation and keeping Flightradar24 API data strictly display-only.
+
 ## 0.12.0
 
 - **Windows taskbar & shell icon reliability.** Guarded `[Icons]` entries in `installer/FlightRadar24.iss` with `not IsIsolatedInstall` (preventing isolated installer test runs from overwriting the Start Menu shortcut when `DisableProgramGroupPage=yes` ignores `/NOICONS`), refreshed existing desktop shortcuts automatically on upgrade, added `SetupIconFile` embedding and `SHChangeNotify` shell icon-cache refresh on install/upgrade, and set explicit window icons on the main window, detached Aircraft table window, and Practice dialog.

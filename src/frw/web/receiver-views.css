@@ -1,0 +1,21 @@
+.receiver-views { display: grid; gap: 1rem; min-width: 0; }
+.receiver-view-heading,
+.receiver-view-controls,
+.receiver-view-tabs { display: flex; align-items: center; flex-wrap: wrap; gap: .6rem; }
+.receiver-view-heading { justify-content: space-between; }
+.receiver-view-heading h2 { margin: 0; }
+.receiver-view-tabs [aria-pressed="true"] { outline: 2px solid currentColor; outline-offset: 2px; }
+.receiver-views [data-panel] { min-width: 0; }
+.receiver-views canvas { display: block; width: 100%; height: clamp(16rem, 48vw, 30rem); border: 1px solid #8b9aa5; border-radius: .4rem; touch-action: pan-y; }
+.receiver-view-text { max-height: 14rem; overflow: auto; }
+.receiver-view-text ul { margin-block: .5rem; padding-inline-start: 1.5rem; }
+.receiver-view-text li { padding-block: .15rem; }
+.receiver-health { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); gap: .25rem .75rem; }
+.receiver-health p { margin: .25rem 0; }
+.receiver-dashboard { display: grid; gap: .4rem; }
+.receiver-dashboard h3 { margin: 0; }
+.receiver-dashboard input { min-width: min(100%, 16rem); padding: .45rem; }
+.receiver-view-controls label { font-weight: 600; }
+@media (prefers-reduced-motion: reduce) {
+  .receiver-views *, .receiver-views *::before, .receiver-views *::after { scroll-behavior: auto !important; }
+}

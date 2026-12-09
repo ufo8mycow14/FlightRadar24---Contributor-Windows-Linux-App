@@ -26,7 +26,9 @@ DETAIL_FIELDS = frozenset('''callsign groundspeed track heading magnetic_heading
     wind_speed wind_direction static_air_temperature static_pressure humidity turbulence
     figure_of_merit wind_shear microburst icing radio_height wake_vortex_hazard
     cpr_format cpr_lat cpr_lon mv ra_active atc_services adsb_1090_in adsb_uat_in
-    nic_c surface_dimensions_code antenna_offset_code'''.split())
+    nic_c surface_dimensions_code antenna_offset_code
+    receiver_clock_ticks last_raw_frame
+    sbs_msg_type sbs_session_id sbs_aircraft_id sbs_flight_id sbs_generated sbs_logged'''.split())
 IDENTITY_FIELDS = frozenset('''callsign category category_typecode wake_vortex version
     capability capability_text capability_class hrd supported_bds config
     overlay_command_capability mode_s_subnetwork_version transponder_level5
@@ -36,7 +38,7 @@ IDENTITY_FIELDS = frozenset('''callsign category category_typecode wake_vortex v
     data_source df typecode subtype bds bds_candidates'''.split())
 HEADER_FIELDS = frozenset(('altitude','squawk','flight_status','flight_status_text',
                            'df','icao','crc_valid','icao_verified','bds_candidates','downlink_request','utility_message',
-                           'signal_dbfs','corrected_bits'))
+                           'signal_dbfs','corrected_bits','receiver_clock_ticks','last_raw_frame'))
 HISTORY_FIELDS = frozenset(('altitude_baro','altitude_gnss','altitude_unspecified',
                             'groundspeed','indicated_airspeed','true_airspeed','mach'))
 FIELD_TTL = 60
@@ -59,20 +61,35 @@ class Aircraft:
         self.observer=observer
         self.config=config;self.lock=threading.RLock();self.rows={};self.total=0;self.rejected=0;self.last=None
         self.events=collections.deque(maxlen=20000);self.trusted={}
+        self.app_stats={'decode_error':0,'crc_invalid':0,'untrusted_icao':0,'position_out_of_range':0,
+                        'ambiguous_commb':0,'reserved_adsb':0}
         ref=None if config['latitude'] is None else (config['latitude'],config['longitude'])
         self.decoder=PipeDecoder(surface_ref=ref,include_meteo=config.get('meteo',False),eviction_ttl=max(300,config['aircraft_ttl']))
+    def diagnostics(self):
+        with self.lock:
+            stats=dict(getattr(self.decoder,'stats',{}) or {})
+            stats.update(self.app_stats)
+            return stats
     def frame(self,frame,now=None):
         now=time.time() if now is None else now
         if len(frame.data) not in (7,14):return None
+        raw_hex=frame.data.hex().upper()
         with self.lock:
-            try:d=dict(self.decoder.decode(frame.data.hex().upper(),timestamp=now))
-            except (ValueError,KeyError,IndexError):self.rejected+=1;return None
+            try:d=dict(self.decoder.decode(raw_hex,timestamp=now))
+            except (ValueError,KeyError,IndexError):
+                self.rejected+=1;self.app_stats['decode_error']+=1;return None
             icao=d.get('icao')
             if not icao or d.get('error') or d.get('crc_valid') is False:
-                self.rejected+=1;return None
+                self.rejected+=1
+                if d.get('error'):self.app_stats['decode_error']+=1
+                else:self.app_stats['crc_invalid']+=1
+                return None
             if d.get('crc_valid') is True:self.trusted[icao]=now
             elif now-self.trusted.get(icao,0)>120:
-                self.rejected+=1;return None
+                self.rejected+=1;self.app_stats['untrusted_icao']+=1;return None
+            d['last_raw_frame']=raw_hex
+            if frame.timestamp is not None:
+                d['receiver_clock_ticks']=frame.timestamp
             if frame.signal:
                 d['signal_dbfs'] = round(20*math.log10(frame.signal/255),1)
             if frame.corrected is not None:
@@ -133,6 +150,7 @@ class Aircraft:
         # pyModeS also decodes the first candidate when BDS inference is ambiguous.
         # Those payload values are not observations we can safely identify.
         if len(d.get('bds_candidates') or [])>1:
+            self.app_stats['ambiguous_commb']+=1
             d={key:value for key,value in d.items() if key in HEADER_FIELDS}
             r.pop('bds',None)
             provenance=f'{source} DF{df} header'
@@ -147,6 +165,7 @@ class Aircraft:
             (tc==29 and d.get('subtype')!=1) or
             (tc==31 and (d.get('subtype') not in (0,1) or d.get('version') not in (0,1,2)
                         or (d.get('version')==0 and d.get('subtype')==1)))):
+            self.app_stats['reserved_adsb']+=1
             d={}
         for key in DETAIL_FIELDS:
             if key in d:put(key,d[key])
@@ -174,6 +193,8 @@ class Aircraft:
                 dist=distance_nm(self.config['latitude'],self.config['longitude'],lat,lon)
                 valid_position=dist<=self.config['range_nm']
                 if valid_position:put('distance_nm',round(dist,1))
+            if not valid_position:
+                self.app_stats['position_out_of_range']+=1
             if valid_position and now>=r.get('position_time',0):
                 put('latitude',lat);put('longitude',lon);r['position_time']=now
                 trail = r['trail']
@@ -184,11 +205,19 @@ class Aircraft:
         kind=1 if 'callsign' in d else 4 if tc==19 and d else 2 if 5<=tc<=8 and d else 3 if 'latitude' in updates else 5 if 'altitude' in d else 6 if 'squawk' in d else 8
         self._aliases(r,now)
         if self.observer:
-            # Copy fresh scalar observations only; disk and network work belongs
+            # Copy fresh decoded observations only; disk and network work belongs
             # to the bounded activity worker, never the radio decoder thread.
-            observed={key:val for key,val in r.items() if key in ('icao','altitude_source','vr_source') or
-                      key in r['field_times'] and _fresh(r,key,now) and isinstance(val,(str,int,float,bool))}
+            observed={}
+            for key,val in r.items():
+                if key in ('icao','altitude_source','vr_source'):
+                    observed[key]=val
+                elif key in r['field_times'] and _fresh(r,key,now):
+                    if isinstance(val,(str,int,float,bool)):
+                        observed[key]=val
+                    elif isinstance(val,list):
+                        observed[key]=list(val)
             observed['field_ages']={key:round(max(0,now-stamp),1) for key,stamp in r['field_times'].items() if key in observed}
+            observed['field_sources']={key:r['field_sources'][key] for key in observed['field_ages']}
             if updates.get('callsign'):
                 observed['callsign_received'] = now
             self.observer(observed,now)
@@ -293,6 +322,15 @@ class Aircraft:
             if fields[21]:d['on_ground']=fields[21]=='-1'
             for index,key in ((18,'sbs_alert'),(19,'sbs_emergency'),(20,'sbs_ident')):
                 if fields[index] in ('-1','0','1'):d[key]=fields[index]!='0'
+            msg_type=fields[1].strip()
+            if msg_type.isdigit() and 1<=int(msg_type)<=8:d['sbs_msg_type']=int(msg_type)
+            for index,key in ((2,'sbs_session_id'),(3,'sbs_aircraft_id'),(5,'sbs_flight_id')):
+                val=fields[index].strip()
+                if val:d[key]=''.join(c for c in val if ord(c)>=32)[:32]
+            generated=' '.join(p for p in (fields[6].strip(),fields[7].strip()) if p)
+            if generated:d['sbs_generated']=''.join(c for c in generated if ord(c)>=32)[:32]
+            logged=' '.join(p for p in (fields[8].strip(),fields[9].strip()) if p)
+            if logged:d['sbs_logged']=''.join(c for c in logged if ord(c)>=32)[:32]
         except ValueError:return
         with self.lock:self._update(fields[4].upper(),d,time.time() if now is None else now)
     @staticmethod
@@ -323,5 +361,6 @@ class Aircraft:
             self.prune(now)
             rows=[self._view(value,now) for value in self.rows.values()]
             return {'aircraft':sorted(rows,key=lambda r:r.get('callsign',r['icao'])),'messages':self.total,
-                    'rejected':self.rejected,'messages_per_second':round(sum(t>now-10 for t in self.events)/10,1),
+                    'rejected':self.rejected,'diagnostics':self.diagnostics(),
+                    'messages_per_second':round(sum(t>now-10 for t in self.events)/10,1),
                     'last_message_age':round(now-self.last,1) if self.last else None}

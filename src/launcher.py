@@ -124,7 +124,7 @@ def main(argv=None):
         # Windows mutex must be closed on its acquiring main thread.
         cleanup_errors = []
         if receiver is not None:
-            for operation in (receiver.feeder.signup_stop, receiver.stop):
+            for operation in (receiver.close_api_data, receiver.feeder.signup_stop, receiver.stop_radio_sources, receiver.stop):
                 try:
                     operation()
                 except Exception as error:

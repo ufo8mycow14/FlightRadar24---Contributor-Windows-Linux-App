@@ -1,0 +1,13 @@
+{
+  "source": "https://raw.githubusercontent.com/davidmegginson/ourairports-data/845fd124acca9a13d076f3ab957d3eecf46721fc/runways.csv",
+  "repository": "https://github.com/davidmegginson/ourairports-data",
+  "commit": "845fd124acca9a13d076f3ab957d3eecf46721fc",
+  "captured_utc": "2026-12-04T08:16:39.945925+00:00",
+  "source_sha256": "41685a8d8f2a11b6303a645d8e862e8a84af02dffdafea046a230acdca294917",
+  "airports_with_runways": 12532,
+  "runways": 15748,
+  "output_bytes": 1355562,
+  "licence_sha256": "6b0382b16279f26ff69014300541967a356a666eb0b91b422f6862f6b7dad17e",
+  "licence": "OurAirports data is public domain; no accuracy or fitness guarantee. Reference only, not a navigation database.",
+  "purpose": "Offline runway geometry and headings for matching locally observed receiver tracks to runways and headwind quadrants."
+}

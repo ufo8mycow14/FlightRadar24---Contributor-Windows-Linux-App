@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / 'src'), str(ROOT / 'work/desktoplibs'), str(ROOT / 'work/applibs')]
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 try:
-    from PySide6.QtCore import QTimer
+    from PySide6.QtCore import QTimer, Qt
     from PySide6.QtWidgets import QApplication, QLineEdit
 except ImportError as error:
     raise unittest.SkipTest('Native Qt dependencies are not installed.') from error
@@ -23,6 +23,18 @@ class MockController:
         self.signup = {'running': False, 'text': ''}
         self.pending = []
         self.defer = False
+        self.flarm = {'enabled': False, 'supported': True, 'scan_allowed': True,
+                      'device_key': '', 'device_serial': '', 'device_index': None, 'frequency_band_mhz': [917.0, 926.2],
+                      'frames': 0, 'tracks_count': 0}
+        self.flarm_failure = None
+        self.flarm_devices = [
+            {'FriendlyName': 'Primary', 'Status': 'ready', 'device_key': 'rtl:primary',
+             'serial': 'SERIAL-PRIMARY', 'index': '0'},
+            {'FriendlyName': 'Second tuner · 0bda:2838', 'Status': 'ready', 'device_key': 'rtl:second',
+             'serial': '', 'index': '1'},
+            {'FriendlyName': 'Duplicate identity', 'Status': 'ready', 'device_key': 'rtl:second',
+             'serial': '', 'index': '2'},
+        ]
 
     def invoke(self, path, data, callback):
         if path == '/api/settings':
@@ -33,7 +45,18 @@ class MockController:
                 value = {'ok': True}
         elif path == '/api/devices':
             value = {'devices': [{'FriendlyName': 'Test receiver', 'Status': 'ready',
-                                   'InstanceId': 'synthetic', 'index': '2'}]}
+                                  'InstanceId': 'synthetic', 'index': '2'}]}
+        elif path == '/api/flarm/devices':
+            value = {'supported': True, 'scan_allowed': True, 'devices': copy.deepcopy(self.flarm_devices)}
+        elif path == '/api/flarm':
+            if data is None:
+                value = copy.deepcopy(self.flarm)
+            elif self.flarm_failure:
+                QTimer.singleShot(0, lambda: callback(None, self.flarm_failure))
+                return
+            else:
+                self.flarm.update(copy.deepcopy(data))
+                value = copy.deepcopy(self.flarm)
         elif path == '/api/import':
             value = {'settings': dict(self.settings, receiver='beast-tcp'),
                      'has_imported_key': False, 'warnings': ['Synthetic warning']}
@@ -117,6 +140,47 @@ class NativePagesTests(unittest.TestCase):
         self.assertTrue(self.pages._rows['host'][0].isRowVisible(self.pages._rows['host'][1]))
         self.assertFalse(self.pages._rows['device'][0].isRowVisible(self.pages._rows['device'][1]))
 
+    def test_radarcape_selection_defaults_port_and_preserves_saved_share_options(self):
+        receiver = self.pages.fields['receiver']
+        for key in ('feed_enabled', 'raw', 'bs', 'beast', 'contributor_enabled'):
+            self.pages.fields[key].setChecked(True)
+        receiver.setCurrentIndex(receiver.findData('radarcape-http'))
+        self.assertEqual(self.pages._value('input_port'), 80)
+        for key in ('feed_enabled', 'raw', 'bs', 'beast', 'contributor_enabled'):
+            self.assertTrue(self.pages.fields[key].isChecked())
+            self.assertFalse(self.pages.fields[key].isEnabled())
+        self.assertIn('display-only', self.pages.input_mode_note.text())
+        self.pages.update_settings(dict(DEFAULT, receiver='radarcape-http', input_port=8081,
+                                        feed_enabled=True, raw=True, bs=True, beast=True,
+                                        contributor_enabled=True), force=True)
+        self.assertEqual(self.pages._value('input_port'), 8081)
+        self.assertTrue(all(self.pages.fields[key].isChecked() for key in
+                            ('feed_enabled', 'raw', 'bs', 'beast', 'contributor_enabled')))
+        receiver.setCurrentIndex(receiver.findData('beast-tcp'))
+        self.assertTrue(self.pages.fields['feed_enabled'].isEnabled())
+        self.assertTrue(self.pages.fields['raw'].isEnabled())
+
+    def test_sbs_serial_selector_uses_serial_controls(self):
+        receiver = self.pages.fields['receiver']
+        receiver.setCurrentIndex(receiver.findData('sbs-serial'))
+        self.assertTrue(self.pages._rows['serial_port'][0].isRowVisible(self.pages._rows['serial_port'][1]))
+        self.assertTrue(self.pages._rows['baudrate'][0].isRowVisible(self.pages._rows['baudrate'][1]))
+        self.assertFalse(self.pages._rows['input_port'][0].isRowVisible(self.pages._rows['input_port'][1]))
+
+    def test_radarcape_status_does_not_reuse_feeder_or_mlat_status(self):
+        self.pages.update_status({
+            'state': 'receiving', 'input': 'radarcape-http',
+            'contributor_stream': {'state': 'listening', 'port': 31005, 'clients': 1},
+            'feeder': {'state': 'running', 'monitor': {'feed_status': 'connected', 'mlat-ok': 'YES'}},
+        })
+        self.assertIn('paused', self.pages.contributor_status.text())
+        self.assertIn('paused', self.pages.feeder_summary.text())
+        self.assertIn('unavailable', self.pages.feeder_summary.text())
+        self.assertNotIn('connected', self.pages.feeder_summary.text())
+        self.assertIn('not sent', self.pages.mlat_diagnostics.text())
+        self.assertIn('unavailable', self.pages.mlat_diagnostics.text())
+        self.assertIn('No feeder status applies', self.pages.monitor_text.toPlainText())
+
     def test_unsaved_edit_survives_settings_refresh(self):
         self.edit('host', 'draft.example')
         self.pages.update_settings(dict(DEFAULT, host='saved.example'))
@@ -137,6 +201,27 @@ class NativePagesTests(unittest.TestCase):
         self.assertTrue(self.pages.stop_button.isEnabled())
         self.assertIn('Not permitted by service', self.pages.feeder_summary.text())
 
+    def test_fr24_mlat_diagnostics_separates_request_input_and_service_status(self):
+        diagnostic = self.pages._format_mlat_diagnostics(
+            {'state': 'running'}, {'mlat-ok': 'NOT-PERMITTED'}, 'sbs-tcp')
+        self.assertIn('Request: Requested in settings, but Flightradar24 uploads are disabled.', diagnostic)
+        self.assertIn('Input: sbs-tcp. SBS reports do not include', diagnostic)
+        self.assertIn('Service: Flightradar24 reports that MLAT is not permitted', diagnostic)
+
+        usb = self.pages._format_mlat_diagnostics({'state': 'connected to Flightradar24'},
+            {'mlat-ok': 'NOT-PERMITTED', 'mlat_problem': 'mlat-disabled', 'timing_is_valid': '1'}, 'usb')
+        for value in ('private, timestamped Beast stream', 'NOT-PERMITTED', 'timing_is_valid=1', 'mlat_problem=mlat-disabled'):
+            self.assertIn(value, usb)
+
+        unknown = self.pages._format_mlat_diagnostics({'state': 'running'}, {}, 'beast-tcp')
+        self.assertIn('Waiting for the live Flightradar24 MLAT status', unknown)
+        self.assertIn('Beast must retain valid receiver timestamps', unknown)
+
+        self.pages.config['mlat'] = False
+        disabled = self.pages._format_mlat_diagnostics({'state': 'stopped'}, {}, 'beast-tcp')
+        self.assertIn('Request: Off in Flightradar24 settings.', disabled)
+        self.assertIn('No live MLAT decision is available', disabled)
+
     def test_usb_selection(self):
         self.pages._scan(self.pages.scan_button)
         self.drain()
@@ -144,6 +229,76 @@ class NativePagesTests(unittest.TestCase):
         self.pages._use_device()
         self.assertEqual(self.pages._value('device'), '2')
         self.assertEqual(self.pages._value('receiver'), 'usb')
+
+    def test_flarm_scan_excludes_primary_deduplicates_serial_and_saves_stable_identity(self):
+        receiver = self.pages.fields['receiver']
+        receiver.setCurrentIndex(receiver.findData('usb'))
+        self.pages.fields['device'].setText('0')
+        self.pages._flarm_settings = copy.deepcopy(self.controller.flarm)
+        self.pages._scan_flarm_devices(self.pages.flarm_scan_button)
+        self.drain()
+        identities = [self.pages.flarm_device.itemData(i) for i in range(self.pages.flarm_device.count())]
+        self.assertEqual(identities, ['rtl:second'])
+        self.assertEqual(self.pages.flarm_device.currentData(Qt.ItemDataRole.UserRole + 1), '1')
+        self.pages.flarm_enabled.setChecked(True)
+        self.pages._save_flarm_settings(self.pages.flarm_save_button)
+        self.drain()
+        self.assertEqual(self.controller.flarm['device_key'], 'rtl:second')
+        self.assertEqual(self.controller.flarm['device_serial'], '')
+        self.assertEqual(self.controller.flarm['device_index'], '1')
+        self.controller.flarm_devices[1]['index'] = '4'
+        self.pages._scan_flarm_devices(self.pages.flarm_scan_button)
+        self.drain()
+        self.assertEqual(self.pages.flarm_device.currentData(), 'rtl:second')
+        self.assertEqual(self.pages.flarm_device.currentData(Qt.ItemDataRole.UserRole + 1), '4')
+
+    def test_flarm_save_failure_clears_pending_and_allows_retry(self):
+        self.pages._flarm_settings = copy.deepcopy(self.controller.flarm)
+        self.pages.flarm_device.addItem('Second tuner', 'SERIAL-SECOND')
+        self.pages.flarm_device.setItemData(0, '1', Qt.ItemDataRole.UserRole + 1)
+        self.pages.flarm_device.setItemData(0, 'SERIAL-SECOND', Qt.ItemDataRole.UserRole + 2)
+        self.pages.flarm_enabled.setChecked(True)
+        self.controller.flarm_failure = RuntimeError('synthetic FLARM service failure')
+        self.pages._save_flarm_settings(self.pages.flarm_save_button)
+        self.drain()
+        self.assertFalse(self.pages._flarm_pending)
+        self.controller.flarm_failure = None
+        self.pages._save_flarm_settings(self.pages.flarm_save_button)
+        self.drain()
+        self.assertEqual(self.controller.flarm['device_serial'], 'SERIAL-SECOND')
+        self.assertFalse(self.pages._flarm_pending)
+
+    def test_flarm_legacy_saved_serial_migrates_to_reenumerated_key(self):
+        self.controller.flarm_devices = [
+            {'FriendlyName': 'Primary', 'Status': 'ready', 'device_key': 'rtl:primary',
+             'serial': 'SERIAL-PRIMARY', 'index': '0'},
+            {'FriendlyName': 'Second tuner · 0bda:2838', 'Status': 'ready', 'device_key': 'rtl:second',
+             'serial': 'LEGACY-SERIAL', 'index': '5'},
+        ]
+        self.pages._flarm_settings = {'enabled': False, 'supported': True, 'scan_allowed': True,
+            'device_key': '', 'device_serial': 'LEGACY-SERIAL', 'device_index': '1'}
+        self.pages._scan_flarm_devices(self.pages.flarm_scan_button)
+        self.drain()
+        self.assertEqual(self.pages.flarm_device.currentData(), 'rtl:second')
+        self.assertEqual(self.pages.flarm_device.currentData(Qt.ItemDataRole.UserRole + 1), '5')
+        self.pages.flarm_enabled.setChecked(True)
+        self.pages._save_flarm_settings(self.pages.flarm_save_button)
+        self.drain()
+        self.assertEqual(self.controller.flarm['device_key'], 'rtl:second')
+        self.assertEqual(self.controller.flarm['device_serial'], 'LEGACY-SERIAL')
+
+    def test_flarm_status_handles_untrusted_counter_values(self):
+        self.pages._update_flarm_settings({'supported': True, 'enabled': False,
+            'frames': 'unknown', 'tracks_count': None, 'frequency_band_mhz': [917.0, 926.2]})
+        self.assertIn('0 messages received · 0 nearby aircraft', self.pages.flarm_status.text())
+
+    def test_flarm_scan_is_gated_when_platform_cannot_scan_safely(self):
+        self.pages._flarm_settings = {'supported': True, 'scan_allowed': False,
+                                      'support_message': 'Stop the primary receiver before scanning.'}
+        self.pages._scan_flarm_devices(self.pages.flarm_scan_button)
+        self.drain()
+        self.assertEqual(self.controller.pending, [])
+        self.assertIn('Stop the primary receiver', self.pages.banner.text())
 
     def test_import_requires_current_preview_and_clears_text(self):
         self.pages.ini_text.setPlainText('receiver=beast-tcp')

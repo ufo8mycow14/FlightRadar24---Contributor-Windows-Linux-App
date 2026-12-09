@@ -264,7 +264,7 @@ class DesktopUiAndAccessibilityRegressionTests(unittest.TestCase):
                         self.assertIn('2 FR24 API', win.filter_status.text())
                         # Check JST520 Position column reflects On ground · FR24 API
                         positions = {
-                            win.table.item(r, 0).text(): win.table.item(r, 10).text()
+                            win.table.item(r, 0).text(): win.table.item(r, 12).text()
                             for r in range(win.table.rowCount())
                         }
                         self.assertEqual(positions['JST520'], 'On ground · FR24 API')
