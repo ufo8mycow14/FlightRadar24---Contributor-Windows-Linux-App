@@ -7,7 +7,7 @@ import re
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from PySide6.QtCore import Qt, QTimer, QObject, Signal, QSettings
+from PySide6.QtCore import Qt, QTimer, QObject, Signal, QSettings, QRect
 from PySide6.QtGui import QAction, QIcon, QPixmap, QPainter, QColor, QFont, QBrush, QShortcut, QKeySequence, QPolygonF
 from PySide6.QtCore import QPointF
 from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout,
@@ -15,6 +15,11 @@ from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout,
     QAbstractItemView, QHeaderView, QDockWidget, QTabWidget, QFileDialog, QToolBar, QComboBox, QCheckBox, QDialog, QSystemTrayIcon, QMenu)
 from .control import Controller
 from .native_map import NativeMap, NativeAircraftDetails
+from .native_workspace import add_workspace_dock
+from .native_workspace_pages import NativeWorkspacePages
+from .native_panel_menu import install_panel_arrangement
+from .native_acars import AcarsFeedPanel
+from .native_aircraft_columns import install_aircraft_columns
 from .native_pages import NativePages
 from .native_receiver_tools import ReceiverViewsDialog
 from .features import FEATURE_DEFAULT, matches
@@ -205,6 +210,9 @@ class FlightRadarWindow(QMainWindow):
         self._sort_reverse = False
         self.aircraft_window = None
         self.aircraft_details_window = None
+        self.aircraft_dock = None
+        self.details_dock = None
+        self.acars_dock = None
         self._details_detached_preference = False
         self.receiver_views = None
         self.airframes_dialog = None
@@ -242,7 +250,7 @@ class FlightRadarWindow(QMainWindow):
             self.feature_model.localTest.connect(self._test_notification)
             self.feature_model.load()
         self.updater = UpdateManager(receiver.settings.directory, self)
-        self.updater.can_install = lambda: self._update_safe() and self.tabs.currentIndex() == 0 and QApplication.activeModalWidget() is None
+        self.updater.can_install = lambda: self._update_safe() and self.map_dock.isVisible() and QApplication.activeModalWidget() is None
         self.updater.resume_receiver = lambda: self.last_status.get('state') in ('starting','receiving','reconnecting')
         self.updater.installReady.connect(self._apply_update)
         self.updater.changed.connect(self._update_status)
@@ -250,6 +258,10 @@ class FlightRadarWindow(QMainWindow):
         self.timer.setInterval(1000)
         self.timer.timeout.connect(self.poll)
         self.timer.start()
+        self.acars_timer = QTimer(self)
+        self.acars_timer.setInterval(3000)
+        self.acars_timer.timeout.connect(self._refresh_acars_feed)
+        self.acars_timer.start()
         self.activation_timer = QTimer(self)
         self.activation_timer.setInterval(350)
         self.activation_timer.timeout.connect(self._activation)
@@ -259,21 +271,25 @@ class FlightRadarWindow(QMainWindow):
             QTimer.singleShot(100, lambda: self.operation('start'))
 
     def _build(self):
+        self.setDockNestingEnabled(True)
         self.tabs = QTabWidget()
-        self.setCentralWidget(self.tabs)
-        # One top line: receiver start/stop (icon + name), health, then the page tabs.
-        corner = QWidget()
-        corner_row = QHBoxLayout(corner)
-        corner_row.setContentsMargins(6, 2, 6, 2)
-        corner_row.setSpacing(6)
+        self.workspace_center = QWidget()
+        self.workspace_center.setMinimumSize(0, 0)
+        self.workspace_center.setMaximumSize(0, 0)
+        self.workspace_center.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
+        self.setCentralWidget(self.workspace_center)
+        # Receiver controls stay available even when information pages are hidden.
         self.start_button = QPushButton(_control_icon('start'), 'Start receiver')
         self.start_button.setObjectName('primaryButton')
         self.stop_button = QPushButton(_control_icon('stop'), 'Stop receiver')
         self.start_button.clicked.connect(lambda: self.operation('start'))
         self.stop_button.clicked.connect(lambda: self.operation('stop'))
-        corner_row.addWidget(self.start_button)
-        corner_row.addWidget(self.stop_button)
-        self.tabs.setCornerWidget(corner, Qt.Corner.TopLeftCorner)
+        self.receiver_toolbar = QToolBar('Receiver controls', self)
+        self.receiver_toolbar.setObjectName('receiverControlsToolbar')
+        self.receiver_toolbar.setMovable(True)
+        self.receiver_toolbar.addWidget(self.start_button)
+        self.receiver_toolbar.addWidget(self.stop_button)
+        self.addToolBar(Qt.ToolBarArea.TopToolBarArea, self.receiver_toolbar)
         # Reception metrics, sharing status and receiver status live at the
         # very top, in the menu/tool bar at the right — immediately before
         # the window minimise/maximise/close buttons in the title bar above.
@@ -302,15 +318,13 @@ class FlightRadarWindow(QMainWindow):
         self.health.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         self.health.setMinimumWidth(150)
         top_row.addWidget(self.health, 0)
-        self.menuBar().setCornerWidget(self.top_status, Qt.Corner.TopRightCorner)
-        # Airspace: the map fills the page; everything else overlays it.
-        dashboard = QWidget()
-        layout = QVBoxLayout(dashboard)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(0)
+        self.receiver_toolbar.addWidget(self.top_status)
+        # The live map has its own workspace dock.
         self.map = NativeMap(cache_dir=self.receiver.directory / 'map-cache')
         self.map.aircraftSelected.connect(self.select_aircraft)
-        layout.addWidget(self.map, 1)
+        self.map_dock = add_workspace_dock(
+            self, 'Airspace map', 'workspace.map', self.map,
+            Qt.DockWidgetArea.LeftDockWidgetArea, minimum_width=480)
         # Floating aircraft drawer along the bottom of the map, spanning its
         # length; two compact control rows leave the rest for the table.
         self.list_panel = QFrame()
@@ -342,7 +356,7 @@ class FlightRadarWindow(QMainWindow):
         self._screen_button.hide()
         header.addWidget(self._screen_button)
         self._list_fullscreen_button = QPushButton('Full screen (F11)')
-        self._list_fullscreen_button.clicked.connect(lambda: self.aircraft_window.toggle_fullscreen())
+        self._list_fullscreen_button.clicked.connect(self._toggle_aircraft_fullscreen)
         self._list_fullscreen_button.hide()
         header.addWidget(self._list_fullscreen_button)
         self._detach_button = QPushButton('↗ Detach')
@@ -403,20 +417,28 @@ class FlightRadarWindow(QMainWindow):
         header_view.setStretchLastSection(True)
         for column, width in enumerate((96, 72, 110, 76, 132, 80, 58, 112, 68, 96, 70, 58, 92)):
             self.table.setColumnWidth(column, width)
+        self.columns_button = install_aircraft_columns(self.table, self._table_columns, self._ui_settings)
+        header.addWidget(self.columns_button)
         self.table.itemSelectionChanged.connect(self._table_selected)
         self.table.itemDoubleClicked.connect(lambda item: self.map.focus_aircraft(self.selected))
         self.table.itemActivated.connect(lambda item: self.map.focus_aircraft(self.selected))
         body.addWidget(self.table, 1)
         panel_layout.addWidget(self._list_body, 1)
         self._list_collapsed = True
-        self.map.add_overlay(self.list_panel, 'bottom-full')
-        self.list_panel.hide()
-        self.map.list_button.setChecked(False)
+        self.aircraft_dock = add_workspace_dock(
+            self, 'Aircraft', 'workspace.aircraft', self.list_panel,
+            Qt.DockWidgetArea.BottomDockWidgetArea, minimum_width=480)
+        self.aircraft_dock.visibilityChanged.connect(self._aircraft_dock_visibility_changed)
+        self.aircraft_dock.fullscreenChanged.connect(lambda full: self._list_fullscreen_button.setText(
+            'Exit full screen (F11)' if full else 'Full screen (F11)'))
         self._build_airport_paths_panel()
         self.weather_card = WeatherCard()
         self.weather_card.closeRequested.connect(lambda: self._toggle_weather_card(False))
         self.weather_card.windFlowRequested.connect(self._apply_weather_wind_flow)
-        self.map.add_overlay(self.weather_card, 'weather-bottom-right')
+        self.weather_dock = add_workspace_dock(
+            self, 'Weather', 'workspace.weather', self.weather_card,
+            Qt.DockWidgetArea.RightDockWidgetArea, minimum_width=260)
+        self.weather_dock.hide()
         # Transient notices appear as a small chip over the top of the map;
         # persistent reception/sharing status is in the top bar (above).
         self.message = QLabel('')
@@ -426,7 +448,6 @@ class FlightRadarWindow(QMainWindow):
         self.message.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.map.add_overlay(self.message, 'top-message')
         self.message.hide()
-        self.tabs.addTab(dashboard, 'Airspace')
         self.pages = NativePages(self.dispatcher.invoke)
         self.pages.apiSettingsRequested.connect(self.open_api_settings)
         self.pages.update_settings(self.config)
@@ -436,17 +457,34 @@ class FlightRadarWindow(QMainWindow):
         if self.feature_model:
             self.statistics_page=StatisticsPage(self.feature_model)
             self.alerts_page=AlertsPage(self.feature_model,lambda:self.show_page('features'))
-            self.tabs.insertTab(1,self.statistics_page,'Statistics')
-            self.tabs.insertTab(2,self.alerts_page,'Alerts')
+            self.tabs.insertTab(0,self.statistics_page,'Statistics')
+            self.tabs.insertTab(1,self.alerts_page,'Alerts')
             self.feature_preferences=FeaturePreferences(self.feature_model)
             self.pages.pages['features']=self.feature_preferences
             self.pages.tabs.addTab(self.feature_preferences,'Storage && alerts')
+        self.workspace_pages = NativeWorkspacePages(
+            self, self.tabs, self._ui_settings, key='workspace/main-tabs')
+        self.settings_workspace_pages = NativeWorkspacePages(
+            self, self.pages.tabs, self._ui_settings, key='workspace/settings-tabs')
+        self.information_dock = add_workspace_dock(
+            self, 'Information', 'workspace.information', self.tabs,
+            Qt.DockWidgetArea.RightDockWidgetArea, minimum_width=300)
+        self.information_dock.hide()
+        self.tabs.currentChanged.connect(lambda _index: self.information_dock.show())
+        self.pages.tabs.currentChanged.connect(lambda _index: self.information_dock.show())
+        self.acars_panel = AcarsFeedPanel(parent=self, settings=self._ui_settings)
+        self.acars_panel.feedRequested.connect(self._refresh_acars_feed)
+        self.acars_panel.aircraftSelected.connect(self._select_aircraft_from_acars)
+        self.acars_dock = add_workspace_dock(
+            self, 'ACARS messages', 'workspace.acars', self.acars_panel,
+            Qt.DockWidgetArea.RightDockWidgetArea, minimum_width=340)
+        self.acars_dock.visibilityChanged.connect(self._acars_dock_visibility_changed)
         self.details = NativeAircraftDetails()
         self.details.set_layout_settings(self._ui_settings)
         self.details.airframesLookupRequested.connect(self._request_aircraft_enrichment)
         self.details_panel = QFrame()
         self.details_panel.setObjectName('overlayPanel')
-        self.details_panel.setFixedWidth(392)
+        self.details_panel.setMinimumWidth(0)
         self.details_panel._overlay_height = 540
         details_layout = QVBoxLayout(self.details_panel)
         details_layout.setContentsMargins(4, 4, 4, 4)
@@ -457,8 +495,25 @@ class FlightRadarWindow(QMainWindow):
         self.conflict_detail.hide()
         details_layout.addWidget(self.conflict_detail)
         details_layout.addWidget(self.details)
-        self.map.add_overlay(self.details_panel, 'details-left')
-        self.details_panel.hide()
+        self.details_dock = add_workspace_dock(
+            self, 'Aircraft details', 'workspace.details', self.details_panel,
+            Qt.DockWidgetArea.RightDockWidgetArea, minimum_width=320)
+        self.details_dock.hide()
+        self.details_dock.visibilityChanged.connect(self._details_dock_visibility_changed)
+        self._workspace_menu = self.menuBar().addMenu('&Panels')
+        self._workspace_menu.addSeparator()
+        for dock in (self.map_dock, self.aircraft_dock, self.details_dock,
+                     self.acars_dock, self.information_dock, self.paths_dock,
+                     self.weather_dock):
+            self._workspace_menu.addAction(dock.toggleViewAction())
+        for manager in (self.workspace_pages, self.settings_workspace_pages):
+            for dock in manager.docks():
+                self._workspace_menu.addAction(dock.toggleViewAction())
+        self.acars_dock.raise_()
+        install_panel_arrangement(self._workspace_menu, self)
+        self.setCorner(Qt.Corner.BottomRightCorner, Qt.DockWidgetArea.RightDockWidgetArea)
+        self.splitDockWidget(self.map_dock, self.aircraft_dock, Qt.Orientation.Vertical)
+        self.resizeDocks([self.map_dock, self.acars_dock], [1250, 380], Qt.Orientation.Horizontal)
         self.details.requestDetach.connect(self._toggle_detached_details)
         self.details.closed.connect(self.clear_selection)
         self.details.photoRequested.connect(self._load_aircraft_photo)
@@ -524,9 +579,11 @@ class FlightRadarWindow(QMainWindow):
         self._detach_action.triggered.connect(self._set_list_detached)
         menu.addAction(self._detach_action)
         self._fullscreen_action = QAction('Full screen', self, checkable=True)
-        self._fullscreen_action.setShortcut('F11')
         self._fullscreen_action.triggered.connect(self._set_fullscreen)
         menu.addAction(self._fullscreen_action)
+        self._fullscreen_shortcut = QShortcut(QKeySequence('F11'), self)
+        self._fullscreen_shortcut.setContext(Qt.ShortcutContext.ApplicationShortcut)
+        self._fullscreen_shortcut.activated.connect(self._toggle_active_fullscreen)
         escape = QShortcut(QKeySequence('Escape'), self)
         escape.activated.connect(self._handle_escape)
         self._follow_action = QAction('Follow selected aircraft on map', self, checkable=True)
@@ -594,6 +651,12 @@ class FlightRadarWindow(QMainWindow):
         return settings
 
     def _handle_escape(self):
+        for dock in (self.map_dock, self.aircraft_dock, self.acars_dock, self.details_dock,
+                     self.information_dock, self.paths_dock, self.weather_dock):
+            if dock.isFloating() and dock.isFullScreen():
+                dock.showNormal()
+                dock.fullscreenChanged.emit(False)
+                return
         if self.isFullScreen():
             self._set_fullscreen(False)
         elif self.selected:
@@ -606,55 +669,45 @@ class FlightRadarWindow(QMainWindow):
             self.showNormal()
         self._fullscreen_action.setChecked(self.isFullScreen())
 
-    def _toggle_detached_list(self):
-        self._set_list_detached(self.aircraft_window is None)
-
-    def _set_list_detached(self, detached):
-        if self._closing or bool(detached) == (self.aircraft_window is not None):
+    def _toggle_active_fullscreen(self):
+        active = QApplication.activeWindow()
+        if isinstance(active, QDockWidget) and active.isFloating():
+            if active.isFullScreen():
+                active.showNormal()
+            else:
+                active.showFullScreen()
             return
-        if detached:
-            self._set_list_collapsed(False)
-            self.map.remove_overlay(self.list_panel)
-            self.list_panel.setMinimumSize(0, 0)
-            self.list_panel.setMaximumSize(16777215, 16777215)
-            window = self.aircraft_window = AircraftWindow(self)
-            window.setCentralWidget(self.list_panel)
-            window.dockRequested.connect(lambda: self._set_list_detached(False))
-            window.fullscreenChanged.connect(lambda full: self._list_fullscreen_button.setText(
-                'Exit full screen (F11)' if full else 'Full screen (F11)'))
-            find = QShortcut(QKeySequence.StandardKey.Find, window)
-            find.activated.connect(self._find_aircraft)
-            self._collapse_button.hide()
-            self._screen_button.show()
-            self._list_fullscreen_button.show()
-            self._detach_button.setText('↙ Dock back')
-            self._detach_button.setToolTip('Return the Aircraft table to the bottom of the map')
-            geometry = self._ui_settings.value('airspace/detachedGeometry')
-            if geometry:
-                window.restoreGeometry(geometry)
-            window.show()
-            window.raise_()
-            window.activateWindow()
-        else:
-            window = self.aircraft_window
-            self._save_aircraft_geometry()
-            window.takeCentralWidget()
-            self.aircraft_window = None
-            self._screen_button.hide()
-            self._list_fullscreen_button.hide()
-            self._collapse_button.show()
-            self._detach_button.setText('↗ Detach')
-            self._detach_button.setToolTip('Open the live Aircraft table in a separate window for another monitor')
-            self.map.add_overlay(self.list_panel, 'bottom-full')
-            self._set_list_collapsed(False)
-            window.hide()
-            window.deleteLater()
+        self._set_fullscreen(not self.isFullScreen())
+
+    def _toggle_detached_list(self):
+        self._set_list_detached(not self.aircraft_dock.isFloating())
+
+    def _toggle_aircraft_fullscreen(self):
+        self.aircraft_dock.toggle_fullscreen()
+
+    def _set_list_detached(self, detached, *, restore_saved_geometry=False):
+        if self._closing or bool(detached) == self.aircraft_dock.isFloating():
+            return
+        self.aircraft_dock.setFloating(bool(detached))
+        self.aircraft_dock.show()
+        self.aircraft_window = self.aircraft_dock if detached else None
+        saved_geometry = self._ui_settings.value('airspace/detachedGeometry')
+        if detached and restore_saved_geometry and saved_geometry:
+            self.aircraft_dock.restoreGeometry(saved_geometry)
+            self._fit_details_window(self.aircraft_dock, self._saved_details_screen_for('airspace'))
+        self._set_list_collapsed(False)
+        self._screen_button.setVisible(bool(detached))
+        self._list_fullscreen_button.setVisible(bool(detached))
+        self._collapse_button.setVisible(not detached)
+        self._detach_button.setText('↙ Dock back' if detached else '↗ Detach')
+        self._detach_button.setToolTip('Dock the Aircraft panel in the main workspace' if detached
+                                      else 'Float the Aircraft panel in a separate window')
         self._detach_action.setChecked(bool(detached))
 
     def _save_aircraft_geometry(self):
-        if self.aircraft_window is not None:
-            self._ui_settings.setValue('airspace/detachedGeometry', self.aircraft_window.saveGeometry())
-            self._ui_settings.setValue('airspace/detachedScreen', self.aircraft_window.screen().name())
+        if self.aircraft_dock is not None and self.aircraft_dock.isFloating():
+            self._ui_settings.setValue('airspace/detachedGeometry', self.aircraft_dock.saveGeometry())
+            self._ui_settings.setValue('airspace/detachedScreen', self.aircraft_dock.screen().name())
 
     def _populate_screen_menu(self):
         self._screen_menu.clear()
@@ -662,19 +715,23 @@ class FlightRadarWindow(QMainWindow):
             area = screen.geometry()
             action = self._screen_menu.addAction(f'Monitor {number}: {screen.name()} ({area.width()} × {area.height()})')
             action.setCheckable(True)
-            action.setChecked(self.aircraft_window is not None and self.aircraft_window.screen() is screen)
+            action.setChecked(self.aircraft_dock.isFloating() and self.aircraft_dock.screen() is screen)
             action.triggered.connect(lambda checked=False, target=screen: self._move_aircraft_to_screen(target))
 
     def _move_aircraft_to_screen(self, screen):
-        window = self.aircraft_window
-        if window is None or screen not in QApplication.screens():
+        window = self.aircraft_dock
+        if window is None or not window.isFloating() or screen not in QApplication.screens():
             return
         fullscreen, maximised = window.isFullScreen(), window.isMaximized()
+        frame = window.normalGeometry() if fullscreen or maximised else window.frameGeometry()
         window.showNormal()
-        window.windowHandle().setScreen(screen)
         area = screen.availableGeometry()
-        window.resize(min(1200, area.width()), min(700, area.height()))
-        window.move(area.center() - window.rect().center())
+        width = min(frame.width(), area.width())
+        height = min(frame.height(), area.height())
+        target = QRect(area.center().x() - width // 2, area.center().y() - height // 2,
+                       width, height)
+        self._set_dock_screen(window, screen)
+        self._set_dock_frame_geometry(window, target)
         if fullscreen:
             window.showFullScreen()
         elif maximised:
@@ -683,54 +740,40 @@ class FlightRadarWindow(QMainWindow):
         window.activateWindow()
 
     def _screen_removed(self, screen):
-        # A changed monitor arrangement must not leave the table inaccessible.
-        if self.aircraft_window is not None:
-            self._set_list_detached(False)
-        window = self.aircraft_details_window
-        if window is not None and (window.screen() is screen or
-                                   self._ui_settings.value('details/detachedScreen', '') == screen.name()):
-            fallback = QApplication.primaryScreen()
-            if fallback is None:
+        remaining = [item for item in QApplication.screens() if item is not screen]
+        if not remaining:
+            if self.aircraft_dock.isFloating():
+                self._set_list_detached(False)
+            if self.details_dock.isFloating():
                 self._set_details_detached(False)
-            else:
-                self._move_details_to_screen(fallback)
+            for dock in self._workspace_docks():
+                if dock.isFloating():
+                    dock.setFloating(False)
+                    dock.show()
+            return
+        for dock in self._workspace_docks():
+            if dock.isFloating():
+                self._fit_details_window(dock, None, screens=remaining)
+        if not self.aircraft_dock.isFloating():
+            self.aircraft_window = None
+        if not self.details_dock.isFloating():
+            self.aircraft_details_window = None
+            self.details.set_detached(False)
 
     def _toggle_detached_details(self):
-        self._set_details_detached(self.aircraft_details_window is None)
+        self._set_details_detached(not self.details_dock.isFloating())
 
-    def _set_details_detached(self, detached):
-        if self._closing or bool(detached) == (self.aircraft_details_window is not None):
+    def _set_details_detached(self, detached, *, restore_saved_geometry=False):
+        if self._closing or bool(detached) == self.details_dock.isFloating():
             return
-        if detached:
-            self.map.remove_overlay(self.details_panel)
-            self.details_panel.setMinimumWidth(600)
-            self.details_panel.setMaximumWidth(16777215)
-            self.details_panel._overlay_height = None
-            window = self.aircraft_details_window = AircraftDetailsWindow(self)
-            window.setCentralWidget(self.details_panel)
-            window.dockRequested.connect(lambda: self._set_details_detached(False))
-            geometry = self._ui_settings.value('details/detachedGeometry')
-            if geometry:
-                window.restoreGeometry(geometry)
-            window.show()
-            self._fit_details_window(window, self._saved_details_screen())
-            self.details.set_detached(True)
-        else:
-            window = self.aircraft_details_window
-            panel_was_visible = not self.details_panel.isHidden()
-            self._save_details_geometry()
-            window.takeCentralWidget()
-            self.aircraft_details_window = None
-            self.details_panel.setMinimumWidth(0)
-            self.details_panel.setMaximumWidth(16777215)
-            self.details_panel.setFixedWidth(392)
-            self.details_panel._overlay_height = 540
-            self.map.add_overlay(self.details_panel, 'details-left')
-            if not panel_was_visible:
-                self.details_panel.hide()
-            window.hide()
-            window.deleteLater()
-            self.details.set_detached(False)
+        self.details_dock.setFloating(bool(detached))
+        self.details_dock.show()
+        self.aircraft_details_window = self.details_dock if detached else None
+        saved_geometry = self._ui_settings.value('details/detachedGeometry')
+        if detached and restore_saved_geometry and saved_geometry:
+            self.details_dock.restoreGeometry(saved_geometry)
+            self._fit_details_window(self.details_dock, self._saved_details_screen())
+        self.details.set_detached(bool(detached))
         self._details_detached_preference = bool(detached)
         self._ui_settings.setValue('details/detached', self._details_detached_preference)
         self._ui_settings.sync()
@@ -740,47 +783,176 @@ class FlightRadarWindow(QMainWindow):
         return next((screen for screen in QApplication.screens() if screen.name() == name),
                     QApplication.primaryScreen())
 
+    def _saved_details_screen_for(self, key):
+        name = self._ui_settings.value(f'{key}/detachedScreen', '')
+        return next((screen for screen in QApplication.screens() if screen.name() == name),
+                    QApplication.primaryScreen())
+
     @staticmethod
-    def _fit_details_window(window, screen):
-        if screen is None:
-            return
-        area = screen.availableGeometry()
-        width = min(max(window.width(), min(600, area.width())), area.width())
-        height = min(max(window.height(), min(440, area.height())), area.height())
-        geometry = window.frameGeometry()
-        left = max(area.left(), min(geometry.left(), area.right() - width + 1))
-        top = max(area.top(), min(geometry.top(), area.bottom() - height + 1))
-        window.resize(width, height)
-        window.move(left, top)
+    def _normalise_dock_frame(frame: QRect, screens, preferred_name=''):
+        screens = list(screens or [])
+        if not screens:
+            return frame, None
+        containing = next((item for item in screens if item.availableGeometry().contains(frame.center())), None)
+        if containing is not None:
+            return frame, containing
+        intersecting = next((item for item in screens if item.availableGeometry().intersects(frame)), None)
+        if intersecting is not None:
+            return frame, intersecting
+        preferred = next((item for item in screens if item.name() == preferred_name), None)
+        primary = QApplication.primaryScreen()
+        target = preferred or (primary if primary in screens else screens[0])
+        area = target.availableGeometry()
+        width = min(max(1, frame.width()), area.width())
+        height = min(max(1, frame.height()), area.height())
+        left = max(area.left(), min(frame.left(), area.right() - width + 1))
+        top = max(area.top(), min(frame.top(), area.bottom() - height + 1))
+        return QRect(left, top, width, height), target
+
+    @staticmethod
+    def _set_dock_screen(window, screen):
+        handle = window.windowHandle()
+        if screen is not None and handle is not None and handle.screen() is not screen:
+            handle.setScreen(screen)
+
+    @staticmethod
+    def _set_dock_frame_geometry(window, frame):
+        handle = window.windowHandle()
+        margins = handle.frameMargins() if handle is not None else None
+        if margins is None:
+            left = top = right = bottom = 0
+        else:
+            left, top = margins.left(), margins.top()
+            right, bottom = margins.right(), margins.bottom()
+        width = max(1, frame.width() - left - right)
+        height = max(1, frame.height() - top - bottom)
+        window.setGeometry(QRect(frame.left() + left, frame.top() + top, width, height))
+
+    @staticmethod
+    def _fit_details_window(window, screen, *, screens=None):
+        connected = list(screens if screens is not None else QApplication.screens())
+        preferred_name = screen.name() if screen is not None else ''
+        frame, target = FlightRadarWindow._normalise_dock_frame(
+            window.frameGeometry(), connected, preferred_name)
+        FlightRadarWindow._set_dock_screen(window, target)
+        FlightRadarWindow._set_dock_frame_geometry(window, frame)
+
+    def _workspace_docks(self):
+        docks = (self.map_dock, self.aircraft_dock, self.details_dock,
+                 self.acars_dock, self.information_dock, self.paths_dock,
+                 self.weather_dock, *self.workspace_pages.docks(),
+                 *self.settings_workspace_pages.docks())
+        return list(dict.fromkeys(dock for dock in docks if dock is not None))
+
+    @staticmethod
+    def _dock_placement_key(dock):
+        return f'workspace/docks/{dock.objectName()}'
+
+    def _save_dock_placements(self):
+        for dock in self._workspace_docks():
+            if not dock.isFloating():
+                continue
+            key = self._dock_placement_key(dock)
+            self._ui_settings.setValue(key + '/screen', dock.screen().name())
+            self._ui_settings.setValue(key + '/frame', dock.frameGeometry())
+            self._ui_settings.setValue(key + '/geometry', dock.saveGeometry())
+
+    def _restore_dock_placements(self):
+        for dock in self._workspace_docks():
+            if not dock.isFloating():
+                continue
+            key = self._dock_placement_key(dock)
+            saved_frame = self._ui_settings.value(key + '/frame')
+            saved_screen = str(self._ui_settings.value(key + '/screen', '') or '')
+            if isinstance(saved_frame, QRect):
+                frame, target = self._normalise_dock_frame(
+                    saved_frame, QApplication.screens(), saved_screen)
+                self._set_dock_screen(dock, target)
+                self._set_dock_frame_geometry(dock, frame)
+            else:
+                self._fit_details_window(dock, dock.screen())
 
     def _save_details_geometry(self):
-        window = self.aircraft_details_window
-        if window is not None:
-            self._ui_settings.setValue('details/detachedGeometry', window.saveGeometry())
-            self._ui_settings.setValue('details/detachedScreen', window.screen().name())
+        if self.details_dock is not None and self.details_dock.isFloating():
+            self._ui_settings.setValue('details/detachedGeometry', self.details_dock.saveGeometry())
+            self._ui_settings.setValue('details/detachedScreen', self.details_dock.screen().name())
 
     def _move_details_to_screen(self, screen):
         window = self.aircraft_details_window
         if window is None or screen not in QApplication.screens():
             return
-        if window.windowHandle() is not None:
-            window.windowHandle().setScreen(screen)
-        self._fit_details_window(window, screen)
-        window.show()
+        fullscreen, maximised = window.isFullScreen(), window.isMaximized()
+        frame = window.normalGeometry() if fullscreen or maximised else window.frameGeometry()
+        window.showNormal()
+        area = screen.availableGeometry()
+        width = min(frame.width(), area.width())
+        height = min(frame.height(), area.height())
+        target = QRect(area.center().x() - width // 2, area.center().y() - height // 2,
+                       width, height)
+        self._set_dock_screen(window, screen)
+        self._set_dock_frame_geometry(window, target)
+        if fullscreen:
+            window.showFullScreen()
+        elif maximised:
+            window.showMaximized()
+        else:
+            window.show()
 
     def _details_screen_geometry_changed(self, _geometry):
-        window = self.aircraft_details_window
-        if window is not None:
-            self._fit_details_window(window, window.screen())
+        for dock in self._workspace_docks():
+            if dock is not None and dock.isFloating():
+                self._fit_details_window(dock, None)
+
+    def _aircraft_dock_visibility_changed(self, visible):
+        if not visible and self.aircraft_dock.isFloating():
+            self.aircraft_dock.setFloating(False)
+            self.aircraft_window = None
+        self._list_collapsed = not visible
+        if hasattr(self, '_table_action'):
+            self._table_action.setChecked(visible)
+        if hasattr(self, 'map'):
+            self.map.list_button.setChecked(visible)
+
+    def _acars_dock_visibility_changed(self, visible):
+        if visible:
+            self._refresh_acars_feed()
+
+    def _details_dock_visibility_changed(self, visible):
+        if not visible and self.details_dock.isFloating():
+            self.details_dock.setFloating(False)
+            self.aircraft_details_window = None
+            self._details_detached_preference = False
+            self.details.set_detached(False)
+
+    def _refresh_acars_feed(self):
+        if self._closing or not self.acars_dock.isVisible() or getattr(self, '_acars_pending', False):
+            return
+        self._acars_pending = True
+        self.dispatcher.invoke('/api/acars/feed', callback=self._acars_feed_received)
+
+    def _acars_feed_received(self, feed, error):
+        self._acars_pending = False
+        if error is not None:
+            self.acars_panel.set_error(str(error))
+        elif feed is not None:
+            self.acars_panel.set_feed(feed)
+
+    def _select_aircraft_from_acars(self, icao):
+        key = str(icao or '').strip().upper()
+        if not key or not any(str(row.get('icao') or '').strip().upper() == key for row in self.rows):
+            self.statusBar().showMessage('This message has no aircraft in the current received-aircraft list.', 7000)
+            return
+        self.map_dock.show()
+        self.select_aircraft(key)
+        self.details_dock.show()
+        self.details_dock.raise_()
 
     def _find_aircraft(self):
-        if self.aircraft_window is not None:
-            self.aircraft_window.show()
-            self.aircraft_window.raise_()
-            self.aircraft_window.activateWindow()
-        else:
-            self.tabs.setCurrentIndex(0)
-            self._set_list_collapsed(False)
+        self.map_dock.show()
+        self.aircraft_dock.show()
+        if self.aircraft_dock.isFloating():
+            self.aircraft_dock.raise_()
+            self.aircraft_dock.activateWindow()
         self.search_box.setFocus()
         self.search_box.selectAll()
 
@@ -803,7 +975,7 @@ class FlightRadarWindow(QMainWindow):
             return
         # QMenuBar sizes its corner widget from its size hint (not a forced
         # width), so cap each label instead and let the bar right-align us.
-        available = max(220, self.width() - 190)
+        available = max(120, self.width() - 340)
         self.top_status.setMinimumWidth(0)
         self.top_status.setMaximumWidth(16777215)
         show_feed = available >= 1000
@@ -813,33 +985,29 @@ class FlightRadarWindow(QMainWindow):
         self.health.setMinimumWidth(150)
         self.health.setMaximumWidth(230)
         if show_feed:
-            self.metrics.setMaximumWidth(max(220, int(available * 0.44)))
-            self.feed_status.setMaximumWidth(max(200, available - self.metrics.maximumWidth() - 255))
+            self.metrics.setMaximumWidth(max(220, int(available * 0.30)))
+            self.feed_status.setMaximumWidth(max(260, available - self.metrics.maximumWidth() - 220))
         elif show_metrics:
             self.metrics.setMaximumWidth(max(180, available - 255))
         self.top_status.adjustSize()
-        self.menuBar().setCornerWidget(self.top_status, Qt.Corner.TopRightCorner)
-        self.menuBar().updateGeometry()
+        self.receiver_toolbar.updateGeometry()
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
         self._layout_top_status()
 
+    def showEvent(self, event):
+        super().showEvent(event)
+        if getattr(self, '_workspace_first_layout', False):
+            QTimer.singleShot(120, self._size_first_workspace)
+
     def _set_list_collapsed(self, collapsed):
-        if self.aircraft_window is not None:
-            self._find_aircraft()
-            self._table_action.setChecked(True)
-            self.map.list_button.setChecked(True)
-            return
         self._list_collapsed = bool(collapsed)
-        self.list_panel._overlay_height = 280
-        self._list_body.setVisible(not collapsed)
-        self.list_panel.setVisible(not collapsed)
+        self.aircraft_dock.setVisible(not collapsed)
         if hasattr(self, '_table_action'):
             self._table_action.setChecked(not collapsed)
         if hasattr(self, 'map'):
             self.map.list_button.setChecked(not collapsed)
-            self.map.refresh_overlays()
 
     def _toggle_list_panel(self):
         self._set_list_collapsed(not self._list_collapsed)
@@ -884,26 +1052,72 @@ class FlightRadarWindow(QMainWindow):
             if geometry:
                 self.restoreGeometry(geometry)
             state = self._ui_settings.value('window/state')
-            if state:
+            workspace_saved = int(self._ui_settings.value('workspace/version', 0) or 0) >= 1
+            self._legacy_workspace_state = not workspace_saved
+            if state and workspace_saved:
                 self.restoreState(state)
-            # Keep the docked bottom aircraft list hidden on launch; enable via LIST on the right.
-            self._set_list_collapsed(True)
+            if not workspace_saved:
+                self._workspace_first_layout = True
+                self.map_dock.show()
+                self.aircraft_dock.show()
+                self.acars_dock.show()
+                self.information_dock.hide()
+                self.details_dock.hide()
+                self.paths_dock.hide()
+                self.weather_dock.hide()
+                self.acars_dock.raise_()
+                QTimer.singleShot(0, self._size_first_workspace)
+            self.aircraft_window = self.aircraft_dock if self.aircraft_dock.isFloating() else None
+            self.aircraft_details_window = self.details_dock if self.details_dock.isFloating() else None
+            saved_collapsed = self._ui_settings.value('airspace/listCollapsed')
+            if saved_collapsed is not None:
+                self._set_list_collapsed(str(saved_collapsed).lower() in ('true', '1', 'yes'))
+            else:
+                self._list_collapsed = self.aircraft_dock.isHidden()
             saved_screen = self._ui_settings.value('airspace/detachedScreen', '')
             screen_available = not saved_screen or saved_screen in {s.name() for s in QApplication.screens()}
+            if self.aircraft_dock.isFloating() and not screen_available:
+                self.aircraft_dock.setFloating(False)
+                self.aircraft_window = None
             if screen_available and str(self._ui_settings.value('airspace/listDetached', 'false')).lower() == 'true':
-                self._set_list_detached(True)
+                self._set_list_detached(True, restore_saved_geometry=not workspace_saved)
             self._details_detached_preference = str(
                 self._ui_settings.value('details/detached', 'false')).lower() == 'true'
+            self.map.list_button.setChecked(not self._list_collapsed)
+            self._table_action.setChecked(not self._list_collapsed)
+            self._restore_dock_placements()
             self._fullscreen_action.setChecked(self.isFullScreen())
         except Exception:
             pass  # a corrupt UI preference must never block startup
+
+    def _size_first_workspace(self):
+        if self._closing or not self.isVisible() or not getattr(self, '_workspace_first_layout', False):
+            return
+        if self.map_dock.isFloating() or self.aircraft_dock.isFloating():
+            self._workspace_first_layout = False
+            return
+        available_height = max(480, self.height() - self.receiver_toolbar.height() - 100)
+        self.resizeDocks(
+            [self.map_dock, self.aircraft_dock],
+            [round(available_height * 0.66), round(available_height * 0.34)],
+            Qt.Orientation.Vertical,
+        )
+        available_width = max(760, self.width() - 360)
+        self.resizeDocks(
+            [self.map_dock, self.acars_dock],
+            [available_width, 360],
+            Qt.Orientation.Horizontal,
+        )
+        self._workspace_first_layout = False
 
     def _save_ui_state(self):
         try:
             self._ui_settings.setValue('window/geometry', self.saveGeometry())
             self._ui_settings.setValue('window/state', self.saveState())
+            self._ui_settings.setValue('workspace/version', 1)
+            self._save_dock_placements()
             self._ui_settings.setValue('airspace/listCollapsed', bool(self._list_collapsed))
-            self._ui_settings.setValue('airspace/listDetached', self.aircraft_window is not None)
+            self._ui_settings.setValue('airspace/listDetached', self.aircraft_dock.isFloating())
             self._save_aircraft_geometry()
             self._ui_settings.setValue('details/detached', self._details_detached_preference)
             self._save_details_geometry()
@@ -934,12 +1148,10 @@ class FlightRadarWindow(QMainWindow):
         self._map_style_action.setChecked(display.get('map_style', 'road') == 'aerial')
         paths_on = bool(display.get('airport_paths', False))
         self._paths_action.setChecked(paths_on)
-        self.paths_panel.setVisible(paths_on)
-        weather_on = bool(display.get('weather_card', True))
-        self._weather_action.setChecked(weather_on)
+        self.paths_dock.setVisible(paths_on)
+        self._weather_action.setChecked(self.weather_dock.isVisible())
         self.weather_card.set_units(display.get('units', 'aviation'))
         self.weather_card.set_playback(self.config.get('receiver') == 'iq-file')
-        self.weather_card.setVisible(weather_on)
         self._waypoints_action.setChecked(bool(display.get('aviation_waypoints', False)))
         self._follow_action.setChecked(bool(display.get('follow_selected', False)))
         if paths_on:
@@ -992,6 +1204,8 @@ class FlightRadarWindow(QMainWindow):
         def saved():
             if self.feature_model:
                 self.feature_preferences.display_weather_card.setChecked(flag)
+            self._weather_action.setChecked(flag)
+            self.weather_dock.setVisible(flag)
         self._save_display_change(
             {'weather_card': flag},
             pending_message='Save pending display/settings changes before toggling the weather card.',
@@ -1115,8 +1329,10 @@ class FlightRadarWindow(QMainWindow):
         self.paths_status.setWordWrap(True)
         outer.addWidget(self.paths_status)
 
-        self.map.add_overlay(self.paths_panel, 'paths-top')
-        self.paths_panel.hide()
+        self.paths_dock = add_workspace_dock(
+            self, 'Airport flight paths', 'workspace.paths', self.paths_panel,
+            Qt.DockWidgetArea.RightDockWidgetArea, minimum_width=420)
+        self.paths_dock.hide()
 
     def _load_airport_path_state(self):
         try:
@@ -1585,9 +1801,12 @@ class FlightRadarWindow(QMainWindow):
         self._api_details_active = True
         self.details.set_detail(detail, 'api-data')
         self.details_panel.show()
+        self.details_dock.show()
+        self.details_dock.raise_()
         self.map.refresh_overlays()
         if self._details_detached_preference and self.aircraft_details_window is None:
-            self._set_details_detached(True)
+            self._set_details_detached(
+                True, restore_saved_geometry=getattr(self, '_legacy_workspace_state', False))
         elif self.aircraft_details_window is not None:
             self.aircraft_details_window.show()
 
@@ -1626,11 +1845,16 @@ class FlightRadarWindow(QMainWindow):
     def _refresh_active_view(self):
         if self._closing:
             return
-        current = self.tabs.currentWidget()
-        if self.feature_model and current is self.statistics_page:
-            self.statistics_page.refresh()
-        elif current is self.pages and self.pages.tabs.currentWidget() is self.pages.pages.get('logs'):
+        current = self.workspace_pages.current_page()
+        settings_current = self.settings_workspace_pages.current_page()
+        log_page = self.pages.pages.get('logs')
+        log_dock = self.settings_workspace_pages.dock_for(log_page)
+        if settings_current is log_page and (
+                self.tabs.currentWidget() is self.pages or
+                (log_dock is not None and log_dock.isActiveWindow())):
             self.pages.refresh_logs()
+        elif self.feature_model and current is self.statistics_page:
+            self.statistics_page.refresh()
         else:
             self.poll()
 
@@ -1665,7 +1889,7 @@ class FlightRadarWindow(QMainWindow):
             self.setWindowIcon(icon)
         menu = QMenu(self)
         menu.addAction('Show FlightRadar24', self._restore_window)
-        menu.addAction('Airspace', lambda: (self._restore_window(), self.tabs.setCurrentIndex(0)))
+        menu.addAction('Airspace', lambda: (self._restore_window(), self.map_dock.show()))
         if self.feature_model:
             menu.addAction('Alerts', self._open_alerts)
         menu.addSeparator()
@@ -1722,6 +1946,14 @@ class FlightRadarWindow(QMainWindow):
             self._seen_alerts={event['id'] for event in (status.get('activity') or {}).get('events',[])}
 
     def show_page(self, name):
+        if self.settings_workspace_pages.show_page(name, self.pages.pages.get(name)):
+            self.tabs.setCurrentWidget(self.pages)
+            self.information_dock.show()
+            return
+        if self.workspace_pages.show_page(name):
+            self.information_dock.show()
+            return
+        self.information_dock.show()
         self.tabs.setCurrentWidget(self.pages)
         self.pages.set_page(name)
 
@@ -2062,8 +2294,11 @@ class FlightRadarWindow(QMainWindow):
             self.details.clear()
         self.selected = icao
         self.details_panel.show()
+        self.details_dock.show()
+        self.details_dock.raise_()
         if self._details_detached_preference and self.aircraft_details_window is None:
-            self._set_details_detached(True)
+            self._set_details_detached(
+                True, restore_saved_geometry=getattr(self, '_legacy_workspace_state', False))
         elif self.aircraft_details_window is not None:
             self.aircraft_details_window.show()
         self.map.refresh_overlays()
@@ -2211,6 +2446,7 @@ class FlightRadarWindow(QMainWindow):
         self._enrichment_requested_icao = ''
         self.details.clear()
         self.details_panel.hide()
+        self.details_dock.hide()
         if self.aircraft_details_window is not None:
             self.aircraft_details_window.hide()
         self.map.refresh_overlays()

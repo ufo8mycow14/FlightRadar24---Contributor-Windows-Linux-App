@@ -1,6 +1,6 @@
 # FlightRadar24 user guide
 
-Version 0.21.1 · Kieran O'Rourke
+Version 0.22.0 · Kieran O'Rourke
 
 All example aircraft, coordinates and delivery addresses are dummy data. Practice never changes your live profile.
 
@@ -238,17 +238,17 @@ Use the same accurate antenna location and altitude for the official feeder regi
 <a id="map"></a>
 ## Map, rings and the aircraft list
 
-Airspace is a near-full-screen worldwide map. Reception and sharing status run across the very top bar, the right-hand toolbar switches map layers and overlays (Road/Aerial, Waypoints, Airport flight paths, Weather card, and Aircraft list), clicking a plane pops its live details up in a compact floating box at the left, and map attribution sits in the bottom bar at the right. The Aircraft list stays hidden at startup until you open it with LIST on the right or Ctrl+F.
+Airspace brings the live map, aircraft table and ACARS messages together. Choose the panels and columns you want to see, or move panels to another monitor. Your layout is saved for the next session.
 
 ### Explore your airspace
 
 1. Drag the map to pan. Double-click to zoom in one level around that point; use the +/− overlay buttons or wheel to adjust further.
-2. Select an aircraft marker or list row and its live details pop up in a compact floating box at the left (covering the map there on narrow windows); close it with its × button. Double-click a row to centre that aircraft.
+2. Select an aircraft marker or table row to open its live details. Double-click a row to centre that aircraft.
 3. Use the antenna reticle button (or press Home on the map) to return to your receiver location, or the fit button (or press 0) to frame current received positions.
-4. Open the floating Aircraft list on demand with the LIST button on the right-hand map toolbar, View → Aircraft list, or Ctrl+F; close it again with its × button whenever you want the map completely clear.
+4. Use Ctrl+F to open the Aircraft table and search. Choose Columns to show, hide or reorder its fields. In the desktop app, you can also drag a column header or resize it by its edge.
 5. Toggle the SAT button (or View → Aerial (Satellite) map layer) to switch between OpenStreetMap Road tiles and Esri World Imagery satellite tiles.
 6. Toggle the PTH button (or View → Airport flight paths) to display observed local arrival, departure and overflight tracks per airport, filtered by all flows, specific runways, or 8-point wind direction using bundled OurAirports runway geometry.
-7. Toggle the WX button (or View → Weather card) to show or hide the compact bottom-right METAR Weather card for nearby airports (fetched by public 4-letter ICAO code only, never sending station coordinates), with a one-click button to view flight paths for the current wind direction.
+7. Toggle the WX button (or View → Weather card) to show nearby METAR weather. The app sends the public four-letter airport code when it fetches weather. Choose the wind-direction control to view flight paths for the current wind.
 8. Open Filters to limit displayed traffic. Clear filters to restore all received aircraft.
 9. Use Find (Ctrl+F) to jump to a callsign or ICAO address without changing your saved filters. Click a column heading to sort the list; aircraft missing that value stay at the bottom.
 10. Distance, bearing, the map scale bar and the dotted rings follow your chosen display units (nautical miles in aviation display, or kilometres/metres in metric display); rings step every 50 units from your antenna latitude/longitude. Leave the station position unset and station rings/distances stay blank rather than guessing.
@@ -263,13 +263,20 @@ Open View → Aircraft symbol guide for the visual legend, or hover over a marke
 
 Silhouettes turn with received ground track. Balloons, parachutists and obstacles stay upright. Live aircraft and their dotted trailing lines are colour-coded by observed flow: emerald green for descending arrivals, royal blue for climbing departures, teal for en-route/level traffic, and slate on the ground. Selected aircraft stay amber; emergency and estimated-conflict colours and flashing apply to every silhouette with highest priority.
 
-### Use two monitors
+### Arrange your workspace and use two monitors
 
-1. Choose Detach in the Aircraft header, or View → Detach Aircraft table. The same live table opens in a separate resizable window, freeing the map's bottom edge.
-2. Drag its title bar to another monitor, or choose Move to monitor and select the display. Maximise it normally, or use Full screen (F11). On the main map window, View → Full screen or F11 works independently, so both displays can run full screen. Esc exits full screen in the active window.
-3. Find, filters, sorting and aircraft selection stay synchronised with the map. Selecting a row opens the same compact details popup on the map's left side. Ctrl+F focuses Find in the table window.
-4. Use Dock back or close the Aircraft window to return the table to its floating box along the bottom. Closing the main application closes both windows and stops the receiver normally.
-5. The separate window's position, size and full-screen state are remembered when the application closes. If its saved monitor is missing at startup, the table stays docked. Disconnecting a monitor while the app is open also docks the table so it remains accessible.
+1. In the desktop app, use Panels → Arrange panel to choose a dock position, group two panels as tabs or send a panel to a monitor. You can also drag a panel by its title. Drag a divider to change the space each panel receives.
+2. For example, leave the map on the main screen and put ACARS messages and the aircraft table on a second screen. Selecting an aircraft still opens the same live details. Aircraft Details → Customise controls the fields within that panel.
+3. The desktop saves the workspace in the receiver profile. If a monitor is disconnected before the next launch, its detached panels reopen on an available screen.
+4. In the browser, choose Customise layout to show or hide widgets, move them earlier or later, or place them in the Map area, Side panel or Lower section. Choose Open in window to detach a widget. The browser remembers its own layout. If it blocks a saved window, allow pop-ups for the app and choose Restore detached panels.
+
+### Read live ACARS messages
+
+Open View → Airframes and radio sources to configure and start a compatible local decoder or an external decoded input. You can use a separate receiver for ACARS while the main receiver continues to supply the aircraft map. The message feed works locally with Airframes sharing turned off.
+
+Look for the flight or aircraft identifier, the UTC time, the receiving source and the carrier protocol on each message. The panel shows the supplied text and can explain recognised message formats. A message can arrive without an aircraft position or an aircraft identifier.
+
+Use the search field to narrow the feed and Hide link tests to remove routine test traffic from the display. Clear view dismisses the current messages from the panel. Reception continues.
 
 ### Internet and freshness
 
@@ -333,7 +340,7 @@ To inspect one specific result, open API Data and select its aircraft details ac
 
 Expand the detail groups for available barometric/GNSS measurements, indicated/true airspeed, headings, selected altitude/heading, emergency state, integrity and capability fields. Data source and ages help distinguish fresh measurements from old observations. For local receiver aircraft, choose Copy in the details header to copy a compact telemetry summary without coordinates or API fields.
 
-Recent altitude and speed charts use only received session history and show gaps. Unknown values stay unavailable; lost reception is marked.
+Recent altitude and speed charts use received session history and show gaps. Hover over a sample to inspect its UTC time and measured value, or focus the chart and use the Left and Right Arrow keys to step between samples.
 
 Radio transmissions do not supply an airline database, registration, model, aircraft age, photo, route, scheduled times or confirmed departure/destination. Plane Finder may separately return registration, type, flight number or route for an aircraft matched to your upload. When you select an aircraft with a fresh returned registration, its public-photo search goes to Wikimedia Commons; neither radio messages nor the Plane Finder feeder reply supplies the image. Results appear inline and are not saved to a local image archive. None of this extra information is inferred.
 

@@ -7,7 +7,7 @@ parser.add_argument('--dist-dir',type=Path,default=ROOT/'work/package',help='Por
 parser.add_argument('--work-dir',type=Path,default=ROOT/'work/pyinstaller',help='PyInstaller temporary build directory')
 parser.add_argument('--runtime-dir',type=Path,default=ROOT/'work/runtime',help='Runtime built for the target operating system')
 parser.add_argument('--full-windows-release',action='store_true',
-                    help='Require and bundle the pinned xng decoder in a complete Windows 0.19.x, 0.20.x, or 0.21.x release')
+                    help='Require and bundle the pinned xng decoder in a complete Windows 0.19.x, 0.20.x, 0.21.x, or 0.22.0 release')
 parser.add_argument('--xng-runtime-dir',type=Path,
                     default=ROOT/'work/airframes-decoders/runtime',
                     help='Staged runtime tree with verified xng, upstream README, and licence notices')
@@ -29,8 +29,8 @@ sys.path.insert(0,str(ROOT/'src'))
 from frw import __version__
 if args.full_windows_release:
     if os.name != 'nt': raise SystemExit('--full-windows-release is only valid for a Windows build.')
-    if __version__ not in ('0.19.0', '0.19.1', '0.20.0', '0.20.1', '0.21.0', '0.21.1'):
-        raise SystemExit('--full-windows-release requires a supported 0.19.x, 0.20.x, or 0.21.x application version.')
+    if __version__ not in ('0.19.0', '0.19.1', '0.20.0', '0.20.1', '0.21.0', '0.21.1', '0.22.0'):
+        raise SystemExit('--full-windows-release requires a supported 0.19.x, 0.20.x, 0.21.x, or 0.22.0 application version.')
     sys.path.insert(0,str(ROOT/'work'))
     from xng_package import validate_xng_runtime
     try: validate_xng_runtime(args.xng_runtime_dir)

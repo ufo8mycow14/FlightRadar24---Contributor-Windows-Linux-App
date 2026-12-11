@@ -6,6 +6,7 @@ import base64
 import sys
 import time
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import patch
 
@@ -334,6 +335,7 @@ class NativeAircraftDetailsTests(unittest.TestCase):
     def test_chart_uses_field_timestamps_and_breaks_long_gaps_without_filling(self):
         now = time.time()
         chart = self.widget.history_altitude
+        self.widget.history_section.toggle.setChecked(True)
         chart.set_samples([
             {"time": now - 1, "field_times": {"altitude_baro": now - 90}, "altitude_baro": 0, "altitude": 0},
             {"time": now - 1, "field_times": {"altitude_baro": now - 70}, "altitude_baro": 100},
@@ -347,6 +349,38 @@ class NativeAircraftDetailsTests(unittest.TestCase):
         self.assertEqual(series["Other"], [(now - 60, 50.0)])
         self.assertNotIn("GNSS", series)
         self.assertIn("latest 200 feet", chart.accessibleDescription())
+
+    def test_history_axis_uses_readable_rounded_ticks_for_ranges_and_single_values(self):
+        chart = self.widget.history_altitude
+        ticks = chart.value_ticks([10213, 10277, 10290])
+        self.assertTrue(all(tick % 50 == 0 for tick in ticks))
+        self.assertLessEqual(ticks[0], 10213)
+        self.assertGreaterEqual(ticks[-1], 10290)
+        self.assertEqual(chart.value_ticks([0]), [-10, 0, 10])
+        self.assertEqual(chart.value_ticks([-121, -87]), [-140, -120, -100, -80])
+
+    def test_history_chart_keyboard_inspection_reports_real_sample_utc_value_and_unit(self):
+        now = time.time()
+        first = now - 12
+        chart = self.widget.history_altitude
+        self.widget.history_section.toggle.setChecked(True)
+        chart.set_samples([
+            {"time": now, "field_times": {"altitude_baro": first}, "altitude_baro": 10123.25},
+            {"time": now, "field_times": {"altitude_baro": now - 1}, "altitude_baro": 10450},
+        ])
+        chart.setFocus()
+        QTest.keyClick(chart, Qt.Key.Key_Left)
+        QTest.keyClick(chart, Qt.Key.Key_Left)
+        inspected = chart.accessibleDescription()
+        self.assertIn("Selected sample: Baro 10123.25 ft at ", inspected)
+        moment = datetime.fromtimestamp(first, timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
+        self.assertIn(moment, inspected)
+        self.assertIn("Received sample: Baro 10123.25 ft at ", chart.toolTip())
+        chart.repaint()
+        self.app.processEvents()
+        position = chart.plot_points[-1][0]
+        QTest.mouseMove(chart, QPoint(round(position.x()), round(position.y())))
+        self.assertIn("Selected sample: Baro 10450.0 ft at ", chart.accessibleDescription())
 
     def test_expired_extra_fields_retain_age_provenance_and_last_known_context(self):
         now = time.time()

@@ -19,10 +19,12 @@ names += ['test_api_data', 'test_api_data_providers', 'test_api_data_planefinder
 names += ['test_desktop_detached_details', 'test_native_detail_layout', 'test_selected_api_details_flow']
 names += ['test_airframes_catalog', 'test_airframes_control', 'test_airframes_lookup',
           'test_airframes_service', 'test_airframes_upload', 'test_native_airframes',
-          'test_radio_decoders', 'test_radio_sources', 'test_datalink_reports',
+          'test_radio_decoders', 'test_radio_sources', 'test_datalink_reports', 'test_acars_feed',
           'test_ais_reports', 'test_sonde_reports']
 names += ['test_aircraft_photos', 'test_receiver_metrics', 'test_receiver_hardware',
-          'test_native_receiver_performance', 'test_native_receiver_views', 'test_native_receiver_dialog']
+          'test_native_receiver_performance', 'test_native_receiver_views', 'test_native_receiver_dialog',
+          'test_native_acars', 'test_native_aircraft_columns', 'test_native_workspace_pages',
+          'test_native_panel_menu']
 names += ['test_radarcape', 'test_radarcape_display', 'test_radarcape_runtime']
 names += sorted(path.stem for path in (root/'tests').glob('test_flarm*.py')
                 if path.stem not in ('test_flarm_helper_cli', 'test_flarm_end_to_end'))

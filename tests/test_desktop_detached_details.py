@@ -20,7 +20,7 @@ try:
 except ImportError:
     QT_AVAILABLE = False
 else:
-    from PySide6.QtCore import QCoreApplication, QEvent, QSettings, Qt
+    from PySide6.QtCore import QCoreApplication, QEvent, QSettings, Qt, QRect
     from PySide6.QtWidgets import QApplication
     from frw.desktop import FlightRadarWindow
     from frw.native_map import _MapCanvas
@@ -74,7 +74,7 @@ class DetachedDetailsTests(unittest.TestCase):
         self.settings_patch.stop()
         self.directory.cleanup()
 
-    def test_detached_window_reuses_widget_and_docks_on_window_close(self):
+    def test_floating_details_reuses_widget_and_docks_on_window_close(self):
         self.window.select_aircraft('A00001')
         self.wait_for(lambda: self.window.details.snapshot.get('icao') == 'A00001')
         details_panel = self.window.details_panel
@@ -82,14 +82,15 @@ class DetachedDetailsTests(unittest.TestCase):
 
         self.window._set_details_detached(True)
         floating = self.window.aircraft_details_window
-        self.assertIs(floating.centralWidget(), details_panel)
+        self.assertIs(floating.widget(), details_panel)
         self.assertIs(details_panel.findChild(type(details)), details)
         self.assertTrue(details.is_detached)
 
         floating.close()
         self.app.processEvents()
         self.assertIsNone(self.window.aircraft_details_window)
-        self.assertIs(details_panel.parentWidget(), self.window.map.canvas)
+        self.assertIs(details_panel.parentWidget(), self.window.details_dock)
+        self.assertFalse(self.window.details_dock.isFloating())
         self.assertFalse(details.is_detached)
         self.assertEqual(details.snapshot.get('icao'), 'A00001')
         self.assertFalse(self.window._details_detached_preference)
@@ -111,13 +112,13 @@ class DetachedDetailsTests(unittest.TestCase):
         self.assertEqual(len(self.receiver.work_threads), detail_calls)
 
         self.window._set_details_detached(True)
-        self.assertIs(self.window.aircraft_details_window.centralWidget(), self.window.details_panel)
+        self.assertIs(self.window.aircraft_details_window.widget(), self.window.details_panel)
         self.assertTrue(self.window.details_panel.isVisible())
 
         self.window.select_aircraft('A00001')
         self.wait_for(lambda: self.window.details.snapshot.get('icao') == 'A00001')
         self.assertFalse(self.window._api_details_active)
-        self.assertIs(self.window.aircraft_details_window.centralWidget(), self.window.details_panel)
+        self.assertIs(self.window.aircraft_details_window.widget(), self.window.details_panel)
 
     def test_saved_detach_preference_reopens_on_primary_screen_if_saved_monitor_is_missing(self):
         self.window._details_detached_preference = True
@@ -127,9 +128,63 @@ class DetachedDetailsTests(unittest.TestCase):
 
         floating = self.window.aircraft_details_window
         self.assertIsNotNone(floating)
-        self.assertIs(floating.centralWidget(), self.window.details_panel)
+        self.assertIs(floating.widget(), self.window.details_panel)
         self.assertIs(floating.screen(), QApplication.primaryScreen())
         self.assertTrue(floating.frameGeometry().intersects(floating.screen().availableGeometry()))
+
+    def test_floating_acars_size_and_frame_restore_without_expansion(self):
+        dock = self.window.acars_dock
+        dock.setFloating(True)
+        dock.setGeometry(80, 70, 340, 310)
+        dock.show()
+        self.app.processEvents()
+        saved = dock.frameGeometry()
+        self.window._save_ui_state()
+
+        dock.setGeometry(190, 160, 510, 460)
+        self.app.processEvents()
+        self.window._restore_dock_placements()
+        restored = dock.frameGeometry()
+
+        self.assertEqual(restored.size(), saved.size())
+        self.assertEqual(restored.topLeft(), saved.topLeft())
+        self.assertLessEqual(abs(restored.width() - 340), 8)
+
+    def test_secondary_monitor_frame_is_preserved_when_still_connected(self):
+        class Screen:
+            def __init__(self, name, area):
+                self._name = name
+                self._area = area
+
+            def name(self):
+                return self._name
+
+            def availableGeometry(self):
+                return self._area
+
+        primary = Screen('primary', QRect(0, 0, 1280, 800))
+        secondary = Screen('left-monitor', QRect(-800, 0, 800, 800))
+        saved = QRect(-780, 50, 340, 710)
+        restored, target = self.window._normalise_dock_frame(saved, [primary, secondary], 'left-monitor')
+
+        self.assertEqual(restored, saved)
+        self.assertIs(target, secondary)
+
+    def test_offscreen_fallback_keeps_narrow_size_and_clamps_to_primary(self):
+        class Screen:
+            def name(self):
+                return 'primary'
+
+            def availableGeometry(self):
+                return QRect(0, 0, 1280, 800)
+
+        screen = Screen()
+        saved = QRect(-1200, 100, 340, 710)
+        restored, target = self.window._normalise_dock_frame(saved, [screen], 'missing-monitor')
+
+        self.assertIs(target, screen)
+        self.assertEqual(restored.size(), saved.size())
+        self.assertTrue(screen.availableGeometry().contains(restored))
 
 
 if __name__ == '__main__':

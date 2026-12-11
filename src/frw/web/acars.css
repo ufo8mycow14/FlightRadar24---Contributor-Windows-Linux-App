@@ -1,0 +1,96 @@
+.acars-message-list {
+  display: grid;
+  align-content: start;
+  gap: 0.55rem;
+  max-height: min(66vh, 52rem);
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 0.25rem;
+}
+
+.acars-message {
+  min-width: 0;
+  padding: 0.8rem 0.9rem;
+  background: #fff;
+  border: 1px solid var(--line, #dce3e9);
+  border-inline-start: 3px solid var(--accent, #066d61);
+  border-radius: 0.65rem;
+}
+
+.acars-message.is-link-test {
+  border-inline-start-color: #99713b;
+}
+
+.acars-message-header,
+.acars-message-identity {
+  display: flex;
+  min-width: 0;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.6rem;
+}
+
+.acars-message-identity {
+  justify-content: flex-start;
+  flex-wrap: wrap;
+}
+
+.acars-message-identity strong {
+  color: var(--ink, #182c40);
+  font-size: 0.94rem;
+}
+
+.acars-message-meta,
+.acars-message time {
+  color: var(--muted, #596b7c);
+  font-size: 0.76rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.acars-message time {
+  flex: 0 0 auto;
+  text-align: end;
+}
+
+.acars-message-direction {
+  margin: 0.45rem 0 0.25rem;
+  color: var(--accent, #066d61);
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+
+.acars-message-summary {
+  margin: 0.35rem 0;
+  color: var(--muted, #596b7c);
+  font-size: 0.88rem;
+}
+
+.acars-message-text {
+  margin: 0;
+  color: var(--ink, #182c40);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.acars-aircraft-link {
+  cursor: pointer;
+}
+
+.acars-aircraft-link:focus-visible {
+  outline: 2px solid var(--focus, #c45d08);
+  outline-offset: 3px;
+  border-radius: 2px;
+}
+
+@media (max-width: 520px) {
+  .acars-message-header {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 0.2rem;
+  }
+
+  .acars-message time {
+    text-align: start;
+  }
+}

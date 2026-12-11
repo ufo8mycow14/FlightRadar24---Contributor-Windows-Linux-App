@@ -1,5 +1,11 @@
 # Changes
 
+## 0.22.0 — local build
+
+- View the airspace map, aircraft table and received ACARS messages together. Move, group or hide workspace panels, or detach them for a second monitor. The desktop saves its arrangement in the receiver profile and the web app saves its arrangement in the browser.
+- Inspect the original message text, source and UTC time. Recognised link tests and supported arrival and departure reports have local explanations. Clear view dismisses messages from the panel while the receiver continues collecting reports.
+- Choose visible aircraft columns and their order. Inspect individual altitude and speed observations on the history charts with the pointer or arrow keys.
+
 ## 0.21.1 — 9 December 2026
 
 - Plane Finder sharing now recovers after temporary upload failures and rejected batches. It retries with fresh observations, honours the provider’s retry delay and records delivery status changes in diagnostics. If Plane Finder rejects the credentials (HTTP 401 or 403), sharing pauses for the operator to check the receiver code.

@@ -43,7 +43,8 @@ _SHARE_FIELDS = ("protocol", "station_id", "received_at", "icao", "mmsi",
 _PUBLIC_FIELDS = _SHARE_FIELDS + ("id", "profile_id", "flight", "source",
                                   "flight_number", "registration", "type", "route",
                                   "origin", "destination", "text", "direction",
-                                  "aircraft_id", "position", "timestamp")
+                                  "aircraft_id", "position", "timestamp",
+                                  "raw_message_text")
 _SHARE_PROTOCOLS = frozenset(("acars", "vdl2", "hfdl", "aero", "aero_c",
                               "iridium", "ais"))
 _FORBIDDEN_MARKERS = frozenset(("credential", "password", "passwd", "secret", "token",

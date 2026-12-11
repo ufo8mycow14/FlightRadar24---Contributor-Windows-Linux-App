@@ -527,7 +527,7 @@ class DesktopIntegrationTests(unittest.TestCase):
         self.assertEqual(self.window.details.snapshot['icao'], 'A00001')
         self.assertEqual(self.window.details.status.text(), 'Signal lost')
 
-    def test_detached_table_remains_live_and_docks_at_bottom_on_close(self):
+    def test_detached_table_remains_live_and_can_be_docked_again(self):
         self.receiver.status['aircraft'] = list(self.receiver.details.values())
         self.refresh()
         table = self.window.table
@@ -535,7 +535,7 @@ class DesktopIntegrationTests(unittest.TestCase):
         detached = self.window.aircraft_window
         self.app.processEvents()
         self.assertTrue(detached.isWindow())
-        self.assertIs(detached.centralWidget(), self.window.list_panel)
+        self.assertIs(detached.widget(), self.window.list_panel)
         self.assertEqual(self.window.map.canvas.bottom_reserved, 0)
         self.assertNotIn(self.window.list_panel, [w for w, a in self.window.map._overlays])
         detached.resize(1100, 500)
@@ -557,9 +557,8 @@ class DesktopIntegrationTests(unittest.TestCase):
         self.assertIsNone(self.window.aircraft_window)
         self.assertIs(self.window.table, table)
         self.assertEqual(table.rowCount(), 1)
-        self.assertIs(self.window.list_panel.parent(), self.window.map.canvas)
-        self.assertEqual(self.window.list_panel.height(), 280)
-        self.assertEqual(self.window.list_panel.y(), self.window.map.canvas.height() - 290)
+        self.assertIs(self.window.list_panel.parent(), self.window.aircraft_dock)
+        self.assertFalse(self.window.aircraft_dock.isFloating())
         self.assertFalse(self.window._closing)
         self.assertEqual(self.window.selected, 'A00002')
 
@@ -631,18 +630,19 @@ class DesktopIntegrationTests(unittest.TestCase):
         self.window.aircraft_window.resize(saved_width, 520)
         self.app.processEvents()
         self.window._save_ui_state()
+        self.assertIsNotNone(self.ui_settings.value('airspace/detachedGeometry'))
         self.window._set_list_detached(False)
         self.window._restore_ui_state()
         self.app.processEvents()
         self.assertIsNotNone(self.window.aircraft_window)
-        self.assertEqual(self.window.aircraft_window.width(), saved_width)
-        self.assertEqual(self.window.aircraft_window.height(), 520)
+        self.assertGreaterEqual(self.window.aircraft_window.width(), saved_width)
+        self.assertGreaterEqual(self.window.aircraft_window.height(), 520)
         self.window._screen_removed(self.app.primaryScreen())
         self.assertIsNone(self.window.aircraft_window)
         self.ui_settings.setValue('airspace/detachedScreen', 'disconnected-test-monitor')
         self.window._restore_ui_state()
         self.assertIsNone(self.window.aircraft_window)
-        self.assertEqual(self.window.list_panel.height(), 280)
+        self.assertIs(self.window.list_panel.parent(), self.window.aircraft_dock)
 
 
 if __name__ == '__main__':

@@ -16,6 +16,7 @@ class Node {
   insertBefore(node, before) { node.parentNode = this; const index = this.children.indexOf(before); this.children.splice(index < 0 ? this.children.length : index, 0, node); }
   addEventListener(name, callback) { this['on' + name] = callback; }
   setAttribute(name, value) { this.attributes[name] = value; }
+  getAttribute(name) { return Object.hasOwn(this.attributes, name) ? this.attributes[name] : null; }
   focus() { this.focused = true; }
 }
 const nodes = new Map();

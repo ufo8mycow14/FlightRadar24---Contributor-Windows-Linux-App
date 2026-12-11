@@ -13,7 +13,7 @@ class WindowsBuildGuardTests(unittest.TestCase):
         inno = (ROOT / 'installer/FlightRadar24.iss').read_text(encoding='utf-8')
 
         versions = next(line for line in setup.splitlines() if line.startswith('FULL_XNG_WINDOWS_VERSIONS ='))
-        for version in ('0.20.0', '0.20.1', '0.21.0', '0.21.1'):
+        for version in ('0.20.0', '0.20.1', '0.21.0', '0.21.1', '0.22.0'):
             self.assertIn(repr(version), build)
             self.assertIn(repr(version), prepare)
             self.assertIn(repr(version), versions)

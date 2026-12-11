@@ -13,7 +13,7 @@ from PySide6.QtCore import QByteArray, QBuffer, QIODevice, QPointF, QRectF, QSiz
 from PySide6.QtGui import QColor, QDesktopServices, QFont, QImageReader, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import (
     QApplication, QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton, QScrollArea,
-    QSizePolicy, QToolButton, QVBoxLayout, QWidget,
+    QSizePolicy, QToolButton, QToolTip, QVBoxLayout, QWidget,
 )
 from .native_detail_layout import (
     AircraftDetailLayoutDialog, default_layout, load_layout, normalize_layout, save_layout,
@@ -308,16 +308,35 @@ class HistoryChart(QWidget):
         self.series = series
         self.unit = unit
         self.samples = []
+        self.inspection_points = []
+        self.inspection_index = None
+        self.plot_points = []
         self.setMinimumWidth(0)
         self.setFixedHeight(116)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.setAccessibleName("Altitude history" if unit == "ft" else "Speed history")
+        self.setAccessibleDescription("Report history. Hover to inspect a received sample. Focus and use Left and Right Arrow to inspect samples in time order.")
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setMouseTracking(True)
 
     def sizeHint(self):
         return QSize(280, 116)
 
     def set_samples(self, samples):
         self.samples = list(samples or [])[-300:]
+        previous = (self.inspection_points[self.inspection_index]
+                    if self.inspection_index is not None and self.inspection_index < len(self.inspection_points) else None)
+        self.inspection_points = sorted(
+            ((stamp, value, label, color) for label, color, points in self.series_points()
+             for stamp, value in points),
+            key=lambda point: point[0],
+        )
+        if previous is not None:
+            self.inspection_index = next(
+                (index for index, point in enumerate(self.inspection_points)
+                 if point == previous),
+                None,
+            )
         summaries = []
         for label, _color, points in self.series_points():
             stamp, value = points[-1]
@@ -327,8 +346,66 @@ class HistoryChart(QWidget):
         self.setAccessibleDescription(
             f"Last ten minutes of received reports, in {self.unit}. "
             "Gaps longer than thirty seconds are not connected. "
-            + (" ".join(summaries) if summaries else "No received samples in this period."))
+                             + (" ".join(summaries) if summaries else "No received samples in this period."))
+        if self.inspection_index is not None:
+            self.setAccessibleDescription(self.accessibleDescription() + " Selected sample: " +
+                                          self._inspection_text(self.inspection_points[self.inspection_index]) + ".")
         self.update()
+
+    def _inspection_text(self, point):
+        stamp, value, label, _color = point
+        moment = datetime.fromtimestamp(stamp, timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
+        return f"{label} {str(value)} {self.unit} at {moment}"
+
+    def _select_inspection_point(self, index):
+        if not self.inspection_points:
+            return
+        self.inspection_index = index % len(self.inspection_points)
+        point = self.inspection_points[self.inspection_index]
+        detail = f"Received sample: {self._inspection_text(point)}."
+        self.setAccessibleDescription(self.accessibleDescription().split(" Selected sample:")[0] + " Selected sample: " +
+                                      self._inspection_text(point) + ".")
+        self.setToolTip(detail)
+        self.update()
+
+    def keyPressEvent(self, event):
+        if event.key() in (Qt.Key.Key_Left, Qt.Key.Key_Right) and self.inspection_points:
+            step = -1 if event.key() == Qt.Key.Key_Left else 1
+            current = self.inspection_index
+            self._select_inspection_point((current + step) if current is not None else (0 if step > 0 else -1))
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+    def mouseMoveEvent(self, event):
+        if self.plot_points:
+            pointer = event.position()
+            _distance, index, point = min(
+                ((math.hypot(pointer.x() - position.x(), pointer.y() - position.y()), index, point)
+                 for index, (position, point) in enumerate(self.plot_points)),
+                key=lambda item: item[0],
+            )
+            if _distance <= 12:
+                self._select_inspection_point(self.inspection_points.index(point))
+                QToolTip.showText(event.globalPosition().toPoint(), self.toolTip(), self)
+                return
+        QToolTip.hideText()
+        super().mouseMoveEvent(event)
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton and self.plot_points:
+            pointer = event.position()
+            distance, _index, point = min(
+                ((math.hypot(pointer.x() - position.x(), pointer.y() - position.y()), index, point)
+                 for index, (position, point) in enumerate(self.plot_points)),
+                key=lambda item: item[0],
+            )
+            if distance <= 14:
+                self.setFocus(Qt.FocusReason.MouseFocusReason)
+                self._select_inspection_point(self.inspection_points.index(point))
+                event.accept()
+                return
+        super().mousePressEvent(event)
 
     def series_points(self, now=None):
         """Use field report times, with sample time for legacy records lacking them."""
@@ -362,6 +439,23 @@ class HistoryChart(QWidget):
             result[-1].append(point)
         return result
 
+    @staticmethod
+    def value_ticks(values, target_count=4):
+        """Return rounded axis ticks that comfortably contain the received values."""
+        low, high = min(values), max(values)
+        if low == high:
+            margin = 100 if abs(low) >= 100 else 10
+            low -= margin
+            high += margin
+        raw_step = (high - low) / (target_count - 1)
+        magnitude = 10 ** math.floor(math.log10(raw_step))
+        fraction = raw_step / magnitude
+        step = magnitude * (1 if fraction <= 1 else 2 if fraction <= 2 else 5 if fraction <= 5 else 10)
+        first = math.floor(low / step) * step
+        last = math.ceil(high / step) * step
+        count = round((last - first) / step)
+        return [round(first + index * step, 10) for index in range(count + 1)]
+
     def paintEvent(self, _event):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -369,6 +463,7 @@ class HistoryChart(QWidget):
         painter.setFont(QFont("Segoe UI", 8))
         now = time.time()
         series = self.series_points(now)
+        self.plot_points = []
         values = [value for _label, _color, points in series for _stamp, value in points]
         if not values:
             painter.setPen(QColor("#a8becd"))
@@ -377,11 +472,8 @@ class HistoryChart(QWidget):
                              "Waiting for received " + ("altitude" if self.unit == "ft" else "speed") + " samples")
             painter.end()
             return
-        low, high = min(values), max(values)
-        if low == high:
-            margin = 100 if self.unit == "ft" else 10
-            low -= margin
-            high += margin
+        ticks = self.value_ticks(values)
+        low, high = ticks[0], ticks[-1]
         axis_width = max(painter.fontMetrics().horizontalAdvance(f"{value:,.0f}") for value in (low, high)) + 9
         rect = QRectF(self.rect().adjusted(axis_width, 27, -6, -22))
 
@@ -389,15 +481,16 @@ class HistoryChart(QWidget):
             return QPointF(rect.left() + (stamp - (now - 600)) / 600 * rect.width(),
                            rect.bottom() - (value - low) / (high - low) * rect.height())
 
-        for i in range(3):
-            value = low + (high - low) * i / 2
-            y = rect.bottom() - i / 2 * rect.height()
+        for value in ticks:
+            y = rect.bottom() - (value - low) / (high - low) * rect.height()
             painter.setPen(QPen(QColor("#2a4254"), 1))
             painter.drawLine(QPointF(rect.left(), y), QPointF(rect.right(), y))
             painter.setPen(QColor("#a8becd"))
             painter.drawText(QRectF(0, y - 8, axis_width - 7, 16),
                              Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, f"{value:,.0f}")
         painter.drawText(QRectF(rect.left(), rect.bottom() + 5, 85, 17), Qt.AlignmentFlag.AlignLeft, "10 min ago")
+        painter.drawText(QRectF(rect.center().x() - 20, rect.bottom() + 5, 40, 17),
+                         Qt.AlignmentFlag.AlignHCenter, "5 min")
         painter.drawText(QRectF(rect.right() - 40, rect.bottom() + 5, 40, 17), Qt.AlignmentFlag.AlignRight, "Now")
         legend_width = self.width() / len(series)
         for index, (label, color_text, points) in enumerate(series):
@@ -408,13 +501,18 @@ class HistoryChart(QWidget):
                 path = QPainterPath()
                 for i, (stamp, value) in enumerate(segment):
                     point = screen_point(stamp, value)
+                    inspection = next((item for item in self.inspection_points
+                                       if item[0] == stamp and item[1] == value and item[2] == label), None)
+                    if inspection is not None:
+                        self.plot_points.append((point, inspection))
                     if i == 0:
                         path.moveTo(point)
                     else:
                         path.lineTo(point)
                     painter.setPen(QPen(color, 1.5))
-                    painter.setBrush(color)
-                    painter.drawEllipse(point, 1.8, 1.8)
+                    selected = inspection is not None and self.inspection_index is not None and self.inspection_points[self.inspection_index] == inspection
+                    painter.setBrush(QColor("#ffffff") if selected else color)
+                    painter.drawEllipse(point, 3.2 if selected else 1.8, 3.2 if selected else 1.8)
                 painter.setPen(QPen(color, 1.6))
                 painter.setBrush(Qt.BrushStyle.NoBrush)
                 painter.drawPath(path)
@@ -424,6 +522,14 @@ class HistoryChart(QWidget):
             painter.setPen(QColor("#d4e2ec"))
             painter.drawText(QRectF(x + 12, 1, legend_width - 15, 18), Qt.AlignmentFlag.AlignLeft, label)
         painter.end()
+
+    def focusInEvent(self, event):
+        self.update()
+        super().focusInEvent(event)
+
+    def focusOutEvent(self, event):
+        self.update()
+        super().focusOutEvent(event)
 
 
 class NativeAircraftDetails(QWidget):

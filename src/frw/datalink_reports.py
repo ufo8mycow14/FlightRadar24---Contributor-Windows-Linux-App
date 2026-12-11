@@ -36,7 +36,8 @@ _XNG_PAYLOAD_KEYS = (
     "carrier_mode", "type", "kind", "details", "frequency_hz", "msg_num",
     "more_to_come", "reassembled", "assstat", "sublabel", "mfi", "crc_ok",
     "fec_corrected", "errors", "signal_rssi_db", "signal_snr_db",
-    "signal_noise_db", "signal_freq_skew_hz",
+    "signal_noise_db", "signal_freq_skew_hz", "link_test", "is_link_test",
+    "frame_kind", "event_kind",
 )
 
 
@@ -70,6 +71,14 @@ def _clean_message(value: Any) -> str | None:
         return None
     text = "".join(char if char in "\t\n\r" or ord(char) >= 32 else " " for char in value)
     return text[:MAX_TEXT_LENGTH].strip() or None
+
+
+def _clean_raw_message(value: Any) -> str | None:
+    """Retain decoder message whitespace while removing invalid controls."""
+    if not isinstance(value, str):
+        return None
+    text = "".join(char if char in "\t\n\r" or ord(char) >= 32 else " " for char in value)
+    return text[:MAX_TEXT_LENGTH] or None
 
 
 def _aircraft_icao(value: Any) -> str | None:
@@ -510,6 +519,7 @@ def normalize_decoder_message(
         text = record.get("message")
     if text is None and isinstance(details, Mapping):
         text = details.get("text")
+    raw_message_text = _clean_raw_message(text)
     message_type = record.get("message_type")
     if protocol in _XNG_LOCAL_PROTOCOLS and isinstance(details, Mapping):
         if protocol == "navtex":
@@ -554,6 +564,7 @@ def normalize_decoder_message(
         "message_type": _clean_text(message_type, 80 if protocol in _XNG_LOCAL_PROTOCOLS else 24),
         "direction": direction,
         "text": _clean_message(text),
+        "raw_message_text": raw_message_text,
         "position": _position(record),
         "decoder_payload": decoder_payload,
     }

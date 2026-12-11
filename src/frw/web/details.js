@@ -1035,24 +1035,65 @@ const AircraftDetails=(()=>{
   function drawChart(id,series,unit){
     const svg=byId(id),ns='http://www.w3.org/2000/svg',width=340,height=135,left=46,right=9,top=12,bottom=25;
     svg.replaceChildren();svg.setAttribute('viewBox',`0 0 ${width} ${height}`);
+    svg.setAttribute('role','group');
+    const chartLabel=(svg.getAttribute('aria-label')||'Received aircraft history').replace(/\. Focus a plotted sample.*$/,'');
+    svg.setAttribute('aria-label',chartLabel+'. Focus a plotted sample and use Left and Right Arrow to inspect real received samples in time order.');
     const now=Date.now()/1000,start=now-600;
     const samples=history.filter(sample=>Number.isFinite(sample.time)&&sample.time>=start-2&&sample.time<=now+2);
     const all=series.flatMap(([key])=>samples.filter(sample=>Number.isFinite(sample[key])&&(key!=='altitude'||(!Number.isFinite(sample.altitude_baro)&&!Number.isFinite(sample.altitude_gnss)))).map(sample=>sample[key]));
     const append=(tag,attrs,text)=>{const node=ownerDocument().createElementNS(ns,tag);for(const [key,value] of Object.entries(attrs))node.setAttribute(key,value);if(text!==undefined)node.textContent=text;svg.append(node);return node;};
     if(!all.length){append('text',{x:width/2,y:height/2,'text-anchor':'middle',class:'chart-empty'},'Waiting for received '+(unit==='ft'?'altitude':'speed')+' samples');byId(id+'-legend').textContent='No samples yet';return;}
-    let min=Math.min(...all),max=Math.max(...all);if(min===max){const margin=unit==='ft'?100:10;min-=margin;max+=margin;}
+    let min=Math.min(...all),max=Math.max(...all);if(min===max){const margin=Math.abs(min)>=100?100:10;min-=margin;max+=margin;}
+    const rawStep=(max-min)/3,magnitude=10**Math.floor(Math.log10(rawStep)),fraction=rawStep/magnitude;
+    const step=magnitude*(fraction<=1?1:fraction<=2?2:fraction<=5?5:10);
+    min=Math.floor(min/step)*step;max=Math.ceil(max/step)*step;
+    const ticks=Array.from({length:Math.round((max-min)/step)+1},(_,index)=>min+index*step);
     const x=time=>left+(time-start)/600*(width-left-right),y=value=>top+(max-value)/(max-min)*(height-top-bottom);
-    for(let i=0;i<3;i++){const value=min+(max-min)*i/2;append('line',{x1:left,y1:y(value),x2:width-right,y2:y(value),class:'chart-grid'});append('text',{x:left-5,y:y(value)+3,'text-anchor':'end',class:'chart-axis'},number(value));}
-    append('text',{x:left,y:height-5,class:'chart-axis'},'10 min ago');append('text',{x:width-right,y:height-5,'text-anchor':'end',class:'chart-axis'},'Now');
-    const active=[];
+    for(const value of ticks){append('line',{x1:left,y1:y(value),x2:width-right,y2:y(value),class:'chart-grid'});append('text',{x:left-5,y:y(value)+3,'text-anchor':'end',class:'chart-axis'},number(value));}
+    append('text',{x:left,y:height-5,class:'chart-axis'},'10 min ago');append('text',{x:(left+width-right)/2,y:height-5,'text-anchor':'middle',class:'chart-axis'},'5 min');append('text',{x:width-right,y:height-5,'text-anchor':'end',class:'chart-axis'},'Now');
+    const active=[],renderedPoints=[];
+    const utcTimestamp=time=>{
+      const micros=Math.round(time*1e6),seconds=Math.floor(micros/1e6),fraction=micros-seconds*1e6;
+      return new Date(seconds*1000).toISOString().replace('.000Z','')+'.'+String(fraction).padStart(6,'0')+'Z';
+    };
     for(const [key,label,color] of series){
       const points=samples.filter(sample=>Number.isFinite(sample[key])&&(key!=='altitude'||(!Number.isFinite(sample.altitude_baro)&&!Number.isFinite(sample.altitude_gnss)))).map(sample=>({time:sample.field_times?.[key]??sample.time,value:sample[key]})).filter(sample=>sample.time>=start&&sample.time<=now+2);
       if(!points.length)continue;active.push(label+' ('+unit+')');
       let path='',previous=null;
-      for(const sample of points){path+=(previous&&sample.time-previous.time<=30?' L':' M')+x(sample.time).toFixed(1)+' '+y(sample.value).toFixed(1);append('circle',{cx:x(sample.time),cy:y(sample.value),r:1.7,fill:color});previous=sample;}
+      for(const sample of points){
+        path+=(previous&&sample.time-previous.time<=30?' L':' M')+x(sample.time).toFixed(1)+' '+y(sample.value).toFixed(1);
+        const moment=utcTimestamp(sample.time);
+        const description=`${label}: ${String(sample.value)} ${unit} at ${moment}`;
+        const point=append('circle',{cx:x(sample.time),cy:y(sample.value),r:2.4,fill:color,tabindex:'-1',role:'button','aria-label':description,'aria-pressed':'false',class:'chart-point'});
+        point.append(ownerDocument().createElementNS(ns,'title'));
+        point.lastChild.textContent=description;
+        renderedPoints.push({node:point,time:sample.time,label,value:sample.value,color,description});
+        previous=sample;
+      }
       append('path',{d:path,fill:'none',stroke:color,'stroke-width':1.8});
     }
     byId(id+'-legend').textContent=active.join(' · ');
+    renderedPoints.sort((a,b)=>a.time-b.time||a.label.localeCompare(b.label));
+    const inspect=index=>{
+      const point=renderedPoints[index];
+      renderedPoints.forEach((item,itemIndex)=>{
+        item.node.setAttribute('tabindex',itemIndex===index?'0':'-1');
+        item.node.setAttribute('aria-pressed',itemIndex===index?'true':'false');
+        item.node.setAttribute('r',itemIndex===index?'4':'2.4');
+      });
+      byId(id+'-legend').textContent=active.join(' · ')+' · '+point.description;
+    };
+    renderedPoints.forEach((point,index)=>{
+      point.node.addEventListener('focus',()=>inspect(index));
+      point.node.addEventListener('pointerover',()=>inspect(index));
+      point.node.addEventListener('keydown',event=>{
+        if(event.key!=='ArrowLeft'&&event.key!=='ArrowRight')return;
+        event.preventDefault();
+        const next=(index+(event.key==='ArrowLeft'?-1:1)+renderedPoints.length)%renderedPoints.length;
+        renderedPoints[next].node.focus();
+      });
+    });
+    if(renderedPoints.length)renderedPoints[renderedPoints.length-1].node.setAttribute('tabindex','0');
   }
   function updateFlarm(tracks){
     if(!selected.startsWith('FLARM:'))return;

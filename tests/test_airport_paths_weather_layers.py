@@ -325,17 +325,20 @@ class NativeMapWeatherAndPathsUiTests(unittest.TestCase):
                 while time.monotonic() < deadline and not win.feature_model.loaded:
                     self.app.processEvents()
                     time.sleep(0.01)
-                # List is hidden at startup; right-hand LIST button enables it
-                self.assertTrue(win._list_collapsed)
-                self.assertTrue(win.list_panel.isHidden())
+                # The main workspace opens with the live aircraft table beside the map.
+                self.assertFalse(win._list_collapsed)
+                self.assertFalse(win.aircraft_dock.isHidden())
+                self.assertTrue(win.map.list_button.isChecked())
+                win.map.list_button.click()
+                self.app.processEvents()
+                self.assertTrue(win.aircraft_dock.isHidden())
                 self.assertFalse(win.map.list_button.isChecked())
                 win.map.list_button.click()
                 self.app.processEvents()
-                self.assertFalse(win.list_panel.isHidden())
-                self.assertTrue(win.map.list_button.isChecked())
+                self.assertFalse(win.aircraft_dock.isHidden())
                 win._collapse_button.click()
                 self.app.processEvents()
-                self.assertTrue(win.list_panel.isHidden())
+                self.assertTrue(win.aircraft_dock.isHidden())
                 # Turn on Airport Flight Paths via PTH button
                 win.map.paths_button.click()
                 deadline = time.monotonic() + 4.0

@@ -107,6 +107,34 @@ class NativeFeatureTests(unittest.TestCase):
         self.assertEqual(page.report['summary']['messages'],0)
         self.assertEqual(page.encounters.rowCount(),0)
 
+    def test_statistics_and_logs_navigate_and_refresh_when_detached(self):
+        stats = self.window.statistics_page
+        self.window.information_dock.hide()
+        self.window.show_page('Statistics')
+        self.app.processEvents()
+        self.assertFalse(self.window.information_dock.isHidden())
+        self.assertIs(self.window.workspace_pages.current_page(), stats)
+
+        stats_id = self.window.workspace_pages._by_page[stats]['id']
+        self.assertTrue(self.window.workspace_pages.detach(stats_id))
+        self.assertIsNotNone(self.window.workspace_pages.dock_for(stats))
+        with patch.object(stats, 'refresh') as refresh:
+            self.window._refresh_active_view()
+            refresh.assert_called_once_with()
+
+        logs = self.window.pages.pages['logs']
+        self.window.show_page('logs')
+        self.app.processEvents()
+        self.assertFalse(self.window.information_dock.isHidden())
+        self.assertIs(self.window.settings_workspace_pages.current_page(), logs)
+        log_id = self.window.settings_workspace_pages._by_page[logs]['id']
+        self.assertTrue(self.window.settings_workspace_pages.detach(log_id))
+        self.assertIsNotNone(self.window.settings_workspace_pages.dock_for(logs))
+        self.assertIs(self.window.settings_workspace_pages.current_page(), logs)
+        with patch.object(self.window.pages, 'refresh_logs') as refresh_logs:
+            self.window._refresh_active_view()
+            refresh_logs.assert_called_once_with()
+
     def test_rule_dialog_preserves_zero_limits_and_requires_a_condition(self):
         dialog=RuleDialog(parent=self.window)
         dialog.save()

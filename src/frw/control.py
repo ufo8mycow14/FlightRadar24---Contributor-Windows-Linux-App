@@ -17,6 +17,7 @@ from .planefinder_registration import RegistrationError, create_share_code, regi
 from .planefinder import RegistrationPersistenceError
 from .runtime import HIDDEN, check_feeder_input, decoder_executable
 from .receiver_hardware import status_for_input
+from .responsewatch_feed import build_sa_feed_snapshot
 
 
 @dataclass(frozen=True)
@@ -131,6 +132,11 @@ class Controller:
             if status.get('aircraft') and hasattr(receiver, 'planefinder'):
                 status = {**status, 'aircraft': receiver.planefinder.attach_display_metadata(status['aircraft'])}
             return ControlResult(200, status)
+        if path == '/api/responsewatch/sa-feed':
+            status = receiver.snapshot()
+            if status.get('aircraft') and hasattr(receiver, 'planefinder'):
+                status = {**status, 'aircraft': receiver.planefinder.attach_display_metadata(status['aircraft'])}
+            return ControlResult(200, build_sa_feed_snapshot(status, self.settings.value))
         if path in ('/api/receiver-performance', '/api/receiver-coverage'):
             params = parse_qs(parsed.query, keep_blank_values=True)
             if (set(params) - {'hours', 'mode'} or params.get('hours', ['24']) != ['24']
@@ -159,6 +165,9 @@ class Controller:
             return ControlResult(200, receiver.airframes_service().settings())
         if path == '/api/airframes/status':
             return ControlResult(200, receiver.airframes_service().snapshot())
+        if path == '/api/acars/feed':
+            from .acars_feed import build_acars_feed
+            return ControlResult(200, build_acars_feed(receiver.airframes_service().sources.snapshot()))
         if path == '/api/airframes/catalog':
             from .airframes_catalog import catalog
             return ControlResult(200, catalog())
