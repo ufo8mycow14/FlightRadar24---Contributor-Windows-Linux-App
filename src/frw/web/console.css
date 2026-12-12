@@ -103,11 +103,20 @@ body:has(#page-overview:not([hidden])) .workspace-grid .map-panel > footer { fon
 body:has(#page-overview:not([hidden])) #acars-widget > .panel-heading .workspace-widget-tools button { min-height: 44px; }
 .map-wrap .leaflet-bar a { min-height: 44px; min-width: 44px; line-height: 44px; }
 .map-wrap .airspace-view { left: 68px; }
+.map-wrap { container-type: inline-size; }
+.map-wrap .airspace-view { max-width: calc(100% - 76px); }
+.map-wrap .airspace-view button { min-width: 0; white-space: normal; line-height: 1.15; }
+@container (max-width: 415px) {
+  body .shell .map-wrap .airspace-view { left: 60px; max-width: calc(100% - 64px); padding: 2px; }
+  body .shell .map-wrap .airspace-view button { padding-inline: 3px; font-size: .8rem; }
+}
 body:has(#page-overview:not([hidden])) .workspace-grid .map-panel .aircraft-map-key { max-width: calc(100% - 20px); }
 .shell .topbar .eyebrow, .shell .intro p, .shell .card .muted, .shell .card .field-hint,
 .shell .receiver-view-heading .muted, .shell .app-footer p, .shell .savebar p { color: var(--muted); }
 .shell .app-footer { color: var(--ink); background: var(--paper); }
 .shell .card a, .shell .card .text-button { color: #004541; text-decoration: underline; }
+.shell #page-overview .station .text-button { color: #8af3dd; min-height: 44px; }
+.map-wrap #map-tile-status { color: #583609; background: #fff4df; }
 .shell .topbar .pill { background: #d7f5ee; color: #003b38; }
 .shell .topbar .pill.error { background: #ffe4e5; color: #62001e; }
 .shell .page button.primary, .shell .savebar .primary, .shell .topbar button.primary {
@@ -183,6 +192,37 @@ body:has(#page-overview:not([hidden])) .shell .workspace-grid .panel-heading .ac
 .marine-marker > .bow { height: 24px; border: none; background: #081421; clip-path: polygon(50% 0,100% 40%,90% 100%,10% 100%,0 40%); }
 .marine-marker > .bow::after { position: absolute; content: ''; inset: 3px 2px 2px; background: var(--hull); clip-path: inherit; }
 .marine-marker strong { position: absolute; left: 39px; color: var(--hull); background: var(--deep); padding: 5px; white-space: nowrap; }
+body:has(#page-overview:not([hidden])) #airspace-map[data-view="marine"] { background: #03191c; }
+#airspace-map[data-view="marine"] .leaflet-tile-pane {
+  filter: grayscale(1) invert(1) sepia(.72) hue-rotate(121deg) saturate(1.8);
+  opacity: .46;
+}
+.map-wrap .leaflet-overlay-pane .marine-scope { position: absolute; pointer-events: none; user-select: none; }
+.marine-scope .rim { fill: #085d4824; stroke: #55eeb4b0; stroke-width: 1.4; }
+.marine-scope .spoke { stroke: #68e7bf55; stroke-dasharray: 4 3; }
+.marine-scope .ring { fill: none; stroke: #65edb773; }
+.marine-scope .major { stroke: #b8ffe1; stroke-width: 1.6; }
+.marine-scope .minor { stroke: #55ae91; }
+.marine-scope text {
+  font: 600 12px Consolas, monospace; text-anchor: middle; dominant-baseline: central;
+  fill: #b8ffe1; stroke: #062421; stroke-width: 4px; paint-order: stroke; stroke-linejoin: round;
+}
+[data-view="marine"] .marine-marker:not(.chosen,.beacon,.partner) { --hull: #72ffb4; }
+[data-view="marine"] .marine-marker > span { border-color: var(--hull); background: #062421; }
+[data-view="marine"] .marine-marker > .bow {
+  width: 19px; height: 24px; background: var(--hull); clip-path: polygon(50% 0,100% 100%,0 100%);
+}
+[data-view="marine"] .marine-marker > .bow::after { inset: 5px 3px 2px; background: #062421; }
+[data-view="marine"] .marine-marker::before {
+  position: absolute; content: ''; width: 4px; height: 4px; z-index: 1; background: var(--hull); border-radius: 50%;
+}
+[data-view="marine"] .marine-marker:is(.chosen,.beacon)::after {
+  position: absolute; content: ''; width: 30px; height: 30px; border: 2px solid var(--hull); border-radius: 50%;
+}
+.marine-course {
+  pointer-events: none; position: absolute; left: 21px; top: -7px; width: 2px; height: 18px;
+  background: var(--hull); transform-origin: 1px 29px;
+}
 @media (max-width: 960px) {
   body .shell .topbar { position: static !important; height: auto; flex-wrap: wrap; }
   body .shell .topbar .actions { justify-content: flex-start; }

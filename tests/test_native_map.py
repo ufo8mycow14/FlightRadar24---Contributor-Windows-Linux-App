@@ -111,6 +111,57 @@ class NativeMapTests(unittest.TestCase):
         self.assertEqual(canvas.display['map_style'], 'road')
         self.assertEqual(canvas.selected, 'ABC001')
 
+    def test_marine_scope_follows_sea_without_resetting_manual_choices(self):
+        canvas = self.map.canvas
+        self.map.update_aircraft([dict(icao='ABC001', latitude=0, longitude=179.99)],
+                                 {'latitude': 0, 'longitude': 179.99}, 'ABC001')
+        self.map.map_button.click()
+        vessel = dict(mmsi='123456789', latitude=0, longitude=-179.99, position_current=True,
+                      course_over_ground_deg=0, speed_over_ground_knots=0, heading_deg=None)
+        before = canvas.center, canvas.zoom
+        self.map.set_shipping('sea', [vessel])
+        self.assertEqual([button.text() for button in self.map.view_buttons.values()],
+                         ['ATC Radar', 'Marine Radar', 'Map 3D'])
+        self.assertTrue(self.map.marine_button.isChecked())
+        self.assertFalse(canvas.atc_radar)
+        self.assertTrue(canvas.sea_radar)
+        with patch.object(canvas, '_draw_range_rings') as aviation, patch('frw.native_map.draw_scope') as scope:
+            canvas.grab()
+            aviation.assert_not_called()
+            self.assertTrue(scope.called)
+        self.assertFalse(canvas._markers)
+        self.assertEqual(canvas._ship_markers[0][0], vessel['mmsi'])
+        hits = []
+        canvas.vesselSelected.connect(hits.append)
+        QTest.mouseClick(canvas, Qt.MouseButton.LeftButton, pos=canvas._ship_markers[0][1].toPoint())
+        self.assertEqual(hits, [vessel['mmsi']])
+        self.map.radar_button.click()
+        self.map.set_shipping('sea', [vessel])
+        self.assertTrue(canvas.atc_radar)
+        self.map.set_shipping('both', [vessel])
+        self.assertTrue(self.map.map_button.isChecked())
+        self.map.marine_button.setFocus()
+        QTest.keyClick(self.map.marine_button, Qt.Key.Key_Space)
+        self.assertTrue(canvas.sea_radar)
+        self.assertEqual(canvas.traffic_mode, 'both')
+        self.assertEqual((canvas.center, canvas.zoom), before)
+        canvas.grab()
+        self.assertTrue(canvas._markers)
+        self.assertEqual(canvas.selected, 'ABC001')
+        self.map.set_shipping('sea', [dict(vessel, position_current=False)])
+        canvas.grab()
+        self.assertFalse(canvas._ship_markers)
+
+    def test_marine_ring_pitch_tracks_zoom_and_latitude(self):
+        from frw.native_sea_radar import ring_scale
+        for width, height, latitude, zoom in ((300, 260, 85, 18), (1140, 800, 0, 2), (740, 470, -35, 9)):
+            world = 256 * 2 ** zoom
+            count, step, pitch = ring_scale(width, height, latitude, world)
+            self.assertGreater(step, 0)
+            self.assertLessEqual(count * pitch, min(width, height) / 2 - 43)
+            self.assertLess(ring_scale(width, height, latitude, world * 2)[1], step)
+        self.assertLess(ring_scale(900, 600, 60, 131072)[1], ring_scale(900, 600, 0, 131072)[1])
+
     def test_view_switch_and_controls_fit_short_maps(self):
         self.map.set_atc_radar(True)
         for width, height in ((480, 420), (300, 260), (1050, 620)):

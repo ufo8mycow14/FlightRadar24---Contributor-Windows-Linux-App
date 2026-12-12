@@ -1,4 +1,7 @@
+from contextlib import ExitStack
+from http.client import HTTPConnection
 from pathlib import Path
+import re
 import io, json, subprocess, sys, tempfile, threading, unittest, urllib.error, urllib.request, zipfile
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -60,6 +63,30 @@ class ControllerTests(unittest.TestCase):
             restart = self.controller.execute('/api/restart', 'POST', {})
             self.assertEqual((restart.status, restart.data), (200, {'ok': True}))
             self.assertEqual(steps, ['stop', 'start'])
+
+    def test_browser_startup_accepts_the_page_scripts_while_dispatch_is_busy(self):
+        webroot = ROOT/'src/frw/web'
+        scripts = re.findall(r'<script defer src="(/[^"]+\.js)"', (webroot/'index.html').read_text(encoding='utf-8'))
+        self.assertIn('/map.js', scripts)
+        self.assertIn('/app.js', scripts)
+        with ControlServer(('127.0.0.1', 0), self.receiver, webroot) as server, ExitStack() as stack:
+            pending = []
+            for path in scripts:
+                client = HTTPConnection('127.0.0.1', server.server_port, timeout=3)
+                stack.callback(client.close)
+                client.request('GET', path)
+                pending.append((path, client))
+            worker = threading.Thread(target=server.serve_forever, kwargs={'poll_interval': .05}, daemon=True)
+            worker.start()
+            try:
+                for path, client in pending:
+                    with client.getresponse() as response:
+                        self.assertEqual(response.status, 200, path)
+                        self.assertEqual(response.read(), (webroot/path[1:]).read_bytes(), path)
+            finally:
+                server.shutdown()
+                worker.join(timeout=3)
+            self.assertFalse(worker.is_alive())
 
     def test_private_loopback_responses_and_safe_serialisation_failure(self):
         with ControlServer(('127.0.0.1', 0), self.receiver, ROOT/'src/frw/web') as server:

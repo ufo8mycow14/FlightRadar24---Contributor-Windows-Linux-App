@@ -697,6 +697,8 @@ class DesktopIntegrationTests(unittest.TestCase):
         window._save_ui_state()
         self.assertEqual(self.ui_settings.value('airspace/view'), 'atc')
         window._atc_action.trigger()
+        self.assertTrue(window.map.radar_button.isChecked())
+        window._map3d_action.trigger()
         self.assertTrue(window.map.map_button.isChecked())
         window._restore_ui_state()
         self.assertTrue(window.map.canvas.atc_radar)
@@ -706,6 +708,25 @@ class DesktopIntegrationTests(unittest.TestCase):
         self.assertEqual(self.ui_settings.value('airspace/view'), 'map3d')
         window.map.radar_button.click()
         window._restore_ui_state()
+        self.assertTrue(window._map3d_action.isChecked())
+
+    def test_marine_radar_view_menu_and_sea_filter_restore_separately(self):
+        window = self.window
+        window._map3d_action.trigger()
+        window.traffic.setCurrentIndex(window.traffic.findData('sea'))
+        self.assertTrue(window._marine_action.isChecked())
+        self.assertFalse(window._map3d_action.isChecked())
+        window.map.radar_button.click()
+        self.assertTrue(window._atc_action.isChecked())
+        window._save_ui_state()
+        self.assertEqual(self.ui_settings.value('airspace/view'), 'map3d')
+        self.assertEqual(self.ui_settings.value('airspace/sea-view'), 'atc')
+        window._marine_action.trigger()
+        self.assertTrue(window.map.marine_button.isChecked())
+        window._restore_ui_state()
+        self.assertTrue(window.map.radar_button.isChecked())
+        self.assertEqual(window.traffic.currentData(), 'sea')
+        window.traffic.setCurrentIndex(window.traffic.findData('both'))
         self.assertTrue(window._map3d_action.isChecked())
 
     def test_aircraft_key_control_opens_guide_from_docked_or_detached_map(self):

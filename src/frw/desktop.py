@@ -10,7 +10,7 @@ from functools import partial
 from pathlib import Path
 from typing import Any
 from PySide6.QtCore import Qt, QTimer, QObject, Signal, QSettings, QRect
-from PySide6.QtGui import QAction, QIcon, QPixmap, QPainter, QColor, QBrush, QShortcut, QKeySequence, QPolygonF
+from PySide6.QtGui import QAction, QActionGroup, QIcon, QPixmap, QPainter, QColor, QBrush, QShortcut, QKeySequence, QPolygonF
 from PySide6.QtCore import QPointF
 from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout,
     QHBoxLayout, QLabel, QPushButton, QTableWidget, QTableWidgetItem, QLineEdit, QFrame, QSizePolicy,
@@ -307,7 +307,7 @@ class OmniRadarWindow(QMainWindow):
         self.traffic = QComboBox()
         self.traffic.setObjectName('trafficMode')
         self.traffic.setAccessibleName('Traffic on the map')
-        self.traffic.setToolTip('Display aircraft, vessels or both. Receiver settings do not change.')
+        self.traffic.setToolTip('Sea opens Marine Radar. Change the map view without changing receiver settings.')
         for title, mode in (('Air', 'air'), ('Air + sea', 'both'), ('Sea', 'sea')):
             self.traffic.addItem(title, mode)
         self.receiver_toolbar.addWidget(self.traffic)
@@ -630,14 +630,13 @@ class OmniRadarWindow(QMainWindow):
             menu.addAction('Aircraft alerts…', lambda: self._show_alerts(False))
             menu.addAction('Ship alerts…', lambda: self._show_alerts(True))
         menu = view_menu
-        self._atc_action = QAction('ATC Radar', self, checkable=True, checked=True)
-        self._atc_action.triggered.connect(self.map.set_atc_radar)
-        self.map.radar_button.toggled.connect(self._atc_action.setChecked)
-        menu.addAction(self._atc_action)
-        self._map3d_action = QAction('Map 3D', self, checkable=True)
-        self._map3d_action.triggered.connect(lambda checked: self.map.set_atc_radar(not checked))
-        self.map.map_button.toggled.connect(self._map3d_action.setChecked)
-        menu.addAction(self._map3d_action)
+        view_actions = QActionGroup(self)
+        for button in self.map.view_buttons.values():
+            action = QAction(button.text(), view_actions, checkable=True, checked=button.isChecked())
+            action.triggered.connect(button.click)
+            button.toggled.connect(action.setChecked)
+            menu.addAction(action)
+        self._atc_action, self._marine_action, self._map3d_action = view_actions.actions()
         traffic_menu = menu.addMenu('Map traffic')
         for index in range(self.traffic.count()):
             traffic_menu.addAction(self.traffic.itemText(index), partial(self.traffic.setCurrentIndex, index))
@@ -1210,8 +1209,11 @@ class OmniRadarWindow(QMainWindow):
 
     def _restore_ui_state(self):
         try:
-            self.map.set_atc_radar(self._ui_settings.value('airspace/view') != 'map3d')
+            saved_view = self._ui_settings.value('airspace/view', 'atc')
+            self.map.air_view = saved_view if saved_view in self.map.view_buttons else 'atc'
             self.traffic.setCurrentIndex(max(0, self.traffic.findData(self._ui_settings.value('airspace/traffic', 'air'))))
+            self.map.set_view(self._ui_settings.value('airspace/sea-view', 'marine')
+                              if self.traffic.currentData() == 'sea' else self.map.air_view)
             geometry = self._ui_settings.value('window/geometry')
             if geometry:
                 self.restoreGeometry(geometry)
@@ -1278,7 +1280,9 @@ class OmniRadarWindow(QMainWindow):
             self._ui_settings.setValue('window/geometry', self.saveGeometry())
             self._ui_settings.setValue('window/state', self.saveState())
             self._ui_settings.setValue('workspace/version', 1)
-            self._ui_settings.setValue('airspace/view', 'atc' if self.map.radar_button.isChecked() else 'map3d')
+            self._ui_settings.setValue('airspace/view', self.map.air_view)
+            if self.traffic.currentData() == 'sea':
+                self._ui_settings.setValue('airspace/sea-view', self.map.canvas.view_mode)
             self._ui_settings.setValue('airspace/traffic', self.traffic.currentData())
             self._save_dock_placements()
             self._ui_settings.setValue('airspace/listCollapsed', bool(self._list_collapsed))
@@ -1900,9 +1904,9 @@ class OmniRadarWindow(QMainWindow):
         else:
             self.show_page('receiver' if destination == 'receiver' else 'logs')
 
-    def _show_map_mode(self, radar: bool) -> None:
+    def _show_map_mode(self, mode: str) -> None:
         self._show_airspace()
-        self.map.set_atc_radar(radar)
+        self.map.set_view(mode)
         self.map.canvas.setFocus()
 
     def _open_symbol_guide(self) -> None:
@@ -1914,8 +1918,9 @@ class OmniRadarWindow(QMainWindow):
         tools = [
             Tool('Station journal', 'history changes pause reading diagnostics', self._open_journal),
             Tool('Station pulse', 'signal reception health summary', self._open_pulse),
-            Tool('ATC Radar', 'air traffic control overlay default', partial(self._show_map_mode, True)),
-            Tool('Map 3D', 'airspace altitude perspective tilt', partial(self._show_map_mode, False)),
+            Tool('ATC Radar', 'air traffic control overlay default', partial(self._show_map_mode, 'atc')),
+            Tool('Marine Radar', 'sea shipping AIS range rings north up', partial(self._show_map_mode, 'marine')),
+            Tool('Map 3D', 'airspace altitude perspective tilt', partial(self._show_map_mode, 'map3d')),
             Tool('Find aircraft', 'callsign registration squawk icao table', self._find_aircraft),
             Tool('Aircraft symbol guide', 'key legend colour', self._open_symbol_guide),
             Tool('Aviation waypoints', 'reference navigation', self.open_waypoint_data),

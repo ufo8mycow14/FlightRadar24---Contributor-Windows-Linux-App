@@ -6,6 +6,8 @@ missing or non-finite values render as an explicit placeholder.
 """
 from __future__ import annotations
 
+from typing import Any
+
 from .aircraft_symbols import FIREFIGHTING_ROLES, firefighting_role, symbol_label
 import math
 import html
@@ -160,7 +162,8 @@ def bearing_deg(lat1, lon1, lat2, lon2):
     return round(math.degrees(math.atan2(x, y))) % 360
 
 
-def distance_bearing(station, row):
+def distance_bearing(station: tuple[float | None, float | None] | None,
+                     row: dict[str, Any]) -> tuple[float, int] | None:
     """(distance NM, bearing deg) from the station to a positioned row, else None."""
     if not station or station[0] is None or station[1] is None:
         return None

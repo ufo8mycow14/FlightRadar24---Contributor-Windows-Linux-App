@@ -41,7 +41,11 @@ flowchart LR
 - `control.py` serialises mutations. Read-only snapshots and long lookups have separate paths. `server.py` checks the host, origin when supplied, bearer token, request framing and JSON shape before dispatch. The native client does not send controller requests over the network.
 - `reception.py` keeps the status trend and a session-only change journal. The widgets can lose contact independently. A missing receiver snapshot clears stale traffic; a failed side panel must not imply receiver failure. Pausing a reading view is not a command to stop reception.
 
-## Two projections, one position
+## Three map views, one position
+
+Traffic selection is separate from the projection. Entering Sea selects Marine Radar once; a feed refresh never resets the display. Leaving Sea restores the earlier Air or Air + sea view. The desktop and browser keep those preferences locally. No display choice starts an input or shares observations.
+
+Marine Radar uses the same flat Web Mercator positions as ATC Radar. A north-up bearing scale and three or four rings use the local map scale at the viewport centre, not an assumed own-ship position. Distances are approximate, especially at high latitudes and wide zooms. The overlay moves with the viewport; the antenna and AIS markers stay at their geographic coordinates. The short course stroke has a fixed length, not a time or distance prediction. Missing positions do not create contacts.
 
 ATC Radar is the default for a fresh workspace and for the old flat-map preference. Its labels show reported values, not predictions. Map 3D is an oblique orthographic view: ground distances in the screen's vertical direction are compressed to 80%, with a separate visual lift of one pixel per 400 ft, capped at 108 pixels. Missing, ground and non-positive altitudes get no lift. Vessels remain on the ground plane. Stems end at reported coordinates, not the elevated aircraft icons. This is not a terrain model, navigation display or air traffic control system.
 

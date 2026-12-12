@@ -17,6 +17,7 @@ class Element {
   }
   setAttribute(name, value) { this.attributes[name] = value; }
   append(...children) { this.children.push(...children); }
+  remove() { this.removed = true; }
   replaceChildren(...children) { this.children = children; }
   addEventListener() {}
   setTooltipContent(value) { this.tooltip = value; }
@@ -38,10 +39,16 @@ const trails = [];
 const rings = new Set();
 const storage = new Map();
 let views = 0;
+const scopePane = new Element('div');
+const events = {};
 const map = {
   setView() { views++; return this; },
-  on() {},
-  getCenter() { return { lng: 0 }; },
+  on(name, callback) { events[name] = callback; },
+  getPane() { return scopePane; },
+  getCenter() { return { lng: 0, lat: -35 }; },
+  getSize() { return { x: 920, y: 550 }; },
+  getZoom() { return 9; },
+  containerPointToLayerPoint(point) { return point; },
   panTo() {},
   invalidateSize() {},
   closePopup() {},
@@ -65,6 +72,7 @@ function overlay(options = {}) {
   };
 }
 const leaflet = {
+  DomUtil: { setPosition(item, point) { item.point = point; } },
   map: () => map,
   control: { scale: () => ({ addTo() {} }) },
   tileLayer: () => ({ addTo() { return this; }, on() {} }),
@@ -260,6 +268,8 @@ for (const key of ['Enter',' ','ArrowLeft']) {
   assert.equal(handled, key !== 'ArrowLeft');
 }
 assert.deepEqual(selections,[baseRow.icao,baseRow.icao]);
+context.localStorage.setItem = (name, value) => storage.set(name, value);
+frwMap.setViewMode('map3d');
 const vessel = {mmsi:'123456789',latitude:1,longitude:2,position_current:true,data_source:'AIS'};
 frwMap.setShipping('both',[vessel],identity=>selections.push(identity));
 const vesselMarker=markers.find(marker=>marker.options.title.includes(vessel.mmsi));
@@ -268,12 +278,47 @@ assert.equal(selections.length,2);
 vesselMarker.handlers.keydown({originalEvent:{key:'Enter',preventDefault(){},stopPropagation(){}}});
 assert.equal(selections.at(-1),vessel.mmsi);
 
+const selectSea = () => frwMap.setShipping('sea', [{...vessel, heading_deg:null, course_over_ground_deg:0, speed_over_ground_knots:0}]);
+selectSea();
+assert.equal(ids.get('airspace-map').getAttribute('data-view'), 'marine');
+assert.equal(ids.get('view-marine').getAttribute('aria-pressed'), 'true');
+assert.equal(ids.get('view-atc').getAttribute('aria-pressed'), 'false');
+assert.equal(ids.get('view-map').getAttribute('aria-pressed'), 'false');
+assert.equal(storage.get('frw-airspace-view'), 'map3d');
+assert.equal(rings.size, 0);
+const scope = scopePane.children.at(-1);
+const dial = scope.children[0];
+assert.equal(scope.getAttribute('aria-hidden'), 'true');
+assert.equal(dial.children.filter(child=>child.tagName==='circle').length, 4);
+assert.equal(dial.children.filter(child=>child.getAttribute('class')==='spoke').length, 12);
+assert.ok(dial.children.some(child=>child.textContent.endsWith(' NM')));
+assert.equal(vesselMarker.icon.options.html.children[1].style.transform,'rotate(0deg)');
+assert.match(vesselMarker.icon.options.html.children.at(-1).textContent,/0\.0 kt/);
+events.move();
+events.moveend();
+assert.equal(scope.children[0],dial);
+map.getZoom = () => 10;
+events.moveend();
+assert.notEqual(scope.children[0],dial);
+ids.get('view-atc').onclick();
+assert.ok(scope.removed);
+selectSea();
+assert.equal(ids.get('airspace-map').getAttribute('data-view'), 'atc', 'polling should not switch views');
+assert.equal(rings.size, 6);
+frwMap.setShipping('both',[vessel]);
+assert.equal(ids.get('airspace-map').getAttribute('data-view'), 'map3d');
+ids.get('view-marine').onclick();
+assert.equal(storage.get('frw-airspace-view'), 'marine');
+assert.equal(rings.size, 0);
+assert.equal(views,initialViews, 'marine view preserves zoom and centre');
+
 const app = fs.readFileSync('src/frw/web/app.js', 'utf8');
 assert.match(app, /api\('aircraft-key'\)/, 'the browser requests the authenticated server aircraft key');
 assert.match(app, /aircraftKeyLoading/, 'the key request is guarded against repeated polling requests');
 assert.match(app, /FrwMap\.getVisual\(row,false\)\.role/, 'aircraft roles appear in the aircraft type cell');
 const html = fs.readFileSync('src/frw/web/index.html', 'utf8');
 assert.match(html, /id="view-atc"[^>]+>ATC Radar<\/button>/);
+assert.match(html, /id="view-atc"[\s\S]+id="view-marine"[^>]+>Marine Radar<\/button>[\s\S]+id="view-map"/);
 assert.match(html, /id="view-map"[^>]+>Map 3D<\/button>/);
 assert.match(html, /aircraft-map-key/, 'the aircraft and firefighting key opens from the map panel');
 assert.match(html, /FLARM tracks are shown separately/, 'FLARM traffic is explained separately');

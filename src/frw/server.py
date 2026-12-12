@@ -28,6 +28,8 @@ def _unique_fields(pairs: list[tuple[str, object]]) -> dict[str, object]:
 class ControlServer(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = False
+    request_queue_size = 64
+
     def __init__(self, address: tuple[str, int], receiver: Receiver, webroot: Path | str) -> None:
         if address[0] not in ('127.0.0.1', 'localhost'):
             raise ValueError('The control interface requires a loopback address.')

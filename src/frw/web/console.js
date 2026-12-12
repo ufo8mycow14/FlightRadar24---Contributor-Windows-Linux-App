@@ -347,6 +347,7 @@ const OmniConsole = (() => {
     const display = mode => { navigate('overview'); window.showWorkspaceWidget('map'); map.setViewMode(mode); byId('airspace-map').focus(); };
     const items = [
       ['ATC Radar','air traffic control default',() => display('atc')],
+      ['Marine Radar','sea shipping AIS range rings north up',() => display('marine')],
       ['Map 3D','tilt altitude perspective',() => display('map3d')],
       ['Station journal','history changes health',openJournal],
       ['Shipping','vessels boats mmsi ais sea',() => show('ships')],

@@ -1,5 +1,12 @@
 # Changes
 
+## 2.2.0 — Marine Radar · 12 December 2026
+
+- **feat(map):** Put ATC Radar, Marine Radar and Map 3D side by side in the desktop and browser. Selecting Sea opens Marine Radar. Returning to Air or Air + sea restores the prior display.
+- **feat(shipping):** Overlay a north-up bearing scale, zoom-sensitive nautical-mile rings and AIS symbols on the geographic map. Keep unknown directions visible as squares. No simulated returns, new network service or changes to receiver and sharing settings.
+- **fix(browser):** Queue simultaneous startup requests for local scripts so busy stations do not lose map controls. Improve contrast for the tile warning and sharing shortcut.
+- **test(map):** Cover narrow maps, keyboard switching, saved views, AIS selection, stale positions, mixed traffic and range changes.
+
 ## 2.1.0 — Receivers, settings and ship alerts · 12 December 2026
 
 - **feat(settings):** Open a dedicated, screen-bounded settings dialog in both clients. Keep configuration out of detachable workspaces. Separate View, Tools and Settings, group aviation and marine sharing by provider and preserve per-partner drafts.

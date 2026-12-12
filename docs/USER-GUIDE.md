@@ -1,6 +1,6 @@
 # OmniRadar user guide
 
-Version 2.1.0 · Kieran O'Rourke
+Version 2.2.0 · Kieran O'Rourke
 
 All example aircraft, coordinates and delivery addresses are dummy data. Practice never changes your live profile.
 
@@ -288,11 +288,17 @@ Select Find a tool or press Ctrl+K and type words such as radar, AIS or sharing.
 
 Open Station journal (Ctrl+Shift+J) for a paused reading of Station pulse and up to 24 observed changes, newest first. Times are UTC. Reception continues; reopen to refresh. The journal is held in memory and cannot reconstruct gaps between checks.
 
-### Switch between ATC Radar and Map 3D
+### Switch between ATC Radar, Marine Radar and Map 3D
 
 ATC Radar is the default dark geographic view. Choose Map 3D for a tilted map with aircraft silhouettes and lines down to their reported coordinates. The vertical scale is illustrative: 400 ft per pixel, capped at 108 pixels, with no lift for ground, unknown or non-positive altitudes. It does not show terrain clearance. Switch back without losing centre, zoom or selection. Each interface remembers an explicit choice locally when storage is available.
 
-Each square marks a received position. A short line shows the reported direction of travel, not a predicted route. Dots trace recent positions. Select a square or its label to open details. Cyan marks your selection. Emergency and estimated-conflict colours take priority.
+Choose Sea to open Marine Radar automatically. The three map buttons change the display, not the traffic filter. To show aircraft and ships together, choose Air + sea and then Marine Radar. Leaving Sea restores your earlier air display. The desktop View menu and Find a tool offer the same three views.
+
+Marine Radar is a north-up map overlay, not a radar sensor. Rings show approximate nautical miles from the map centre, not your own ship. Pan to change the reference, centre on the antenna to use its position, or zoom to change range. Use the ship list for receiver-relative distance and bearing. The dial is illustrative, especially at high latitudes or wide zooms.
+
+A triangle points along the reported heading or, when unavailable, the course over ground. A short line shows reported course, not speed or a prediction. A square means direction is unknown. Select a vessel for details. Only current AIS positions appear. Unreported vessels and other hazards may be absent. Not for navigation.
+
+In ATC Radar each aircraft square marks a received position. A short line shows the reported direction of travel, not a predicted route. Dots trace recent positions. Select a square or its label to open details. Cyan marks your selection. Emergency and estimated-conflict colours take priority.
 
 Labels normally show the callsign or ICAO address, then altitude or GND and ground speed when available. Desktop display units and custom or hidden labels still apply. The separate range radar is unchanged. Use this display for monitoring only, not navigation or air traffic control.
 
