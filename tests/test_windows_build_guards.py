@@ -1,23 +1,31 @@
 """Keep complete Windows package versions within the full xng contract."""
 from pathlib import Path
+import runpy
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
 class WindowsBuildGuardTests(unittest.TestCase):
-    def test_0200_uses_full_xng_runtime_guards(self):
-        build = (ROOT / 'build.py').read_text(encoding='utf-8')
-        prepare = (ROOT / 'work/prepare_runtime.py').read_text(encoding='utf-8')
-        setup = (ROOT / 'installer/build_setup.py').read_text(encoding='utf-8')
+    def test_full_xng_runtime_guards_match_installer(self):
+        contract = runpy.run_path(str(ROOT / 'work/xng_package.py'))
+        version = runpy.run_path(str(ROOT / 'src/frw/__init__.py'))['__version__']
         inno = (ROOT / 'installer/FlightRadar24.iss').read_text(encoding='utf-8')
+        self.assertIn(f'#define AppVersion "{version}"', inno)
+        self.assertIn(version, contract['FULL_XNG_WINDOWS_VERSIONS'])
+        for supported in contract['FULL_XNG_WINDOWS_VERSIONS']:
+            self.assertIn(supported, contract['FLARM_WINDOWS_VERSIONS'])
+            self.assertIn(f'AppVersion == "{supported}"', inno)
 
-        versions = next(line for line in setup.splitlines() if line.startswith('FULL_XNG_WINDOWS_VERSIONS ='))
-        for version in ('0.20.0', '0.20.1', '0.21.0', '0.21.1', '0.22.0'):
-            self.assertIn(repr(version), build)
-            self.assertIn(repr(version), prepare)
-            self.assertIn(repr(version), versions)
-            self.assertIn(f'AppVersion == "{version}"', inno)
+    def test_builders_use_shared_windows_version_contract(self):
+        builders = ['build.py', 'installer/build_setup.py']
+        if (ROOT / 'work/prepare_runtime.py').exists():
+            builders.append('work/prepare_runtime.py')
+        for name in builders:
+            with self.subTest(name=name):
+                source = (ROOT / name).read_text(encoding='utf-8')
+                self.assertIn('in FULL_XNG_WINDOWS_VERSIONS', source)
+                self.assertIn('validate_xng_runtime(', source)
 
     def test_0200_requires_stable_selector_binary_provenance_and_sources(self):
         setup = (ROOT / 'installer/build_setup.py').read_text(encoding='utf-8')

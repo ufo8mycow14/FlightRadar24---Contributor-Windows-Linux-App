@@ -294,7 +294,7 @@ class ReceptionQuality:
 
     def totals(self):
         with self.lock:
-            return dict(self._totals)
+            return {**self._totals, 'df_counts': dict(self._totals['df_counts'])}
 
     def snapshot(self):
         now = time.monotonic()
@@ -308,22 +308,13 @@ class ReceptionQuality:
                 if now - item['monotonic'] < 60
             ][:25]
             duration = min(60,max(.001,now-self.started))
-            recent_counts = collections.Counter()
-            for second, bucket in self.buckets:
-                if second > int(now) - 60:
-                    recent_counts.update(bucket)
-            df_counts_60s = collections.Counter()
-            for second, bucket in self.buckets:
-                if second > int(now) - 60:
-                    for key, value in bucket.items():
-                        if key.startswith('df_DF'):
-                            df_counts_60s[key[3:]] += value
+            df_counts_60s = {key[3:]: value for key, value in totals.items() if key.startswith('df_DF')}
             df_counts = dict(self._totals['df_counts'])
-            mode_s_rate = round(recent_counts['mode_s'] / duration, 2)
-            mode_ac_rate = round(recent_counts['mode_ac'] / duration, 2)
-            measured = recent_counts['input_bytes'] > 0
+            mode_s_rate = round(totals['mode_s'] / duration, 2)
+            mode_ac_rate = round(totals['mode_ac'] / duration, 2)
+            measured = totals['input_bytes'] > 0
             raw_frames = self.metrics_mode == 'raw_frames'
-            byte_rate = round(recent_counts['input_bytes'] / duration, 1) if measured else None
+            byte_rate = round(totals['input_bytes'] / duration, 1) if measured else None
             return {'seconds':int(duration),'settings':self.settings,'reported_gain':self.reported_gain,
                     'gain_steps':self.gain_steps,'device_index':self.device_index,
                     'metrics_mode':self.metrics_mode,
@@ -342,7 +333,7 @@ class ReceptionQuality:
                     'input_byte_source':getattr(self,'input_byte_source',''),
                     'measurement_observed':measured,
                     'df_counts':df_counts if raw_frames else None,
-                    'df_counts_60s':dict(df_counts_60s) if raw_frames else None,
+                    'df_counts_60s':df_counts_60s if raw_frames else None,
                     'message_rates':{'mode_s':mode_s_rate if measured and raw_frames else None,
                                      'mode_ac':mode_ac_rate if measured and raw_frames else None,
                                      'bytes':byte_rate}}
@@ -1223,6 +1214,7 @@ class Receiver:
         else:
             contributor = {'state':'stopped', 'port':c['contributor_port'], 'bind':c['contributor_bind'],
                            'clients':0, 'message':'Start the receiver to open the live contributor stream.'}
+        quality = self.quality.snapshot()
         return {'state':self.state, 'error':self.error, 'started':self.started, 'frames':self.frames,
                 'input':self.settings.value['receiver'], 'streams':{k:v.port for k,v in self.outputs.items()},
                 'radarcape':radarcape,
@@ -1231,8 +1223,8 @@ class Receiver:
                 'planefinder': self.planefinder_status(),
                 'flarm': self.flarm.snapshot(),
                 'activity':self.activity.snapshot(),
-                'quality':{**self.quality.snapshot(), 'activity_mode':self.activity.mode},
-                'receiver_health':self._receiver_health(),
+                'quality':{**quality, 'activity_mode':self.activity.mode},
+                'receiver_health':self._receiver_health(quality),
                 'capture':self.capture.status() if self.capture else {},
                 'feeder':self.feeder.snapshot(), **self.aircraft.snapshot()}
 
@@ -1295,8 +1287,8 @@ class Receiver:
         self.radarcape_report_first_seen = current
         return rows
 
-    def _receiver_health(self):
-        quality = self.quality.snapshot()
+    @staticmethod
+    def _receiver_health(quality: dict) -> dict:
         health = {}
         if quality.get('mean_dbfs') is not None:
             health['signal_dbfs'] = quality['mean_dbfs']

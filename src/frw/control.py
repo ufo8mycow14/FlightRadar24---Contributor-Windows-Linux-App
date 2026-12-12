@@ -8,15 +8,19 @@ from dataclasses import dataclass
 import hashlib, io, json, math, os, platform, re, subprocess, threading, time, zipfile
 from typing import Any, Callable
 from urllib.parse import urlsplit, parse_qs
-from .airport_paths import extract_airport_paths, load_airport_catalog
+from .airport_paths import classify_live_flow, extract_airport_paths, load_airport_catalog
 from .aircraft_photos import lookup_aircraft_photos
+from .aircraft_symbols import aircraft_key, aircraft_symbol, firefighting_role
 from .config import ConfigError, validate
+from .conflicts import evaluate_conflicts
+from .display import is_emergency
 from .flarm import list_devices as list_flarm_devices
 from .migration import import_ini, export_ini, export_pi24_profile
 from .planefinder_registration import RegistrationError, create_share_code, registration_draft
 from .planefinder import RegistrationPersistenceError
 from .runtime import HIDDEN, check_feeder_input, decoder_executable
 from .receiver_hardware import status_for_input
+from .reception import station_pulse
 from .responsewatch_feed import build_sa_feed_snapshot
 
 
@@ -26,6 +30,17 @@ class ControlResult:
     data: Any
     mime: str = 'application/json; charset=utf-8'
     filename: str | None = None
+
+
+def _map_row(row, airports, alerts):
+    return {
+        **row,
+        'symbol': aircraft_symbol(row),
+        'firefighting_role': firefighting_role(row),
+        'flow': classify_live_flow(row, airports) or 'enroute',
+        'map_emergency': is_emergency(row),
+        'conflict': alerts.get(row.get('icao'), {}).get('level', ''),
+    }
 
 
 class Controller:
@@ -126,11 +141,30 @@ class Controller:
                 return ControlResult(404, {'error': f'Airport {code} was not found.'})
             data = extract_airport_paths(receiver.activity.store.path, airport, hours=hours, mode=mode)
             return ControlResult(200, data)
+        if path == '/api/aircraft-key':
+            return ControlResult(200, aircraft_key())
         if path == '/api/status':
             status = receiver.snapshot()
-            status = {**status, 'receiver_health': status_for_input(status.get('input', ''))}
-            if status.get('aircraft') and hasattr(receiver, 'planefinder'):
-                status = {**status, 'aircraft': receiver.planefinder.attach_display_metadata(status['aircraft'])}
+            health = {**(status.get('receiver_health') or {}), **status_for_input(status.get('input', ''))}
+            status = {**status, 'receiver_health': health, 'reception': station_pulse(status, time.time())}
+            status.pop('message_intervals', None)
+            rows = status.get('aircraft', [])
+            radarcape = status.get('radarcape') or {}
+            if rows or radarcape.get('display_aircraft'):
+                activity = getattr(receiver, 'activity', None)
+                features = activity.settings.value if activity is not None else {}
+                airports = features.get('airports', [])
+                enabled = features.get('display', {}).get('conflict_enabled', True)
+                assessment = evaluate_conflicts(rows, enabled=enabled)
+                status['conflict_assessment'] = assessment
+                status['conflict_assessment_enabled'] = enabled
+                if rows and hasattr(receiver, 'planefinder'):
+                    rows = receiver.planefinder.attach_display_metadata(rows)
+                status['aircraft'] = [_map_row(row, airports, assessment['alerts']) for row in rows]
+                if radarcape.get('display_aircraft'):
+                    status['radarcape'] = {**radarcape, 'display_aircraft': [
+                        _map_row(row, airports, {}) for row in radarcape['display_aircraft']
+                    ]}
             return ControlResult(200, status)
         if path == '/api/responsewatch/sa-feed':
             status = receiver.snapshot()
@@ -439,7 +473,6 @@ class Controller:
             'time_position': (0, 4102444800), 'last_contact': (0, 4102444800),
             'baro_altitude_ft': (-2000, 100000), 'geo_altitude_ft': (-2000, 100000),
             'velocity_mps': (0, 1500), 'true_track': (0, 360), 'vertical_rate_mps': (-100, 100),
-            'vertical_rate': (-20000, 20000),
             'position_source': (0, 10), 'category': (0, 20),
             'departure_delay': (-86400, 604800), 'arrival_delay': (-86400, 604800),
             'progress_percent': (0, 100), 'route_distance': (0, 50000),

@@ -294,6 +294,44 @@ class DesktopIntegrationTests(unittest.TestCase):
         self.assertNotIn('conflict', self.window.table.item(0, 12).text())
         self.window._poll_pending = False
 
+    def test_native_positions_reuse_controller_conflicts_only_for_matching_status_rows_and_preference(self):
+        from frw.conflicts import evaluate_conflicts
+
+        now = time.time()
+        rows = []
+        for icao, longitude, track in [('A00001', 0, 90), ('A00002', .06, 270)]:
+            row = dict(icao=icao, callsign=icao, latitude=0, longitude=longitude,
+                       altitude_baro=12000, altitude=12000, baro_vertical_rate=0,
+                       vertical_rate=0, groundspeed=360, track=track, on_ground=False,
+                       last_seen=now, seen=0)
+            row['field_times'] = {key: now for key in ('latitude', 'longitude', 'altitude_baro',
+                                  'baro_vertical_rate', 'groundspeed', 'track', 'on_ground')}
+            rows.append(row)
+        self.receiver.status['aircraft'] = rows
+        response = self.window.controller.execute('/api/status')
+        self.assertEqual(response.status, 200)
+        status = response.data
+        assessment = status['conflict_assessment']
+        self.window.last_status = status
+        self.window.rows = status['aircraft']
+        with patch('frw.desktop.evaluate_conflicts', side_effect=AssertionError('recomputed matching Controller status')):
+            self.window._update_positions()
+        self.assertIs(self.window.conflicts, assessment)
+
+        self.window.features['display'] = {'conflict_enabled': False}
+        with patch('frw.desktop.evaluate_conflicts', wraps=evaluate_conflicts) as calculate:
+            self.window._update_positions()
+        self.assertEqual(calculate.call_count, 1)
+        self.assertFalse(self.window.conflicts['alerts'])
+
+        self.window.features['display'] = {'conflict_enabled': True}
+        self.window.rows = list(status['aircraft'])
+        fallback = {'alerts': {}, 'assessed': 0, 'unassessed': 2, 'pairs': 0}
+        with patch('frw.desktop.evaluate_conflicts', return_value=fallback) as calculate:
+            self.window._update_positions()
+        self.assertEqual(calculate.call_count, 1)
+        self.assertIs(self.window.conflicts, fallback)
+
     def test_selecting_aircraft_loads_its_photo_without_blocking_receiver_details(self):
         self.receiver.status.update(state='receiving', aircraft=list(self.receiver.details.values()))
         first_lookup = threading.Event()
@@ -465,6 +503,45 @@ class DesktopIntegrationTests(unittest.TestCase):
         self.wait_for(lambda: self.window._can_close)
         self.assertTrue(self.window.pages._closed)
 
+    def test_station_pulse_keyboard_copy_and_contact_recovery(self):
+        self.receiver.status.update(state='receiving', started=time.time() - 90, last_message_age=31,
+                                    message_intervals=[1, 2, 3] + [0] * 9)
+        self.refresh()
+        self.window.pulse_button.setFocus()
+        QTest.keyClick(self.window.pulse_button, Qt.Key.Key_Space)
+        self.wait_for(lambda: self.window.pulse_dialog is not None and self.window.pulse_dialog.isVisible())
+        panel = self.window.pulse_dialog
+        self.assertEqual(panel.headline.text(), 'Quiet input')
+        self.assertIn('6 reports', panel.total.text())
+        self.assertIn('1, 2, 3', panel.chart.accessibleDescription())
+        with patch('frw.native_reception.QApplication.clipboard') as clipboard:
+            panel.copy_button.click()
+            clipboard.return_value.setText.assert_called_once_with(self.window.last_status['reception']['summary'])
+        self.receiver.status_error = True
+        self.refresh()
+        self.assertFalse(panel.copy_button.isEnabled())
+        self.assertIn('unavailable', self.window.feed_status.text())
+        self.assertFalse(panel.chart.counts)
+        self.receiver.status_error = False
+        self.receiver.status['last_message_age'] = 0
+        self.refresh()
+        self.assertEqual(panel.headline.text(), 'Receiving')
+        self.assertTrue(panel.copy_button.isEnabled())
+        QTest.keyClick(panel, Qt.Key.Key_Escape)
+        self.assertFalse(panel.isVisible())
+
+    def test_delayed_status_is_not_shown_as_current_or_polled_twice(self):
+        with patch.object(self.window.dispatcher, 'invoke') as invoke:
+            self.window.poll()
+            self.window._poll_started -= 9
+            self.window.poll()
+            self.assertIn('unavailable', self.window.health.text())
+            self.assertIsNone(self.window._current_pulse)
+            callbacks = [call.args[2] for call in invoke.call_args_list if call.args[0] == '/api/status']
+            self.assertEqual(len(callbacks), 1)
+            callbacks[0](self.window.last_status)
+        self.assertIsNotNone(self.window._current_pulse)
+
     def test_status_recovery_clears_only_its_notice_and_reads_actual_upload(self):
         self.receiver.status_error = True
         self.refresh()
@@ -484,6 +561,71 @@ class DesktopIntegrationTests(unittest.TestCase):
         self.assertIn('3 aircraft in last report', self.window.feed_status.text())
         self.assertIn('Not permitted by service', self.window.feed_status.text())
         self.assertNotIn('42', self.window.feed_status.text())
+
+    def test_firefighting_role_is_visible_and_type_sort_still_uses_aircraft_type(self):
+        self.window.rows = [
+            {'icao': 'A00001', 'callsign': 'HTK01', 'firefighting_role': 'helitak',
+             'planefinder': {'type': 'B738'}},
+            {'icao': 'A00002', 'callsign': 'FIREBIRD 2', 'firefighting_role': 'firebird',
+             'planefinder': {'type': 'A320'}},
+        ]
+        self.window._merged_rows = None
+        self.window.last_status['flarm'] = {
+            'tracks': [{'id': 'LOCAL01', 'callsign': 'LOCAL', 'latitude': -34.9,
+                        'longitude': 138.6, 'observed_at': time.time(),
+                        'expires_at': time.time() + 60}],
+        }
+        self.window._update_table()
+        displayed = [self.window.table.item(index, 3).text()
+                     for index in range(self.window.table.rowCount())]
+        self.assertIn('B738 · HELITAK', displayed)
+        self.assertIn('A320 · FIREBIRD', displayed)
+        helitak_row = next(index for index in range(self.window.table.rowCount())
+                           if self.window.table.item(index, 0).text() == 'HTK01')
+        self.assertIn('water or retardant', self.window.table.item(helitak_row, 3).toolTip())
+        self.assertEqual(self.window.table.item(helitak_row, 12).text(), 'Not received')
+        self.assertTrue(any(self.window.table.item(index, 12).text() == 'FLARM · Nearby traffic'
+                            for index in range(self.window.table.rowCount())))
+
+        self.window._sort_by_column(3)
+        sorted_type_cells = [self.window.table.item(index, 3).text()
+                             for index in range(self.window.table.rowCount())
+                             if self.window.table.item(index, 0).text() != 'LOCAL']
+        self.assertLess(sorted_type_cells.index('A320 · FIREBIRD'),
+                        sorted_type_cells.index('B738 · HELITAK'))
+
+    def test_aircraft_key_control_opens_guide_from_docked_or_detached_map(self):
+        with patch('frw.desktop.AircraftSymbolGuide.exec', return_value=0) as show_guide:
+            self.window.map.key_button.click()
+            self.assertEqual(show_guide.call_count, 1)
+
+    def test_planefinder_warning_shows_delivery_reason_and_clears_on_recovery(self):
+        self.receiver.status['planefinder'] = {
+            'enabled': True,
+            'state': 'checking_station',
+            'error_cause': 'checking_station',
+            'message': 'Plane Finder denied the upload (HTTP 403). Uploads paused. The saved station code will be checked in 300 seconds.',
+        }
+        self.refresh()
+        self.assertFalse(self.window.planefinder_warning.isHidden())
+        self.assertIn('HTTP 403', self.window.planefinder_warning.toolTip())
+        self.assertIn('saved station code will be checked',
+                      self.window.planefinder_warning.accessibleDescription())
+
+        self.receiver.status['planefinder'].update(
+            state='rejected', error_cause='credentials_rejected',
+            message='Plane Finder denied the upload (HTTP 403). The saved station code could not be confirmed. Save Plane Finder settings to retry.',
+        )
+        self.refresh()
+        self.assertFalse(self.window.planefinder_warning.isHidden())
+        self.assertIn('could not be confirmed', self.window.planefinder_warning.toolTip())
+
+        self.receiver.status['planefinder'].update(
+            state='connected', error_cause=None,
+            message='Sent 1 receiver observation; received 0 aircraft details.',
+        )
+        self.refresh()
+        self.assertTrue(self.window.planefinder_warning.isHidden())
 
     def test_playback_and_disabled_upload_are_labelled(self):
         self.window.config.update(receiver='iq-file', feed_enabled=True)

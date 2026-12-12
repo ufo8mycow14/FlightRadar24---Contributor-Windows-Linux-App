@@ -1,16 +1,33 @@
 """Optional loopback HTTP adapter; the desktop uses Controller directly."""
 from __future__ import annotations
-import hmac, json, mimetypes, secrets, threading
+import hmac, json, math, mimetypes, secrets, threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
 from . import __version__
 from .control import Controller
 
+
+def _finite_number(text: str) -> float:
+    value = float(text)
+    if not math.isfinite(value):
+        raise ValueError('Expected a finite JSON number.')
+    return value
+
+
+def _unique_fields(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError('Duplicate JSON field.')
+    return fields
+
+
 class ControlServer(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = False
     def __init__(self, address, receiver, webroot):
+        if address[0] not in ('127.0.0.1', 'localhost'):
+            raise ValueError('The control interface requires a loopback address.')
         super().__init__(address, Handler)
         self.receiver = receiver; self.settings = receiver.settings; self.webroot = Path(webroot)
         self.token = secrets.token_urlsafe(32)
@@ -27,6 +44,7 @@ class ControlServer(ThreadingHTTPServer):
         super().service_actions()
 
 class Handler(BaseHTTPRequestHandler):
+    timeout = 10
     server_version = f'FlightRadar24/{__version__}'
     def log_message(self, *args): pass
     def send_body(self, status, data, mime='application/json; charset=utf-8', filename=None):
@@ -47,7 +65,8 @@ class Handler(BaseHTTPRequestHandler):
         origin = self.headers.get('Origin')
         if origin and origin not in (self.server.url.rstrip('/'),f'http://localhost:{self.server.server_port}'):
             self.send_body(403,{'error':'Cross-site requests are not allowed.'}); return False
-        if not hmac.compare_digest(self.headers.get('Authorization',''),'Bearer '+self.server.token):
+        authorization = self.headers.get('Authorization', '')
+        if not authorization.isascii() or not hmac.compare_digest(authorization, 'Bearer '+self.server.token):
             self.send_body(401,{'error':'Open the app using FlightRadar24.exe to reconnect this browser.'}); return False
         return True
     def send_result(self, result):
@@ -78,13 +97,23 @@ class Handler(BaseHTTPRequestHandler):
         if self.allowed(): return self.send_result(self.server.controller.execute(self.path,'GET'))
     def do_POST(self):
         if not self.allowed(): return
-        if self.headers.get('Content-Type','').split(';')[0]!='application/json':
+        if self.headers.get_content_type() != 'application/json':
             return self.send_body(415,{'error':'Use JSON requests.'})
+        lengths = self.headers.get_all('Content-Length', [])
+        if 'Transfer-Encoding' in self.headers or len(lengths) != 1 or not lengths[0].isdecimal():
+            return self.send_body(400, {'error': 'Use one Content-Length header.'})
         try:
-            size = int(self.headers.get('Content-Length','0'))
+            size = int(lengths[0])
             if not 0<=size<=131072: return self.send_body(413,{'error':'Request too large.'})
-            data = json.loads(self.rfile.read(size))
+            body = self.rfile.read(size)
+            if len(body) != size:
+                return self.send_body(400, {'error': 'Incomplete JSON request.'})
+            data = json.loads(body.decode('utf-8'), object_pairs_hook=_unique_fields,
+                              parse_constant=_finite_number, parse_float=_finite_number)
             # JSON null is not equivalent to the native controller's omitted body.
             if not isinstance(data,dict): return self.send_body(400,{'error':'Request must be an object.'})
-        except (ValueError,TypeError) as error: return self.send_body(400,{'error':str(error)})
+        except TimeoutError:
+            return self.send_body(408, {'error': 'Request timed out.'})
+        except (ValueError, RecursionError):
+            return self.send_body(400, {'error': 'Use valid UTF-8 JSON with unique fields and finite numbers.'})
         return self.send_result(self.server.controller.execute(urlsplit(self.path).path,'POST',data))

@@ -16,11 +16,14 @@ const saveStart = source.indexOf('async function savePlaneFinder(codeOnly)');
 const saveEnd = source.indexOf("$('planefinder-save-code').onclick=", saveStart);
 const loadSettingsStart = source.indexOf('async function loadPlaneFinder()');
 const loadSettingsEnd = source.indexOf('function flarmSerial(', loadSettingsStart);
+const pollStart = source.indexOf('async function poll()');
+const pollEnd = source.indexOf('async function refreshAcars()', pollStart);
 assert(handlerStart >= 0 && handlerEnd > handlerStart);
 assert(renderStart >= 0 && renderEnd > renderStart);
 assert(copyStart >= 0 && copyEnd > copyStart);
 assert(saveStart >= 0 && saveEnd > saveStart);
 assert(loadSettingsStart >= 0 && loadSettingsEnd > loadSettingsStart);
+assert(pollStart >= 0 && pollEnd > pollStart);
 
 for (const id of [
   'planefinder-register-email', 'planefinder-created-code',
@@ -72,6 +75,41 @@ const submit = () => form.onsubmit({ submitter: $('planefinder-register'), preve
 const tick = () => new Promise(resolve => setTimeout(resolve, 0));
 
 (async () => {
+  const pollElements = new Map();
+  const poll$ = id => {
+    if (!pollElements.has(id)) pollElements.set(id, { hidden: false, textContent: '', disabled: false, value: '' });
+    return pollElements.get(id);
+  };
+  let polledStatus;
+  const pollContext = {
+    $: poll$, document: {getElementById: poll$}, stopped: false, status: null,
+    statusPollError: null, planefinderRevision: 0, page: 'map', config: {},
+    api: async path => path === 'status' ? polledStatus : [],
+    mergePlaneFinderStatus: value => value,
+    renderStatus: () => {}, refreshAcars: async () => {},
+    AircraftDetails: {refresh: async () => {}, connectionError: () => {}},
+    showNotice: () => {}, setTimeout: () => 0,
+  };
+  vm.runInNewContext(source.slice(pollStart, pollEnd), pollContext);
+  polledStatus = {planefinder: {enabled: true, state: 'checking_station', error_cause: 'checking_station',
+    message: 'Plane Finder denied the upload (HTTP 403). Uploads paused. The saved station code will be checked in 300 seconds.'}};
+  await pollContext.poll();
+  assert.equal(poll$('planefinder-delivery-warning').hidden, false);
+  assert.match(poll$('planefinder-delivery-warning').textContent, /HTTP 403/);
+  assert.match(poll$('planefinder-delivery-warning').textContent, /saved station code will be checked/);
+
+  polledStatus = {planefinder: {enabled: true, state: 'rejected', error_cause: 'credentials_rejected',
+    message: 'Plane Finder denied the upload (HTTP 403). The saved station code could not be confirmed. Save Plane Finder settings to retry.'}};
+  await pollContext.poll();
+  assert.equal(poll$('planefinder-delivery-warning').hidden, false);
+  assert.match(poll$('planefinder-delivery-warning').textContent, /could not be confirmed/);
+
+  polledStatus = {planefinder: {enabled: true, state: 'connected', error_cause: null,
+    message: 'Sent 1 receiver observation; received 0 aircraft details.'}};
+  await pollContext.poll();
+  assert.equal(poll$('planefinder-delivery-warning').hidden, true);
+  assert.equal(poll$('planefinder-delivery-warning').textContent, '');
+
   let finish;
   apiImpl = () => new Promise(resolve => { finish = resolve; });
   submit();
@@ -199,5 +237,5 @@ const tick = () => new Promise(resolve => setTimeout(resolve, 0));
     'a server response that does not confirm storage retains the draft for retry');
   assert.equal(vm.runInNewContext('planefinderDirty', saveContext), true,
     'a failed save retains the unsaved settings state');
-  console.log('Plane Finder self-service registration, duplicate guard, secure-copy action, and settings state passed.');
+  console.log('Plane Finder self-service registration, settings state, and main-screen delivery-warning checks passed.');
 })().catch(error => { console.error(error); process.exitCode = 1; });

@@ -18,12 +18,16 @@ The launcher retains compatibility with project-local dependencies in `work/appl
 
 ## Source-only tests
 
+The optional [.env.example](.env.example) lists **test-process** defaults. The app does not read dotenv files. Set these variables only for test runs; `QT_QPA_PLATFORM=offscreen` hides interactive windows. Do not store keys, account data or profile paths in the template.
+
 ```powershell
 .\.venv\Scripts\python.exe scripts/check-source.py
 .\.venv\Scripts\python.exe scripts/generate-help.py
 ```
 
 `check-source.py` runs the portable application-logic/native-widget tests without requiring privately staged binaries or a radio. It uses offscreen Qt and temporary test profiles. Linux-specific skips and OS differences must be reported as such. It does not establish live radio, upload, MLAT, real email delivery or screen-reader conformance.
+
+Run the browser contract tests with `node --test (Get-ChildItem tests/*.test.js).FullName` in PowerShell. `tests/test_receiver_metrics.py` checks the burst, timing and capacity boundaries. `tests/test_control.py` exercises authenticated local requests; `tests/test_desktop.py` covers keyboard, contact loss and recovery. See [Station pulse](docs/STATION-PULSE.md) for the shared contract.
 
 The complete development installation can run `python -m unittest discover -s tests -p "test_*.py"`. Some additional integration tests need the prepared runtime, synthetic I/Q recording and original INI fixture. Missing private build payloads are not included in the public source snapshot.
 
@@ -73,6 +77,8 @@ python installer/build_setup.py --package C:\FlightRadarBuild\dist\FlightRadar24
 ```
 
 For a public receiver package, prepare the runtime without `runtime/feeder/fr24feed` and pass `--public-release` to `installer/build_setup.py`. That option refuses a package containing the proprietary executable and enables the optional vendor-download task. Keep the compatibility runtime, offline driver helper and all notices. Pair the installer with the matching app source, dependency source archive and SHA256SUMS file on the same release page. `docs/RELEASE-SOURCES.json` records the exact dependency source versions and digests for the base dependencies. The corresponding-source download also includes the newer receiver components.
+
+For 1.0.0 use a **fresh** output directory, the complete staged runtime and `--full-windows-release`. `work/xng_package.py` contains the shared Windows release version lists. The Inno fallback version and full-runtime checks must match. Check them with `python -m unittest discover -s tests -p test_windows_build_guards.py`. Before distributing a binary, verify the exact packaged source, third-party notices, corresponding source and checksums. A source push is not a binary release.
 
 Test the optional download only in disposable folders with `FRW_TEST_VENDOR_DOWNLOAD=1 python -m unittest discover -s tests -p test_feeder_download.py -v`. Without that variable, the official-network integration test is skipped while rejection/preservation tests still run. These checks do not register an account, run a feeder, change a USB driver or read a receiver profile.
 

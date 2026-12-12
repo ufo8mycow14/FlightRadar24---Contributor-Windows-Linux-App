@@ -6,7 +6,7 @@ missing or non-finite values render as an explicit placeholder.
 """
 from __future__ import annotations
 
-from .aircraft_symbols import symbol_label
+from .aircraft_symbols import FIREFIGHTING_ROLES, firefighting_role, symbol_label
 import math
 import html
 import time
@@ -296,6 +296,9 @@ def aircraft_hover_html(row, display, station=None, conflict=None):
               ('Vertical rate', format_vertical_rate(row.get('vertical_rate'), display['units']) if row.get('vertical_rate') is not None else ''),
               ('Squawk', str(row.get('squawk') or '').strip()[:8]), ('Received via', str(row.get('data_source') or '').strip()[:40]),
               ('Last message age', format_seen(row.get('seen')) if row.get('seen') is not None else '')]
+    role = firefighting_role(row)
+    if role:
+        labels.insert(1, ('Firefighting role', FIREFIGHTING_ROLES[role]['tag']))
     ages=row.get('field_ages') if isinstance(row.get('field_ages'),dict) else {}
     if row.get('fr24_position'):
         labels.append(('Position source', 'Flightradar24 API (no receiver position)'))

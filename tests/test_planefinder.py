@@ -298,6 +298,60 @@ class PlaneFinderServiceTests(unittest.TestCase):
             self.assertNotEqual(service.status()['state'], 'rejected')
             service.disconnect()
 
+    def test_denial_after_success_checks_station_once_before_resuming_with_fresh_data(self):
+        def wait_until(predicate):
+            deadline = time.monotonic() + 2
+            while not predicate() and time.monotonic() < deadline:
+                time.sleep(.01)
+            self.assertTrue(predicate())
+
+        for confirmed, final_http in ((True, 200), (True, 403), (False, None)):
+            with self.subTest(confirmed=confirmed, final_http=final_http), tempfile.TemporaryDirectory() as directory:
+                batches, checks = [], []
+                replies = iter((200, 403, final_http))
+                class Transport:
+                    def submit_observations(self, batch, **context):
+                        batches.append([row['icao'] for row in batch])
+                        status = next(replies)
+                        return types.SimpleNamespace(status_code=status, accepted=status == 200,
+                                                     sent_count=int(status == 200), retry_after=600 if status == 403 else None)
+
+                    def confirm_station(self, location):
+                        checks.append(location)
+                        return confirmed
+
+                service = self.service(directory, transport_factory=lambda code: Transport())
+                try:
+                    self.enabled(service)
+                    service.receiver_started((-34.9, 138.6), 'avr-tcp')
+                    def send(icao):
+                        service.submit_observation({'icao': icao}, source='avr-tcp', timestamp=time.time())
+                    send('406210')
+                    wait_until(lambda: service.status()['sent'] == 1)
+                    with service._lock:
+                        service._next_retry = 0
+                    send('406211')
+                    wait_until(lambda: service.status()['error_cause'] == 'checking_station')
+                    self.assertIn('HTTP 403', service.status()['message'])
+                    self.assertGreater(service._next_retry, time.monotonic() + 590)
+                    self.assertEqual(checks, [])
+                    send('406212')
+                    with service._lock:
+                        service._next_retry = 0
+                    service._wake.set()
+                    wait_until(lambda: service.status()['state'] == ('connecting' if confirmed else 'rejected'))
+                    self.assertEqual(checks, [(-34.9, 138.6)])
+                    self.assertEqual(batches, [['406210'], ['406211']])
+                    if confirmed:
+                        send('406213')
+                        wait_until(lambda: service.status()['state'] == ('connected' if final_http == 200 else 'rejected'))
+                        self.assertEqual(batches[-1], ['406213'])
+                        self.assertEqual(len(checks), 1)
+                    if final_http != 200:
+                        self.assertFalse(service.submit_observation({'icao':'406214'}, source='avr-tcp', timestamp=time.time()))
+                finally:
+                    service.stop()
+
     def test_fake_secret_store_is_supported_and_decrypted_only_at_initial_load(self):
         with tempfile.TemporaryDirectory() as directory:
             first = self.service(directory)

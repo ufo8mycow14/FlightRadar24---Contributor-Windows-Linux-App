@@ -3,9 +3,10 @@ from functools import lru_cache
 
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QPixmap, QPolygonF
-from PySide6.QtWidgets import QDialog, QDialogButtonBox, QGridLayout, QLabel, QVBoxLayout
+from PySide6.QtWidgets import (QDialog, QDialogButtonBox, QGridLayout, QLabel,
+                               QScrollArea, QVBoxLayout, QWidget)
 
-from .aircraft_symbols import SYMBOLS
+from .aircraft_symbols import FIREFIGHTING_ROLES, SYMBOLS
 
 
 @lru_cache(maxsize=len(SYMBOLS))
@@ -99,7 +100,8 @@ def symbol_path(symbol):
 
 
 def draw_aircraft_symbol(painter, point, heading=0, symbol='unknown', selected=False,
-                         emergency=False, flash_on=False, conflict='', flow=''):
+                         emergency=False, flash_on=False, conflict='', flow='',
+                         firefighting_role=None):
     painter.save()
     painter.translate(point)
     # Lighter-than-air, parachutists and obstacles have no directional silhouette.
@@ -113,6 +115,9 @@ def draw_aircraft_symbol(painter, point, heading=0, symbol='unknown', selected=F
         edge, fill = '#705400', '#ffdf00' if flash_on else '#fffde2'
     elif selected:
         edge, fill = '#694700', '#ffbd45'
+    elif firefighting_role in FIREFIGHTING_ROLES:
+        spec = FIREFIGHTING_ROLES[firefighting_role]
+        edge, fill = spec['stroke'], spec['fill']
     elif flow == 'arrival':
         edge, fill = '#14532d', '#22c55e'
     elif flow == 'departure':
@@ -142,16 +147,22 @@ class AircraftSymbolGuide(QDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setWindowTitle('Aircraft symbol guide')
-        self.setMinimumWidth(650)
+        self.setMinimumSize(540, 380)
+        self.resize(720, 650)
         layout = QVBoxLayout(self)
-        title = QLabel('Aircraft symbol guide')
+        scroll = QScrollArea(self)
+        scroll.setWidgetResizable(True)
+        content = QWidget(scroll)
+        content_layout = QVBoxLayout(content)
+        title = QLabel('Aircraft key')
         title.setStyleSheet('font-size: 20px; font-weight: 600;')
-        layout.addWidget(title)
+        content_layout.addWidget(title)
         intro = QLabel('Shapes and sizes follow the received ADS-B emitter category. '
                        'They indicate a broad category, not an exact model, engine type or true scale. '
-                       'Unknown or unavailable categories use a directional marker.')
+                       'Unknown or unavailable categories use a directional marker. Firefighting role colours '
+                       'identify the callsign role and use its suggested silhouette only when the broadcast category is unknown.')
         intro.setWordWrap(True)
-        layout.addWidget(intro)
+        content_layout.addWidget(intro)
         grid = QGridLayout()
         grid.setHorizontalSpacing(12)
         grid.setColumnStretch(1,1)
@@ -172,12 +183,61 @@ class AircraftSymbolGuide(QDialog):
             row, column = divmod(index, 2)
             grid.addWidget(icon,row,column*2)
             grid.addWidget(text,row,column*2+1)
-        layout.addLayout(grid)
+        content_layout.addLayout(grid)
+        role_title = QLabel('Firefighting roles')
+        role_title.setStyleSheet('font-weight: 600;')
+        content_layout.addWidget(role_title)
+        roles = QGridLayout()
+        roles.setHorizontalSpacing(12)
+        roles.setColumnStretch(1, 1)
+        roles.setColumnStretch(3, 1)
+        for index, (role, spec) in enumerate(FIREFIGHTING_ROLES.items()):
+            pixmap = QPixmap(56, 42)
+            pixmap.fill(QColor('#eff7fb'))
+            painter = QPainter(pixmap)
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            draw_aircraft_symbol(painter, QPointF(28, 21), symbol=spec['symbol'],
+                                 firefighting_role=role)
+            painter.end()
+            icon = QLabel()
+            icon.setFixedSize(56, 42)
+            icon.setPixmap(pixmap)
+            icon.setAccessibleName(f"{spec['label']} · {spec['tag']}")
+            text = QLabel(f"{spec['label']} · {spec['tag']}\n{spec['description']}")
+            text.setWordWrap(True)
+            row, column = divmod(index, 2)
+            roles.addWidget(icon, row, column * 2)
+            roles.addWidget(text, row, column * 2 + 1)
+        content_layout.addLayout(roles)
+        source_title = QLabel('Other traffic')
+        source_title.setStyleSheet('font-weight: 600;')
+        content_layout.addWidget(source_title)
+        flarm = QGridLayout()
+        flarm_icon = QLabel()
+        pixmap = QPixmap(42, 42)
+        pixmap.fill(QColor('#eff7fb'))
+        painter = QPainter(pixmap)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(QPen(QColor('#063b4a'), 1.5))
+        painter.setBrush(QColor('#34b6c2'))
+        painter.drawPolygon(QPolygonF([QPointF(21, 7), QPointF(35, 21), QPointF(21, 35), QPointF(7, 21)]))
+        painter.end()
+        flarm_icon.setFixedSize(42, 42)
+        flarm_icon.setPixmap(pixmap)
+        flarm_icon.setAccessibleName('FLARM nearby traffic marker')
+        flarm_description = QLabel('FLARM · Nearby traffic\nLocal FLARM reports use a teal diamond and remain separate from ADS-B category and firefighting-role symbols.')
+        flarm_description.setWordWrap(True)
+        flarm.addWidget(flarm_icon, 0, 0)
+        flarm.addWidget(flarm_description, 0, 1)
+        content_layout.addLayout(flarm)
         note = QLabel('Green = arrival (descending) · Blue = departure (climbing) · Teal = en-route/other · '
-                      'Grey = on ground · Amber = selected · Flashing red = emergency · Yellow/red = estimated conflict. '
+                      'Grey = on ground · Amber = selected · Firefighting roles use their own colour · '
+                      'Flashing red = emergency · Yellow/red = estimated conflict. '
                       'Arrival/departure colours are estimated from observed climb/descent and airport proximity; not confirmed ATC clearances.')
         note.setWordWrap(True)
-        layout.addWidget(note)
+        content_layout.addWidget(note)
+        scroll.setWidget(content)
+        layout.addWidget(scroll, 1)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)

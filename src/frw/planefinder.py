@@ -136,6 +136,8 @@ class PlaneFinderService:
         self._next_retry = 0.0
         self._error_cause = None
         self._credentials_rejected = False
+        self._can_confirm_station = False
+        self._pending_denial = None
         self._transport = None
         self._generation = 0
         self._registration_in_progress = False
@@ -295,6 +297,8 @@ class PlaneFinderService:
         self._failures = 0
         self._next_retry = 0.0
         self._credentials_rejected = False
+        self._can_confirm_station = False
+        self._pending_denial = None
         self._error_cause = None
         self._drain_queue()
         if not self._settings['enabled']:
@@ -304,12 +308,9 @@ class PlaneFinderService:
             location_ok = self._receiver_location is not None
             code_ok = bool(self._share_code())
             if location_ok and code_ok:
-                if self._credentials_rejected:
-                    self._state, self._message = 'rejected', 'Plane Finder rejected this share code or upload. Save settings to retry.'
-                else:
-                    self._state, self._message = 'connecting', 'Connecting to Plane Finder.'
-                    self._ensure_worker_locked()
-                    self._wake.set()
+                self._state, self._message = 'connecting', 'Connecting to Plane Finder.'
+                self._ensure_worker_locked()
+                self._wake.set()
             else:
                 self._receiver_active = False
                 self._state = 'needs_location' if not location_ok else 'needs_share_code'
@@ -356,7 +357,7 @@ class PlaneFinderService:
                 self._reset_session_metrics_locked()
             if self._settings['enabled']:
                 if self._credentials_rejected:
-                    self._state, self._message = 'rejected', 'Plane Finder rejected this share code or upload. Save settings to retry.'
+                    self._state = 'rejected'
                 else:
                     self._ensure_worker_locked()
                     self._state, self._message = 'connecting', 'Connecting to Plane Finder.'
@@ -375,7 +376,7 @@ class PlaneFinderService:
             self._transport = None
             self._metadata.clear()
             if self._settings['enabled'] and self._credentials_rejected:
-                self._state, self._message = 'rejected', 'Plane Finder rejected this share code or upload. Save settings to retry.'
+                self._state = 'rejected'
             elif self._settings['enabled']:
                 self._state, self._message = 'paused', 'Receiver stopped.'
             else:
@@ -384,6 +385,7 @@ class PlaneFinderService:
             self._cancel_worker_locked()
 
     def _reset_session_metrics_locked(self):
+        self._can_confirm_station = False
         self._sent = 0
         self._last_sent_at = None
         self._last_metadata_at = None
@@ -577,12 +579,14 @@ class PlaneFinderService:
                     _, observation = self._queue.popitem(last=False)
                     if now - MAX_OBSERVATION_AGE <= observation['timestamp'] <= now + 5:
                         batch.append(observation)
-                if not batch:
+                denial = self._pending_denial
+                if not batch and denial is None:
                     continue
                 code = self._share_code()
                 context = self._receiver_location, self._receiver_format
                 settings = copy.deepcopy(self._settings)
-                self._state, self._message = 'sending', 'Sending live receiver observations.'
+                if denial is None:
+                    self._state, self._message = 'sending', 'Sending live receiver observations.'
                 generation = self._generation
                 transport = self._transport
             if not code:
@@ -596,6 +600,20 @@ class PlaneFinderService:
                         if generation != self._generation or cancel.is_set():
                             continue
                         self._transport = transport
+                if denial is not None:
+                    confirmed = transport.confirm_station(context[0])
+                    with self._lock:
+                        if generation != self._generation or cancel.is_set():
+                            continue
+                        self._pending_denial = None
+                        if confirmed is not True:
+                            self._pause_denied(denial, 'The saved station code could not be confirmed.')
+                        else:
+                            self._state = 'connecting'
+                            self._error_cause = None
+                            self._message = 'Plane Finder confirmed the saved station code. Waiting for fresh observations.'
+                            self._log_delivery_change()
+                    continue
                 result = transport.submit_observations(
                     batch, receiver_location=context[0], receiver_format=context[1])
                 metadata = getattr(result, 'metadata', None)
@@ -628,6 +646,7 @@ class PlaneFinderService:
                     accepted_metadata = self._apply_metadata_locked(valid_metadata, received_at)
                     self._sent += max(0, min(len(batch), int(sent)))
                     self._last_sent_at = self._clock()
+                    self._can_confirm_station = True
                     self._failures = 0
                     delay = self._retry_delay(retry_after, settings['interval_seconds'], settings['interval_seconds'])
                     self._next_retry = time.monotonic() + delay
@@ -642,13 +661,23 @@ class PlaneFinderService:
                         continue
                     self._transport = None
                     status_code = getattr(error, 'status_code', getattr(error, 'http_status', None))
+                    if denial is not None:
+                        self._pending_denial = None
+                        self._pause_denied(denial, 'The station code check did not complete.')
+                        continue
                     if status_code in (401, 403) or getattr(error, 'credentials_rejected', False):
-                        self._credentials_rejected = True
-                        self._next_retry = float('inf')
-                        self._state, self._message = 'rejected', 'Plane Finder denied access. Check the share code and save settings to retry.'
-                        self._error_cause = 'credentials_rejected'
-                        self._drain_queue()
-                        self._log_delivery_change()
+                        if self._can_confirm_station and status_code in (401, 403):
+                            self._can_confirm_station = False
+                            self._pending_denial = status_code
+                            delay = self._retry_delay(getattr(error, 'retry_after', None), 300, settings['interval_seconds'])
+                            self._next_retry = time.monotonic() + delay
+                            self._state, self._error_cause = 'retrying', 'checking_station'
+                            self._message = (f'Plane Finder denied the upload (HTTP {status_code}). Uploads paused. '
+                                             f'The saved station code will be checked in {delay} seconds.')
+                            self._drain_queue()
+                            self._log_delivery_change()
+                        else:
+                            self._pause_denied(status_code, 'Check the station in your Plane Finder account.')
                         continue
                     self._failures += 1
                     delay = min(300, 15 * (2 ** min(self._failures - 1, 4)))
@@ -666,6 +695,15 @@ class PlaneFinderService:
                     self._error_cause = cause[:64] if cause.isascii() and cause.replace('_', '').isalnum() else 'transport_error'
                     self._drain_queue()
                     self._log_delivery_change()
+
+    def _pause_denied(self, status_code, detail):
+        self._credentials_rejected = True
+        self._next_retry = float('inf')
+        self._state, self._error_cause = 'rejected', 'credentials_rejected'
+        status = f' (HTTP {status_code})' if status_code in (401, 403) else ''
+        self._message = f'Plane Finder denied the upload{status}. {detail} Save Plane Finder settings to retry.'
+        self._drain_queue()
+        self._log_delivery_change()
 
     @staticmethod
     def _retry_delay(provider_delay, local_delay, minimum_interval):

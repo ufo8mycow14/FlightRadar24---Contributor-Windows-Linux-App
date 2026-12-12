@@ -17,6 +17,7 @@ import re
 import ssl
 import sys
 import time
+from .planefinder_registration import check_existing_code
 from urllib.error import HTTPError
 from urllib.request import HTTPSHandler, HTTPRedirectHandler, Request, build_opener
 
@@ -217,6 +218,9 @@ class PlaneFinderTransport:
         self._clock = clock
         self._started_at = int(clock())
 
+    def confirm_station(self, location):
+        return check_existing_code(self._share_code, *location, opener=self._opener)
+
     def submit_observations(self, observations, *, receiver_location, receiver_format):
         if not isinstance(observations, list):
             raise ValueError('Observations must be a list.')
@@ -286,8 +290,6 @@ class PlaneFinderTransport:
             status = error.code
             headers = error.headers
             error.close()
-            if status in (401, 403):
-                return UploadResult(status, False, 0)
             if status == 429:
                 return UploadResult(status, False, 0, retry_after=_retry_after(headers, now))
             if 300 <= status < 500:
@@ -296,8 +298,6 @@ class PlaneFinderTransport:
                 'Plane Finder upload returned an unsuccessful HTTP status.',
                 status_code=status, retry_after=_retry_after(headers, now),
             ) from None
-        if status in (401, 403):
-            return UploadResult(status, False, 0)
         if status == 429:
             return UploadResult(status, False, 0, retry_after=_retry_after(headers, now))
         if 300 <= status < 500:

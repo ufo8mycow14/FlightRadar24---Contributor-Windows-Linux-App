@@ -5,7 +5,7 @@ body:has(#page-overview:not([hidden])) {
   --panel-raised: #202d3c;
   --edge: #354454;
   --ink: #edf3f8;
-  --muted: #aab8c5;
+  --muted: #c2d3e4;
   --line: #344454;
   --accent: #77cdf3;
   --accent-dark: #173c50;
@@ -112,9 +112,9 @@ body:has(#page-overview:not([hidden])) .workspace-widget-tools button,
 body:has(#page-overview:not([hidden])) #workspace-customise,
 body:has(#page-overview:not([hidden])) #start,
 body:has(#page-overview:not([hidden])) #stop {
-  min-height: 30px;
-  padding: 4px 9px;
-  font-size: 11px;
+  min-height: 44px;
+  padding: 7px 12px;
+  font-size: .875rem;
   border-color: #46586a;
   background: #233142;
   color: var(--ink);
@@ -135,9 +135,79 @@ body:has(#page-overview:not([hidden])) .workspace-widget button.secondary {
 
 body:has(#page-overview:not([hidden])) .workspace-widget .primary,
 body:has(#page-overview:not([hidden])) #start {
-  background: #176c75;
-  color: #f2ffff;
-  border-color: #33858d;
+  background: #70efd1;
+  color: #092822;
+  border-color: #70efd1;
+}
+
+.workspace-detached .pulse { display: none; }
+
+.pulse {
+  --signal: #b5dfff;
+  display: grid;
+  grid-template-columns: minmax(145px, 1fr) minmax(150px, 1.1fr) minmax(190px, 1.7fr) auto;
+  align-items: center;
+  gap: 16px 24px;
+  margin: 0 0 14px;
+  padding: 16px 20px;
+  background: #142535;
+  color: #e9f2fa;
+  border: 1px solid #40576c;
+  border-inline-start: 4px solid var(--signal);
+  border-radius: 10px;
+  font-size: .9375rem;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.pulse[data-state="recent"] { --signal: #70efd1; }
+.pulse:is([data-state="quiet"], [data-state="delayed"], [data-state="error"],
+          [data-state="unknown"], [data-state="reconnecting"]) { --signal: #ffd288; }
+.pulse > * { min-width: 0; }
+.pulse .pulse-kicker { font-size: .8rem; font-weight: 650; letter-spacing: .045em; color: #b5dfff; }
+.pulse #pulse-label { margin: 2px 0; color: var(--signal); line-height: 1.2; font-size: 1.35rem; }
+.pulse #pulse-age, .pulse p, .pulse figcaption { font-size: .875rem; color: #c2d3e4; }
+.pulse figure { margin: 0; }
+.pulse figure[hidden] { display: none; }
+.pulse svg { display: block; height: 44px; width: 100%; }
+.pulse figcaption { display: flex; gap: 4px; flex-wrap: wrap; justify-content: space-between; margin-top: 6px; }
+.pulse figcaption strong { color: #e9f2fa; }
+.pulse p { margin: 3px 0 0; line-height: 1.5; }
+.pulse:has(figure[hidden]) .pulse-detail { grid-column: span 2; }
+.pulse-actions { display: grid; gap: 6px; text-align: center; }
+.pulse #pulse-copy {
+  min-height: 44px;
+  padding: 8px 14px;
+  background: #21394f;
+  color: #f0f7ff;
+  border: 1px solid #88acbf;
+  border-radius: 7px;
+  font: inherit;
+  font-weight: 600;
+}
+.pulse #pulse-copy:hover:not(:disabled) { color: #092822; background: #70efd1; }
+.pulse #pulse-feedback:empty { display: none; }
+body:has(#page-overview:not([hidden])) :focus-visible {
+  outline: 3px solid #fff;
+  outline-offset: 3px;
+  box-shadow: 0 0 0 6px #092a43;
+}
+body:has(#page-overview:not([hidden])) .topbar .actions { flex-wrap: wrap; }
+body:has(#page-overview:not([hidden])) .topbar button { min-height: 44px; }
+body:has(#page-overview:not([hidden])) #connection { background: #283b50; color: #f0f7ff; }
+body:has(#page-overview:not([hidden])) #connection.live { background: #123b36; color: #84f5d9; }
+body:has(#page-overview:not([hidden])) #connection.problem { background: #432e1a; color: #ffdb9f; }
+
+@media (max-width: 1150px) {
+  .pulse { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .pulse:has(figure[hidden]) .pulse-detail { grid-column: auto; }
+  .pulse:has(figure[hidden]) .pulse-actions { grid-column: 1 / -1; justify-self: start; }
+}
+@media (max-width: 700px) {
+  .pulse { grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 14px; }
+  .pulse:has(figure[hidden]) .pulse-actions { justify-self: stretch; }
+  body:has(#page-overview:not([hidden])) .topbar { position: static; }
 }
 
 body:has(#page-overview:not([hidden])) .metrics {
@@ -164,8 +234,8 @@ body:has(#page-overview:not([hidden])) .metrics article {
 }
 
 body:has(#page-overview:not([hidden])) .metrics article > span {
-  color: #9cadbc;
-  font-size: 9px;
+  color: #c2d3e4;
+  font-size: .75rem;
   letter-spacing: .09em;
 }
 

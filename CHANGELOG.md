@@ -1,5 +1,22 @@
 # Changes
 
+## 1.0.0 — Station pulse · 12 December 2026
+
+- **feat(receiver):** Show a rolling minute of accepted reports and their age. Distinguish no data, a quiet input, reconnecting, recorded playback, display-only snapshots and lost status. No extra requests, service or database migration.
+- **feat(ui):** Add keyboard-accessible Station pulse, a responsive trend chart and a copyable status summary to the native app and browser. Keep upload status separate. Existing panel arrangements and settings remain in place.
+- **fix(metrics):** Count bursts above 20,000 messages per ten seconds, retain the newest report time on out-of-order delivery, and preserve measured hardware fields in `/api/status`.
+- **fix(api):** Reject ambiguous JSON, non-finite numbers and invalid request lengths before dispatch. Do not mark the receiver disconnected when only a separate browser panel fails.
+- **perf(receiver):** Bound rate history by time, avoid repeated table scans at capacity and reuse a single quality sample per snapshot.
+- **build(windows):** Share full-runtime version checks between the builders and retain vendor-free installer validation. The source update alone does not replace the public installer.
+
+## 0.22.2 — Aircraft key
+
+- Open **Aircraft key** from the map to identify all 16 ADS-B categories, the five ResponseWatchSA firefighting roles and the colours for flight phase, selection and alerts. Both the Windows and browser maps show category silhouettes and tag recognised firefighting callsigns.
+
+## 0.22.1 — local build
+
+- Plane Finder sharing now shows an upload denial on the main screen and records the HTTP status. After a previously successful upload, the app waits at least five minutes and asks Plane Finder to confirm the saved station code. If confirmed, it resumes with fresh observations. A failed confirmation or a second denied upload pauses sharing for an operator check.
+
 ## 0.22.0 — local build
 
 - View the airspace map, aircraft table and received ACARS messages together. Move, group or hide workspace panels, or detach them for a second monitor. The desktop saves its arrangement in the receiver profile and the web app saves its arrangement in the browser.

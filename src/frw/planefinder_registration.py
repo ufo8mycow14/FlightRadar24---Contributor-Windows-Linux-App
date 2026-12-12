@@ -42,10 +42,23 @@ def create_share_code(email, latitude, longitude, *, opener=None):
     if not isinstance(email, str) or len(email.strip()) > 254 or not email.strip().isascii() or not re.fullmatch(
             r"[^\s@]+@[^\s@]+\.[^\s@]+", email.strip()):
         raise ConfigError('Enter a valid Plane Finder account email address.')
+    return _receiver_request({'r': 'register', 'email': email.strip()}, latitude, longitude, opener)
+
+
+def check_existing_code(code, latitude, longitude, *, opener=None):
+    """Confirm the existing station identity without registering or replacing it."""
+    try:
+        returned = _receiver_request({'r': 'check', 'sharecode': code}, latitude, longitude, opener)
+    except RegistrationError:
+        return False
+    return returned == code
+
+
+def _receiver_request(fields, latitude, longitude, opener):
     latitude = _coordinate(latitude, lower=-90, upper=90, name='latitude')
     longitude = _coordinate(longitude, lower=-180, upper=180, name='longitude')
     payload = urlencode({
-        'r': 'register', 'email': email.strip(),
+        **fields,
         'lat': f'{latitude:.6f}', 'lon': f'{longitude:.6f}',
     }).encode('ascii')
     request = Request(REGISTRATION_URL, data=payload, headers={

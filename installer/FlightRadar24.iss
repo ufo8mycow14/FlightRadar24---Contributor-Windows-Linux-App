@@ -7,7 +7,7 @@
   #define SetupOutput "..\work\installer-dist"
 #endif
 #ifndef AppVersion
-  #define AppVersion "0.22.0"
+  #define AppVersion "1.0.0"
 #endif
 #ifndef PublicRelease
   #define PublicRelease 0
@@ -21,7 +21,7 @@
 #if !FileExists(AddBackslash(AppSource) + "runtime\drivers\winusb\manifest.json")
   #error "The offline WinUSB driver manifest is missing from the application package."
 #endif
-#if AppVersion == "0.19.0" || AppVersion == "0.19.1" || AppVersion == "0.20.0" || AppVersion == "0.20.1" || AppVersion == "0.21.0" || AppVersion == "0.21.1" || AppVersion == "0.22.0"
+#if AppVersion == "0.19.0" || AppVersion == "0.19.1" || AppVersion == "0.20.0" || AppVersion == "0.20.1" || AppVersion == "0.21.0" || AppVersion == "0.21.1" || AppVersion == "0.22.0" || AppVersion == "0.22.1" || AppVersion == "0.22.2" || AppVersion == "1.0.0"
   #if !FileExists(AddBackslash(AppSource) + "runtime\decoder\xng\xng.exe")
     #error "The pinned xng decoder is required for a full Windows installer."
   #endif

@@ -1,5 +1,5 @@
 from __future__ import annotations
-import collections, datetime, math, re, threading, time
+import datetime, math, re, threading, time
 from pyModeS import PipeDecoder
 
 # Only decoded observations are retained. In particular, no registration, aircraft
@@ -56,11 +56,39 @@ def distance_nm(lat1,lon1,lat2,lon2):
     h=math.sin((b-a)/2)**2+math.cos(a)*math.cos(b)*math.sin(dl/2)**2
     return 3440.065*2*math.asin(math.sqrt(min(1,max(0,h))))
 
+class MessageWindow:
+    """Count accepted reports in tenths of a second, independent of input volume."""
+
+    TICKS_PER_SECOND = 10
+    BIN_TICKS = 5 * TICKS_PER_SECOND
+    WINDOW_TICKS = 12 * BIN_TICKS
+
+    def __init__(self) -> None:
+        self.counts: dict[int, int] = {}
+
+    def record(self, timestamp: float) -> None:
+        tick = math.floor(timestamp * self.TICKS_PER_SECOND)
+        if len(self.counts) >= self.WINDOW_TICKS + self.BIN_TICKS and tick not in self.counts:
+            self.counts = {stamp: count for stamp, count in self.counts.items()
+                           if tick - self.WINDOW_TICKS < stamp <= tick}
+        self.counts[tick] = self.counts.get(tick, 0) + 1
+
+    def intervals(self, now: float) -> list[int]:
+        end = math.floor(now * self.TICKS_PER_SECOND)
+        bins = [0] * 12
+        for stamp, count in self.counts.items():
+            age = end - stamp
+            if 0 <= age < self.WINDOW_TICKS:
+                bins[11 - age // self.BIN_TICKS] += count
+        return bins
+
+
 class Aircraft:
     def __init__(self,config,observer=None):
         self.observer=observer
         self.config=config;self.lock=threading.RLock();self.rows={};self.total=0;self.rejected=0;self.last=None
-        self.events=collections.deque(maxlen=20000);self.trusted={}
+        self.events=MessageWindow();self.trusted={}
+        self.next_capacity_check = 0.0
         self.app_stats={'decode_error':0,'crc_invalid':0,'untrusted_icao':0,'position_out_of_range':0,
                         'ambiguous_commb':0,'reserved_adsb':0}
         ref=None if config['latitude'] is None else (config['latitude'],config['longitude'])
@@ -118,9 +146,15 @@ class Aircraft:
             return self._update(icao,d,now)
     def _update(self,icao,d,now):
         if not _ICAO_RE.fullmatch(icao):return None
-        if len(self.rows)>10000:self.prune(now)
-        if len(self.rows)>10000 and icao not in self.rows:return None
-        self.total+=1;self.last=now;self.events.append(now)
+        if len(self.rows) >= 10000 and icao not in self.rows:
+            if now >= self.next_capacity_check:
+                self.prune(now)
+                self.next_capacity_check = now + 1
+            if len(self.rows) >= 10000:
+                return None
+        self.total += 1
+        self.last = now if self.last is None else max(self.last, now)
+        self.events.record(now)
         r=self.rows.setdefault(icao,{'icao':icao,'messages':0,'first_seen':now,'trail':[],
                                      'field_times':{},'field_sources':{},'_field_updates':{},'_history':[]})
         r.update(last_seen=max(now,r.get('last_seen',now)),messages=r['messages']+1)
@@ -356,11 +390,12 @@ class Aircraft:
                 if not _fresh(value,key,now):value.pop(key,None)
             value['_history']=[point for point in value['_history'] if now-point['time']<=HISTORY_TTL]
     def snapshot(self):
-        now=time.time()
         with self.lock:
+            now=time.time()
             self.prune(now)
             rows=[self._view(value,now) for value in self.rows.values()]
+            intervals = self.events.intervals(now)
             return {'aircraft':sorted(rows,key=lambda r:r.get('callsign',r['icao'])),'messages':self.total,
                     'rejected':self.rejected,'diagnostics':self.diagnostics(),
-                    'messages_per_second':round(sum(t>now-10 for t in self.events)/10,1),
-                    'last_message_age':round(now-self.last,1) if self.last else None}
+                    'message_intervals': intervals, 'messages_per_second':sum(intervals[-2:]) / 10,
+                    'last_message_age':round(max(0,now-self.last),1) if self.last is not None else None}

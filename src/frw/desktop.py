@@ -22,8 +22,10 @@ from .native_acars import AcarsFeedPanel
 from .native_aircraft_columns import install_aircraft_columns
 from .native_pages import NativePages
 from .native_receiver_tools import ReceiverViewsDialog
+from .native_reception import PulseChart, PulseDialog, ToolbarLabel, pulse_colour
 from .features import FEATURE_DEFAULT, matches
 from .conflicts import evaluate_conflicts
+from .aircraft_symbols import FIREFIGHTING_ROLES, firefighting_role
 from .display import (DISPLAY_DEFAULT, bearing_suffix, display_bearing, distance_bearing, emergency_text, format_altitude,
     format_distance, format_seen, format_speed, format_track, format_vertical_rate,
     is_emergency, quick_match, sort_rows)
@@ -289,26 +291,36 @@ class FlightRadarWindow(QMainWindow):
         self.receiver_toolbar.setMovable(True)
         self.receiver_toolbar.addWidget(self.start_button)
         self.receiver_toolbar.addWidget(self.stop_button)
+        self.pulse_dialog = None
+        self._current_pulse = None
+        self.pulse_button = QPushButton('Station pulse')
+        self.pulse_button.setToolTip('Inspect reception and copy a summary (Ctrl+Shift+H)')
+        self.pulse_button.clicked.connect(self._open_pulse)
+        self.receiver_toolbar.addWidget(self.pulse_button)
         self.addToolBar(Qt.ToolBarArea.TopToolBarArea, self.receiver_toolbar)
         # Reception metrics, sharing status and receiver status live at the
         # very top, in the menu/tool bar at the right — immediately before
         # the window minimise/maximise/close buttons in the title bar above.
         self.top_status = QWidget()
+        self.top_status.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.top_status.setObjectName('topStatus')
         top_row = QHBoxLayout(self.top_status)
         top_row.setContentsMargins(10, 1, 10, 1)
         top_row.setSpacing(14)
-        self.metrics = QLabel('No aircraft received yet')
+        self.pulse_chart = PulseChart()
+        self.pulse_chart.setFixedSize(116, 34)
+        top_row.addWidget(self.pulse_chart)
+        self.metrics = ToolbarLabel('No aircraft received yet')
         self.metrics.setObjectName('metrics')
         self.metrics.setTextFormat(Qt.TextFormat.PlainText)
         self.metrics.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         self.metrics.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         self.metrics.setMinimumWidth(0)
         top_row.addWidget(self.metrics, 4)
-        self.feed_status = QLabel('Flightradar24 upload: stopped')
+        self.feed_status = ToolbarLabel('Flightradar24 upload: stopped')
         self.feed_status.setObjectName('feedStatus')
         self.feed_status.setTextFormat(Qt.TextFormat.PlainText)
-        self.feed_status.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        self.feed_status.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         self.feed_status.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         self.feed_status.setMinimumWidth(0)
         top_row.addWidget(self.feed_status, 5)
@@ -322,6 +334,7 @@ class FlightRadarWindow(QMainWindow):
         # The live map has its own workspace dock.
         self.map = NativeMap(cache_dir=self.receiver.directory / 'map-cache')
         self.map.aircraftSelected.connect(self.select_aircraft)
+        self.map.aircraftKeyRequested.connect(lambda: AircraftSymbolGuide(self).exec())
         self.map_dock = add_workspace_dock(
             self, 'Airspace map', 'workspace.map', self.map,
             Qt.DockWidgetArea.LeftDockWidgetArea, minimum_width=480)
@@ -532,6 +545,8 @@ class FlightRadarWindow(QMainWindow):
             if title.startswith('Export'):
                 self._export_action = action
         menu = self.menuBar().addMenu('&View')
+        pulse_action = menu.addAction('Station pulse…', self._open_pulse)
+        pulse_action.setShortcut(QKeySequence('Ctrl+Shift+H'))
         for index, title in enumerate(ReceiverViewsDialog.TITLES):
             menu.addAction(title, lambda checked=False, i=index: self._open_receiver_view(i))
         menu.addSeparator()
@@ -597,6 +612,10 @@ class FlightRadarWindow(QMainWindow):
         self.api_badge.clicked.connect(self.open_api_settings)
         self.statusBar().addPermanentWidget(self.api_badge)
         self.api_badge.hide()
+        self.planefinder_warning = QPushButton('Plane Finder uploads paused')
+        self.planefinder_warning.clicked.connect(lambda: self.show_page('planefinder'))
+        self.statusBar().addPermanentWidget(self.planefinder_warning)
+        self.planefinder_warning.hide()
         self.statusBar().addPermanentWidget(self.map.attribution)
         self.map.refresh_overlays()
         self._layout_top_status()
@@ -973,23 +992,25 @@ class FlightRadarWindow(QMainWindow):
     def _layout_top_status(self):
         if not hasattr(self, 'top_status'):
             return
-        # QMenuBar sizes its corner widget from its size hint (not a forced
-        # width), so cap each label instead and let the bar right-align us.
-        available = max(120, self.width() - 340)
+        controls = sum(button.sizeHint().width() for button in (self.start_button, self.stop_button, self.pulse_button))
+        available = max(120, self.width() - controls - 76)
+        self.top_status.setMaximumWidth(available)
+        self.pulse_chart.setVisible(available >= 390)
+        if available >= 390:
+            available -= 130
         self.top_status.setMinimumWidth(0)
-        self.top_status.setMaximumWidth(16777215)
-        show_feed = available >= 1000
-        show_metrics = available >= 560
+        show_feed = available >= 940
+        show_metrics = available >= 535
         self.feed_status.setVisible(show_feed)
         self.metrics.setVisible(show_metrics)
         self.health.setMinimumWidth(150)
         self.health.setMaximumWidth(230)
         if show_feed:
-            self.metrics.setMaximumWidth(max(220, int(available * 0.30)))
-            self.feed_status.setMaximumWidth(max(260, available - self.metrics.maximumWidth() - 220))
+            self.metrics.setMaximumWidth(max(220, int(available * 0.33)))
+            self.feed_status.setMaximumWidth(max(260, available - self.metrics.maximumWidth() - 285))
         elif show_metrics:
             self.metrics.setMaximumWidth(max(180, available - 255))
-        self.top_status.adjustSize()
+        self.top_status.updateGeometry()
         self.receiver_toolbar.updateGeometry()
 
     def resizeEvent(self, event):
@@ -1735,6 +1756,27 @@ class FlightRadarWindow(QMainWindow):
         self.map.set_display(self._display())
         self._waypoints_action.setChecked(self._display()['aviation_waypoints'])
 
+    def _open_pulse(self):
+        if self.pulse_dialog is None:
+            self.pulse_dialog = PulseDialog(self)
+            self.pulse_dialog.performanceRequested.connect(lambda: self._open_receiver_view(2))
+        self.pulse_dialog.update_pulse(self._current_pulse)
+        self.pulse_dialog.show()
+        self.pulse_dialog.raise_()
+        self.pulse_dialog.activateWindow()
+
+    def _update_pulse(self, pulse):
+        self._current_pulse = pulse
+        self.pulse_chart.set_counts(pulse['counts'] if pulse else [])
+        self.pulse_button.setAccessibleDescription(pulse['summary'] if pulse else 'Status unavailable')
+        self.health.setToolTip(pulse['guidance'] if pulse else 'The last map view may be out of date.')
+        colour = pulse_colour(pulse['state'] if pulse else 'unknown')
+        if self.health.property('colour') != colour:
+            self.health.setProperty('colour', colour)
+            self.health.setStyleSheet(f'color: {colour}; background: transparent;')
+        if self.pulse_dialog is not None and self.pulse_dialog.isVisible():
+            self.pulse_dialog.update_pulse(pulse)
+
     def _open_receiver_view(self, index):
         if self.receiver_views is None:
             self.receiver_views = ReceiverViewsDialog(self.dispatcher.invoke, self)
@@ -2013,6 +2055,21 @@ class FlightRadarWindow(QMainWindow):
                 self.poll()
         self.dispatcher.invoke('/api/' + name, {}, done)
 
+    def _status_unavailable(self, reason):
+        self._status_notice('Receiver status unavailable: ' + str(reason))
+        self._update_pulse(None)
+        self.metrics.setText('Last view only · status unavailable')
+        self.metrics.setToolTip(self.metrics.text())
+        self.feed_status.setText('Upload status unavailable')
+        self.feed_status.setToolTip(self.feed_status.text())
+        if self.tray:
+            self.tray.setToolTip('FlightRadar24 · Status unavailable')
+        self.health.setText('Receiver status unavailable')
+        if self.receiver_views is not None and self.receiver_views.isVisible():
+            self.receiver_views.update_receiver({}, self.config, self.selected)
+        if self.details.snapshot.get('source') != 'fr24-api':
+            self.details.set_error(str(reason))
+
     def poll(self):
         if self._closing:
             return
@@ -2022,9 +2079,12 @@ class FlightRadarWindow(QMainWindow):
             if callable(tick_api_data):
                 tick_api_data()
         if self._poll_pending:
+            if self._current_pulse is not None and time.monotonic() - self._poll_started >= 8:
+                self._status_unavailable('No update in eight seconds. The map may be out of date.')
             self._refresh_airspace()
             return
         self._poll_pending = True
+        self._poll_started = time.monotonic()
         def done(status, error=None):
             self._poll_pending = False
             if self._closing:
@@ -2034,20 +2094,26 @@ class FlightRadarWindow(QMainWindow):
                 self.poll()
                 return
             if error:
-                self._status_notice('Receiver status unavailable: ' + str(error))
-                self.health.setText('Receiver status unavailable')
-                if self.receiver_views is not None and self.receiver_views.isVisible():
-                    self.receiver_views.update_receiver({}, self.config, self.selected)
+                self._status_unavailable(error)
                 self._refresh_airspace()
-                if self.details.snapshot.get('source') != 'fr24-api':
-                    self.details.set_error(str(error))
                 return
             self._clear_status_notice()
             self.last_status = status
+            sharing = status.get('planefinder') or {}
+            self.planefinder_warning.setVisible(bool(sharing.get('enabled') and
+                (sharing.get('state') == 'rejected' or sharing.get('error_cause') == 'checking_station')))
+            self.planefinder_warning.setToolTip(sharing.get('message', ''))
+            self.planefinder_warning.setAccessibleDescription(sharing.get('message', ''))
             self.rows = status.get('aircraft', [])
             state = status.get('state', 'stopped')
             playback = status.get('input', self.config.get('receiver')) == 'iq-file'
-            self.health.setText('Receiver: ' + state + (' · Recorded playback' if playback else ''))
+            pulse = status.get('reception')
+            self._update_pulse(pulse)
+            if pulse and state == 'receiving' and not playback:
+                age = pulse['age_seconds']
+                self.health.setText(pulse['label'] + (f' · {age:g} s ago' if age is not None else ''))
+            else:
+                self.health.setText('Receiver: ' + state + (' · Recorded playback' if playback else ''))
             running = state in ('starting', 'receiving', 'reconnecting')
             self.start_button.setEnabled(not running and not self._action_pending)
             self.stop_button.setEnabled(running and not self._action_pending)
@@ -2055,14 +2121,18 @@ class FlightRadarWindow(QMainWindow):
                 self._tray_start_action.setEnabled(not running and not self._action_pending)
                 self._tray_stop_action.setEnabled(running and not self._action_pending)
             if self.tray:
-                self.tray.setToolTip(f'FlightRadar24 · {state.capitalize()} · {len(self.rows)} aircraft')
+                self.tray.setToolTip('FlightRadar24 · ' + (pulse['summary'] if pulse else state.capitalize()))
             positioned = sum(r.get('latitude') is not None and r.get('longitude') is not None for r in self.rows)
             station = self._station()
-            ranges = [distance_bearing(station, r)[0] for r in self.rows if distance_bearing(station, r)] if station else []
+            ranges = [result[0] for row in self.rows if (result := distance_bearing(station, row))] if station else []
             emergencies = sum(1 for r in self.rows if is_emergency(r))
             extra = (f"  ·  Max range {format_distance(max(ranges), self._display()['units'])}" if ranges else '') + (f"  ·  ⚠ {emergencies} emergency squawk" if emergencies else '')
-            self.metrics.setText(f"{len(self.rows)} aircraft received  ·  {positioned} with positions  ·  {status.get('messages_per_second', 0)} messages/s  ·  {status.get('messages', 0):,} messages" + extra)
-            self.metrics.setToolTip(self.metrics.text() + ' · Receiver only; excludes Flightradar24 API data.')
+            rate = status.get('messages_per_second', 0)
+            self.metrics.setText(f'{len(self.rows)} aircraft  ·  {positioned} located  ·  {rate:g}/s')
+            self.metrics.setToolTip(self.metrics.text() + f" · {status.get('messages', 0):,} messages" + extra + ' · Receiver only; excludes Flightradar24 API data.')
+            if pulse and pulse['mode'] == 'snapshot':
+                self.metrics.setText(f"{pulse['tracked']} aircraft · {pulse['positioned']} located · Snapshot")
+                self.metrics.setToolTip(pulse['summary'])
             feeder = status.get('feeder') or {}
             monitor = feeder.get('monitor') or {}
             mlat = (monitor.get('mlat_status') or monitor.get('mlat-status') or
@@ -2079,8 +2149,8 @@ class FlightRadarWindow(QMainWindow):
                     transmission = f'{int(sent)} aircraft in last report · {age // 60}m {age % 60}s ago'
             except (TypeError, ValueError, OverflowError):
                 pass
-            self.feed_status.setText(f"Flightradar24: {feeder.get('state', 'stopped')}  ·  Upload: {upload}  ·  {transmission}  ·  MLAT: {mlat}")
-            self.feed_status.setToolTip(self.feed_status.text())
+            self.feed_status.setText(f'Upload: {upload}  ·  {transmission}  ·  MLAT: {mlat}')
+            self.feed_status.setToolTip(f"Flightradar24: {feeder.get('state', 'stopped')} · " + self.feed_status.text())
             self._layout_top_status()
             if status.get('error') or feeder.get('error'):
                 self._status_notice(status.get('error') or feeder.get('error'))
@@ -2113,7 +2183,17 @@ class FlightRadarWindow(QMainWindow):
                      if row['icao'] == self.selected), {})
 
     def _update_positions(self):
-        self.conflicts = evaluate_conflicts(self.rows, enabled=self._display()['conflict_enabled'])
+        conflict_enabled = self._display()['conflict_enabled']
+        status = self.last_status or {}
+        supplied = status.get('conflict_assessment')
+        status_rows = status.get('aircraft')
+        if (status_rows is self.rows
+                and status.get('conflict_assessment_enabled') is conflict_enabled
+                and isinstance(supplied, dict)
+                and isinstance(supplied.get('alerts'), dict)):
+            self.conflicts = supplied
+        else:
+            self.conflicts = evaluate_conflicts(self.rows, enabled=conflict_enabled)
         rows=self.visible_rows()
         self.map.update_aircraft(rows, self.config, self.selected, self.conflicts)
         flarm = (self.last_status or {}).get('flarm') or {}
@@ -2199,11 +2279,16 @@ class FlightRadarWindow(QMainWindow):
                     position += ' + FR24 info'
                 metadata = row.get('planefinder')
                 metadata = metadata if isinstance(metadata, dict) else {}
+                role = firefighting_role(row)
+                role_spec = FIREFIGHTING_ROLES.get(role)
+                aircraft_type = str(metadata.get('type') or '—')
+                if role_spec:
+                    aircraft_type += ' · ' + role_spec['tag']
                 values = (
                     str(row.get('callsign') or '').strip() or '—',
                     '—' if row.get('_flarm') or str(icao).startswith('FR24:') else str(icao or ''),
                     str(metadata.get('registration') or '—'),
-                    str(metadata.get('type') or '—'),
+                    aircraft_type,
                     format_altitude(row.get('altitude'), units),
                     format_speed(row.get('groundspeed'), units),
                     format_track(row.get('track')),
@@ -2225,6 +2310,11 @@ class FlightRadarWindow(QMainWindow):
                     bg_brush = brush_red_bg if is_red else brush_yel_bg
                     fg_brush = brush_red_fg if is_red else brush_yel_fg
                     base_tip = conflict['summary'] + '\nEstimated from received data; not TCAS.'
+                elif role_spec:
+                    style_tag = 'role:' + role
+                    bg_brush = QBrush(QColor(role_spec['fill']))
+                    fg_brush = QBrush(QColor(role_spec['stroke']))
+                    base_tip = f"{role_spec['label']} · {role_spec['tag']}. {role_spec['description']}"
                 else:
                     style_tag = ''
                     bg_brush = fg_brush = brush_none
@@ -2235,12 +2325,15 @@ class FlightRadarWindow(QMainWindow):
                         item = QTableWidgetItem(text)
                         item.setData(user_role, icao)
                         item.setData(style_role, style_tag)
-                        if style_tag:
+                        if style_tag and (not style_tag.startswith('role:') or column == 3):
                             item.setBackground(bg_brush)
                             item.setForeground(fg_brush)
                         tip = ('Great-circle distance from your antenna position.' if result and column == 9 else
                                'Initial bearing from your antenna, in your chosen north reference (Display & units).' if result and column == 10 else
                                base_tip)
+                        if role_spec and column == 3:
+                            tip = (tip + '\n' if tip else '') + (
+                                f"{role_spec['label']} · {role_spec['tag']}. {role_spec['description']}")
                         if tip:
                             item.setToolTip(tip)
                         self.table.setItem(index, column, item)
@@ -2251,11 +2344,18 @@ class FlightRadarWindow(QMainWindow):
                         item.setData(user_role, icao)
                     if item.data(style_role) != style_tag:
                         item.setData(style_role, style_tag)
-                        item.setBackground(bg_brush)
-                        item.setForeground(fg_brush)
+                        if style_tag and (not style_tag.startswith('role:') or column == 3):
+                            item.setBackground(bg_brush)
+                            item.setForeground(fg_brush)
+                        else:
+                            item.setBackground(brush_none)
+                            item.setForeground(brush_none)
                     tip = ('Great-circle distance from your antenna position.' if result and column == 7 else
                            'Initial bearing from your antenna, in your chosen north reference (Display & units).' if result and column == 8 else
                            base_tip)
+                    if role_spec and column == 3:
+                        tip = (tip + '\n' if tip else '') + (
+                            f"{role_spec['label']} · {role_spec['tag']}. {role_spec['description']}")
                     if item.toolTip() != tip:
                         item.setToolTip(tip)
                 if icao == self.selected:
@@ -2545,6 +2645,8 @@ class FlightRadarWindow(QMainWindow):
         if self.updater:
             self.updater.timer.stop()
         self._closing = True
+        if self.pulse_dialog is not None:
+            self.pulse_dialog.close()
         self.timer.stop()
         self.activation_timer.stop()
         self.pages.pause_polling()
@@ -2607,8 +2709,10 @@ def apply_desktop_style(app):
         QPushButton { background: #21394f; border: 1px solid #45647a; border-radius: 6px; padding: 6px 12px; }
         QPushButton:hover { background: #2c506e; } QPushButton:pressed { background: #2f6db3; }
         QPushButton:disabled { color: #718293; background: #162635; }
-        QPushButton#primaryButton { background: #1d6f5f; border-color: #38c8ad; font-weight: 600; }
-        QPushButton#primaryButton:hover { background: #238a78; }
+        QPushButton#primaryButton { background: #70efd1; color: #092822; border-color: #70efd1; font-weight: 600; }
+        QPushButton#primaryButton:hover { background: #a1f7e2; color: #092822; }
+        QPushButton#primaryButton:disabled { background: #233d48; color: #b6cdda; border-color: #527688; }
+        QPushButton#primaryButton:focus { border: 3px solid #ffffff; }
         QPushButton:focus, QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus { border: 2px solid #79dbc8; }
         QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox, QPlainTextEdit { background: #0b141f; border: 1px solid #45647a; border-radius: 5px; padding: 5px; }
         QTabWidget::pane { border: 1px solid #30485d; border-radius: 6px; }

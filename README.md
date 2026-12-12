@@ -6,6 +6,10 @@ FlightRadar24 is an independent, open-source ADS-B and Mode S desktop applicatio
 
 The application uses **native Qt Widgets**. It opens in its own program window, with no Chrome, WebView or browser engine. Windows x64 is the tested target. Linux x86-64 support is in development; macOS is a future option.
 
+**1.0.0 source · Station pulse.** Press `Ctrl+Shift+H` in the desktop app or look above the browser map to check when reports last arrived. The five-second bars show the past minute. **Quiet input** means no accepted report for 30 seconds, not necessarily a fault. **Copy summary** omits aircraft IDs, station details, message content and credentials. [Status API and architecture](docs/STATION-PULSE.md)
+
+The installer below is an earlier public build. It does not include Station pulse.
+
 ## Download for Windows
 
 ### [Download FlightRadar24 0.21.1 — Windows x64 installer (.exe)](https://github.com/ufo8mycow14/FlightRadar24---Contributor-Windows-Linux-App/releases/download/v0.21.1/FlightRadar24-0.21.1-Windows-x64-Setup.exe)
@@ -86,7 +90,7 @@ Receiver filters affect display/export only. Hidden local traffic is still recei
 Use **64-bit Python 3.12**. The source UI, help, practice and supported network/serial inputs do not require a bundled USB decoder. USB/IQ decoding, official registration/upload and a complete offline installer require separately prepared native components; see [Building](BUILDING.md).
 
 ```powershell
-git clone https://github.com/ufo8mycow14/FlightRadar24.git
+git clone https://github.com/ufo8mycow14/FlightRadar24---Contributor-Windows-Linux-App.git FlightRadar24
 cd FlightRadar24
 py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt -r requirements-desktop.txt
@@ -117,7 +121,7 @@ The bundled worldwide layer contains 119,716 **historical October 2013** fixes. 
 
 ## Aircraft symbols, labels, hover and estimated conflicts
 
-Distinct vector silhouettes and sizes show the received aircraft category, including helicopters, light aircraft, larger aircraft, heavy aircraft and gliders. **View → Aircraft symbol guide** explains all symbols. Unknown categories use a directional marker; symbols are broad categories, not exact models, propulsion types or true scale. Hover details identify the symbol category.
+Open **Aircraft key** on the Windows or browser map for the 16 ADS-B category silhouettes, five ResponseWatchSA firefighting roles and flight-status colours. Hover over an aircraft for its category. Recognised firefighting callsigns carry a role tag. When the broadcast category is missing, the map uses the matching role pictogram or a directional marker.
 
 Open **View → Map labels & conflict display** for individual map-label fields: callsign, ICAO, altitude, ground speed, track, vertical rate, squawk, antenna distance and last-seen age. Choose **Custom** and tick only the fields you want, then **Save display settings**. Presets and hidden labels remain available. Hover over a plane or its label for more received information; click to open its full details.
 
@@ -184,7 +188,7 @@ The overlay refreshes only at its configured interval while enabled and the prog
 - **Support → Practice with dummy data**: editable examples, filter results and an alert preview without live side effects.
 - **Support → About**: running version, Kieran O'Rourke, licence and project information.
 - [User guide](docs/USER-GUIDE.md): same content as the application help.
-- [Report an issue](https://github.com/ufo8mycow14/FlightRadar24/issues): include version, platform, steps, expected behaviour and the observed error. Review attachments first; never post receiver keys, passwords, station coordinates or your whole profile.
+- [Report an issue](https://github.com/ufo8mycow14/FlightRadar24---Contributor-Windows-Linux-App/issues): include version, platform, steps, expected behaviour and the observed error. Review attachments first; never post receiver keys, passwords, station coordinates or your whole profile.
 - [Contributing](CONTRIBUTING.md): development and documentation changes.
 
 Support copies project/issue addresses for you to open separately; it never launches a browser automatically or submits a report.

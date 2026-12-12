@@ -14,10 +14,12 @@ _INPUT_LABELS = {
     "sbs-tcp": "SBS TCP receiver",
     "sbs-serial": "SBS serial receiver",
     "radarcape-http": "Radarcape HTTP snapshot",
-    "sbs-serial": "SBS serial receiver",
-    "radarcape-http": "Radarcape HTTP snapshot",
     "iq-file": "Recorded I/Q playback",
 }
+
+
+def input_label(receiver: str) -> str:
+    return _INPUT_LABELS.get(receiver, 'Receiver input')
 
 
 def status_for_input(receiver: str) -> dict:
@@ -26,7 +28,7 @@ def status_for_input(receiver: str) -> dict:
     A saved antenna location and a timestamped sample stream do not establish
     GPS fix, supply voltage, or access to receiver survey controls.
     """
-    label = _INPUT_LABELS.get(receiver, "Receiver input")
+    label = input_label(receiver)
     return {
         "input": label,
         "gps": {

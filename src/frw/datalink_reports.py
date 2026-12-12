@@ -177,7 +177,7 @@ def _summary_label(key: str) -> str:
         "altitude_hae_m": "altitude", "ground_track_deg": "ground track",
         "brake_pipe_pressure_psig": "brake pipe pressure",
         "hex_id": "beacon ID", "aircraft_24bit_address_hex": "aircraft ICAO address",
-        "hex_id": "beacon ID", "country_code": "country code",
+        "country_code": "country code",
         "battery_condition_text": "battery condition",
         "battery_charge_pct": "battery charge",
         "subject_category": "message subject",

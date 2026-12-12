@@ -18,6 +18,7 @@ from frw.planefinder import PlaneFinderService
 from frw.planefinder_registration import (
     REGISTRATION_URL,
     RegistrationError,
+    check_existing_code,
     create_share_code,
 )
 from frw.config import protect
@@ -65,6 +66,15 @@ class FakeReceiver:
 
 
 class PlaneFinderCodeCreationTests(unittest.TestCase):
+    def test_check_requires_the_original_code_and_never_registers_a_station(self):
+        for code, expected in [('station-123', True), ('another-station', False)]:
+            opener = FakeOpener(json.dumps({'success': True, 'payload': {'sharecode': code}}).encode())
+            self.assertEqual(check_existing_code('station-123', -34, 138, opener=opener), expected)
+            self.assertEqual(parse_qs(opener.request.data.decode()), {
+                'r': ['check'], 'sharecode': ['station-123'], 'lat': ['-34.000000'], 'lon': ['138.000000']})
+            self.assertEqual(opener.request.full_url, REGISTRATION_URL)
+        self.assertFalse(check_existing_code('station-123', -34, 138, opener=FakeOpener(b'{}')))
+
     def test_registration_posts_observed_form_to_fixed_https_endpoint(self):
         opener = FakeOpener(json.dumps({'success': True, 'payload': {'sharecode': 'station-123'}}).encode())
 

@@ -32,6 +32,61 @@ class ControllerTests(unittest.TestCase):
         self.receiver.log.close()
         self.temp.cleanup()
 
+    def test_status_keeps_measured_health_alongside_capabilities(self):
+        self.receiver.quality.reported_gain = 0
+        with patch.object(self.receiver.quality, 'snapshot', wraps=self.receiver.quality.snapshot) as sample:
+            result = self.controller.execute('/api/status')
+        self.assertEqual(result.status, 200)
+        health = result.data['receiver_health']
+        self.assertEqual(health['reported_gain'], 0)
+        self.assertEqual(health['gps']['state'], 'not_reported')
+        self.assertNotIn('signal_dbfs', health)
+        self.assertEqual(sample.call_count, 1)
+        self.assertEqual(result.data['reception']['state'], 'stopped')
+        self.assertNotIn('message_intervals', result.data)
+
+    def test_loopback_status_reports_real_synthetic_input_then_quiet(self):
+        self.receiver.state = 'receiving'
+        self.receiver.started = 1000
+        self.receiver.aircraft.ingest_sbs('MSG,1,,,ABC123,,,,,,SYNTH,,,,,,,,,,,', now=1030)
+        with ControlServer(('127.0.0.1', 0), self.receiver, ROOT/'src/frw/web') as server:
+            worker = threading.Thread(target=server.serve_forever, daemon=True)
+            worker.start()
+            try:
+                request = urllib.request.Request(server.url+'api/status', headers={'Authorization': 'Bearer '+server.token})
+                for now, expected in ((1031, 'recent'), (1061, 'quiet')):
+                    with patch('frw.aircraft.time.time', return_value=now), urllib.request.urlopen(request, timeout=3) as response:
+                        pulse = json.load(response)['reception']
+                    self.assertEqual(pulse['state'], expected)
+                    self.assertEqual(sum(value or 0 for value in pulse['counts']), 1)
+                    self.assertNotIn('SYNTH', pulse['summary'])
+            finally:
+                server.shutdown()
+                worker.join(3)
+
+    def test_loopback_rejects_invalid_json_before_dispatch(self):
+        with ControlServer(('127.0.0.1', 0), self.receiver, ROOT/'src/frw/web') as server:
+            worker = threading.Thread(target=server.serve_forever, daemon=True)
+            worker.start()
+            try:
+                headers = {'Authorization': 'Bearer '+server.token, 'Content-Type': 'application/json'}
+                with patch.object(server.controller, 'execute', wraps=server.controller.execute) as execute:
+                    for body in (b'{"value":NaN}', b'{"value":1e999}', b'{"value":1,"value":2}', b'[]', b'\xff'):
+                        with self.subTest(body=body):
+                            request = urllib.request.Request(server.url+'api/missing', data=body, headers=headers)
+                            with self.assertRaises(urllib.error.HTTPError) as caught:
+                                urllib.request.urlopen(request, timeout=3)
+                            with caught.exception as response:
+                                self.assertEqual(response.code, 400)
+                                self.assertIsInstance(json.load(response)['error'], str)
+                    execute.assert_not_called()
+                request = urllib.request.Request(server.url+'api/status', headers=headers)
+                with urllib.request.urlopen(request, timeout=3) as response:
+                    self.assertEqual(json.load(response)['state'], 'stopped')
+            finally:
+                server.shutdown()
+                worker.join(3)
+
     def test_native_settings_errors_and_live_mutation_guard(self):
         initial = self.settings.value.copy()
         invalid = self.controller.execute('/api/settings', 'POST', {'settings': {'gain': float('nan')}})

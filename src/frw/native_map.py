@@ -14,7 +14,7 @@ from PySide6.QtWidgets import QComboBox, QHBoxLayout, QLabel, QPushButton, QTool
 from . import __version__
 from .airport_paths import WIND_DEGREES, classify_live_flow, runways_for_wind, track_matches_filter
 from .native_details import NativeAircraftDetails
-from .aircraft_symbols import aircraft_symbol, symbol_radius
+from .aircraft_symbols import FIREFIGHTING_ROLES, aircraft_symbol, firefighting_role, symbol_radius
 from .native_symbols import draw_aircraft_symbol
 from .waypoints import directional_waypoint
 from .display import (DISPLAY_DEFAULT, aircraft_hover_html, destination_point, is_emergency,
@@ -69,9 +69,11 @@ def _map_button_icon(kind):
     return QIcon(pixmap)
 
 
-def _plane(painter, point, heading, selected=False, emergency=False, flash_on=False, conflict='', symbol='unknown', flow=''):
+def _plane(painter, point, heading, selected=False, emergency=False, flash_on=False,
+           conflict='', symbol='unknown', flow='', firefighting_role=None):
     draw_aircraft_symbol(painter, point, float(heading) if _number(heading) else 0,
-                         symbol, selected, emergency, flash_on, conflict, flow=flow)
+                         symbol, selected, emergency, flash_on, conflict, flow=flow,
+                         firefighting_role=firefighting_role)
 
 
 def _distance_bearing(origin, destination):
@@ -318,6 +320,8 @@ class _MapCanvas(QWidget):
             icao_str = str(row.get('icao', ''))
             chosen = icao_str == selected_icao
             flow = flows.get(icao_str, '')
+            role = firefighting_role(row)
+            level, flash_on = self._warning_style(row)
             trail = [point for point in row.get('trail', [])
                      if isinstance(point, (list, tuple)) and len(point) >= 2 and _position(point[0], point[1])]
             if trail:
@@ -330,14 +334,18 @@ class _MapCanvas(QWidget):
                     points.append(QPointF((x - cx) * world + half_w,
                                           (y - cy) * world + half_h))
                     reference = x
+                role_spec = FIREFIGHTING_ROLES.get(role)
                 trail_color = QColor(
+                    '#ff2d3f' if level == 'red' and flash_on else '#fff0f1' if level == 'red' else
+                    '#ffdf00' if level == 'yellow' and flash_on else '#fffde2' if level == 'yellow' else
                     '#ba7a04' if chosen else
+                    role_spec['fill'] if role_spec else
                     '#16a34a' if flow == 'arrival' else
                     '#1d4ed8' if flow == 'departure' else
                     '#64748b' if flow == 'ground' else
                     '#0f766e'
                 )
-                trail_pen = QPen(trail_color, 2.5 if chosen else 2.0, Qt.PenStyle.CustomDashLine,
+                trail_pen = QPen(trail_color, 3 if level else 2.5 if chosen else 2.0, Qt.PenStyle.CustomDashLine,
                                  Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
                 trail_pen.setDashPattern([1.2, 2.4])
                 painter.setPen(trail_pen)
@@ -356,15 +364,19 @@ class _MapCanvas(QWidget):
         prepared = []
         for row in ordered:
             p = self._screen(row['latitude'], row['longitude'])
-            symbol = aircraft_symbol(row)
+            category_symbol = aircraft_symbol(row)
+            role = firefighting_role(row)
+            role_spec = FIREFIGHTING_ROLES.get(role)
+            symbol = (role_spec['symbol'] if category_symbol == 'unknown' and role_spec
+                      else category_symbol)
             radius = symbol_radius(symbol)
             marker_bounds.append((p.x() - radius, p.y() - radius, p.x() + radius, p.y() + radius))
-            prepared.append((row, p, symbol, radius))
+            prepared.append((row, p, symbol, radius, role if role_spec else None))
         painter.setFont(QFont('Segoe UI', 9))
         fm = painter.fontMetrics()
         line_height = fm.height()
         view_rect = QRectF(self.rect()).adjusted(-40, -40, 40, 40)
-        for row, point, symbol, radius in prepared:
+        for row, point, symbol, radius, role in prepared:
             if not view_rect.contains(point):
                 continue
             chosen = row.get('icao') == selected_icao
@@ -373,7 +385,8 @@ class _MapCanvas(QWidget):
             icao_str = str(row.get('icao', ''))
             flow = flows.get(icao_str, '')
             self._marker_radii[icao_str] = radius
-            _plane(painter, point, row.get('track'), chosen, emergency, flash_on, level, symbol, flow=flow)
+            _plane(painter, point, row.get('track'), chosen, emergency, flash_on, level,
+                   symbol, flow=flow, firefighting_role=role)
             if level:
                 painter.setPen(QPen(QColor('#ff2d3f' if level == 'red' else '#d6ae00'), 3 if flash_on else 1.6))
                 painter.setBrush(Qt.BrushStyle.NoBrush)
@@ -384,6 +397,10 @@ class _MapCanvas(QWidget):
                 lines[0] += ' · Radarcape'
             elif lines and (row.get('source') == 'fr24-api' or row.get('fr24_position')):
                 lines[0] += ' · FR24'
+            if role:
+                if not lines:
+                    lines = [str(row.get('callsign') or row.get('icao') or '')[:32]]
+                lines.append(FIREFIGHTING_ROLES[role]['tag'])
             # Warning identity remains visible even with ordinary labels hidden.
             if level:
                 if not lines:
@@ -998,6 +1015,7 @@ class NativeMap(QWidget):
     mapStyleToggled = Signal(str)
     weatherToggled = Signal(bool)
     aircraftListToggled = Signal(bool)
+    aircraftKeyRequested = Signal()
 
     def __init__(self, parent=None, cache_dir=None):
         super().__init__(parent)
@@ -1035,19 +1053,24 @@ class NativeMap(QWidget):
         self.weather_button.setCheckable(True)
         self.list_button = QPushButton('LIST')
         self.list_button.setCheckable(True)
+        self.key_button = QPushButton('KEY')
+        self._control_buttons = []
         for button, label in ((self.zoom_in, 'Zoom in (+)'), (self.zoom_out, 'Zoom out (−)'),
                               (self.home_button, 'Centre on antenna (Home)'), (self.fit_button, 'Fit aircraft (0)'),
                               (self.map_style_button, 'Switch between Road and Aerial map layer'),
                               (self.waypoint_button, 'Show or hide aviation waypoints'),
                               (self.paths_button, 'Show or hide airport flight paths'),
                               (self.weather_button, 'Show or hide airport weather card'),
-                              (self.list_button, 'Show or hide aircraft list')):
+                              (self.list_button, 'Show or hide aircraft list'),
+                              (self.key_button, 'Open the aircraft and firefighting role key')):
             button.setAccessibleName(label)
             button.setToolTip(label)
             button.setFixedSize(44, 34)
-            if button in (self.map_style_button, self.waypoint_button, self.paths_button, self.weather_button, self.list_button):
+            if button in (self.map_style_button, self.waypoint_button, self.paths_button,
+                          self.weather_button, self.list_button, self.key_button):
                 button.setStyleSheet('QPushButton { font-size: 9pt; font-weight: 700; } QPushButton:checked { background: #1d6f5f; border-color: #79dbc8; color: #ffffff; }')
             column.addWidget(button)
+            self._control_buttons.append(button)
         self._controls = controls
         self.attribution = QLabel('© <a style="color: #9fd1ff" href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>', self.canvas)
         self.attribution.setObjectName('mapChip')
@@ -1061,6 +1084,7 @@ class NativeMap(QWidget):
         self.paths_button.clicked.connect(lambda checked: self.airportPathsToggled.emit(checked))
         self.weather_button.clicked.connect(lambda checked: self.weatherToggled.emit(checked))
         self.list_button.clicked.connect(lambda checked: self.aircraftListToggled.emit(checked))
+        self.key_button.clicked.connect(self.aircraftKeyRequested.emit)
         self.waypoint_info = QLabel(self.canvas)
         self.waypoint_info.setObjectName('mapChip')
         self.waypoint_info.setTextFormat(Qt.TextFormat.PlainText)
@@ -1156,6 +1180,14 @@ class NativeMap(QWidget):
                 widget.setFixedWidth(max(120, min(760, width - free_x - 20)))
                 widget.adjustSize()
                 widget.move(free_x + max(0, (free_width - widget.width()) // 2), top_cursor)
+        self._controls.adjustSize()
+        compact_controls = height < 420
+        self._controls.layout().setSpacing(1 if compact_controls else 4)
+        for button in self._control_buttons:
+            if compact_controls:
+                button.setFixedSize(36, 26)
+            else:
+                button.setFixedSize(44, 34)
         self._controls.adjustSize()
         usable_height = max(120, height - bottom_reserved)
         controls_y = max(92, usable_height // 2 - self._controls.height() // 2)
@@ -1384,19 +1416,35 @@ class _RadarCanvas(QWidget):
                     continue
                 chosen = row.get('icao') == self.selected
                 flow = classify_live_flow(row)
+                role = firefighting_role(row)
+                role_spec = FIREFIGHTING_ROLES.get(role)
                 trail = [point(item[0], item[1])[0] for item in row.get('trail', [])
                          if isinstance(item, (list, tuple)) and len(item) >= 2 and _position(item[0], item[1])]
                 if len(trail) > 1:
-                    tc = QColor('#f3ba51' if chosen else '#22c55e' if flow == 'arrival' else '#3b82f6' if flow == 'departure' else '#317967')
-                    tpen = QPen(tc, 2.2 if chosen else 1.5, Qt.PenStyle.CustomDashLine, Qt.PenCapStyle.RoundCap)
+                    alert = row.get('conflict', '')
+                    tc = QColor('#ff2d3f' if is_emergency(row) or alert == 'red' else
+                                '#ffdf00' if alert == 'yellow' else
+                                '#f3ba51' if chosen else
+                                role_spec['fill'] if role_spec else
+                                '#22c55e' if flow == 'arrival' else
+                                '#3b82f6' if flow == 'departure' else '#317967')
+                    tpen = QPen(tc, 3 if is_emergency(row) or alert else 2.2 if chosen else 1.5,
+                                Qt.PenStyle.CustomDashLine, Qt.PenCapStyle.RoundCap)
                     tpen.setDashPattern([1.2, 2.4])
                     painter.setPen(tpen)
                     painter.drawPolyline(QPolygonF(trail))
-                symbol = aircraft_symbol(row)
+                category_symbol = aircraft_symbol(row)
+                symbol = (role_spec['symbol'] if category_symbol == 'unknown' and role_spec
+                          else category_symbol)
                 self._marker_radii[str(row.get('icao', ''))] = symbol_radius(symbol)
-                _plane(painter, position, row.get('track'), chosen, symbol=symbol, flow=flow)
+                _plane(painter, position, row.get('track'), chosen, is_emergency(row),
+                       conflict=row.get('conflict', ''), symbol=symbol, flow=flow,
+                       firefighting_role=role if role_spec else None)
                 painter.setPen(QColor('#ffe0a1' if chosen else '#c8e3df'))
-                painter.drawText(position + QPointF(15, 4), str(row.get('callsign') or row.get('icao') or ''))
+                label = str(row.get('callsign') or row.get('icao') or '')
+                if role_spec:
+                    label += ' · ' + role_spec['tag']
+                painter.drawText(position + QPointF(15, 4), label)
                 self._markers.append((str(row.get('icao', '')), position))
             painter.setClipping(False)
             painter.setPen(Qt.PenStyle.NoPen)

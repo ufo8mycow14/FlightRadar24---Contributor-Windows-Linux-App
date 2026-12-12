@@ -1,6 +1,6 @@
 # FlightRadar24 user guide
 
-Version 0.22.0 · Kieran O'Rourke
+Version 1.0.0 · Kieran O'Rourke
 
 All example aircraft, coordinates and delivery addresses are dummy data. Practice never changes your live profile.
 
@@ -58,6 +58,14 @@ FlightRadar24 is an independent native desktop app for receiving nearby 1090 MHz
 4. Enter your own antenna coordinates and altitude if known, then Save receiver settings. The altitude field is in feet above mean sea level: metres × 3.28084.
 5. Select Start receiver. Watch accepted messages and the aircraft table in Airspace. A map marker appears only after a position has been decoded.
 6. Use Support → Practice with dummy data to explore without a receiver. Close the app normally to stop its receiver and feeder.
+
+### Check Station pulse
+
+Choose Station pulse in the toolbar or press Ctrl+Shift+H. The browser shows the same summary above the map. Each bar covers five seconds of accepted reports, oldest first. A short dash means zero reports; an empty bar predates this receiver session.
+
+Quiet input means 30 seconds have passed without an accepted report. Check local traffic and your connection before changing settings. Reconnecting, recorded playback and display-only snapshots are separate states. None confirms upload credit.
+
+Copy summary copies the source type, status, counts and age. It does not include identifiers, credentials, locations or message text. Performance opens more detailed receiver measurements.
 
 ### What to expect
 
@@ -259,7 +267,9 @@ Airspace brings the live map, aircraft table and ACARS messages together. Choose
 
 Shapes and sizes follow the received ADS-B emitter category: light, small, large, high-vortex, heavy, high-performance, helicopter/rotorcraft, glider, lighter-than-air, parachutist, ultralight, uncrewed and space/transatmospheric craft. Surface vehicles and ground obstacles have distinct symbols too.
 
-Open View → Aircraft symbol guide for the visual legend, or hover over a marker to see its category. Unknown, missing or reserved categories use a directional marker. A category is not an exact model, engine type or true-to-scale size. The receiver does not infer a helicopter from its callsign or speed.
+Open Aircraft key on the Windows or browser map to see each silhouette alongside its name. The Windows View → Aircraft symbol guide menu also opens the key. Hover over an aircraft to read its category.
+
+The key includes Air Observers, Helitak, Firebird, Firespotter and Birddog. Recognised firefighting callsigns carry a role tag on the map and in the aircraft list. When a role matches and the broadcast category is unknown, the marker uses the role's pictogram and the category still reads Unknown category. Other unknown categories use a directional marker. A role tag identifies a callsign convention. The current assignment and exact aircraft model can require other information.
 
 Silhouettes turn with received ground track. Balloons, parachutists and obstacles stay upright. Live aircraft and their dotted trailing lines are colour-coded by observed flow: emerald green for descending arrivals, royal blue for climbing departures, teal for en-route/level traffic, and slate on the ground. Selected aircraft stay amber; emergency and estimated-conflict colours and flashing apply to every silhouette with highest priority.
 

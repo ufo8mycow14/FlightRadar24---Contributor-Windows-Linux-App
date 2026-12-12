@@ -59,7 +59,7 @@ rm -rf "$dist" "$build"
 mkdir -p "$dist" "$build"
 
 "$python_bin" -m pip install -r "$root/requirements-build.txt" -r "$root/requirements.txt"
-"$python_bin" -m pip install 'PySide6-Essentials==6.11.3' 'shiboken6==6.11.3'
+"$python_bin" -m pip install -r "$root/requirements-desktop.txt"
 "$python_bin" -m PyInstaller "$root/src/launcher.py" --name FlightRadar24 --onedir --noconfirm \
   --distpath "$dist" --workpath "$build/pyinstaller" --specpath "$build" \
   --paths "$root/src" --collect-all pyModeS --hidden-import serial --noupx

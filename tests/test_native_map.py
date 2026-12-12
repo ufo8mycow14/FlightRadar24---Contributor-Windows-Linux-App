@@ -13,7 +13,7 @@ try:
     from PySide6.QtGui import QColor, QHelpEvent, QMouseEvent, QPixmap
     from PySide6.QtNetwork import QNetworkReply
     from PySide6.QtTest import QTest
-    from PySide6.QtWidgets import QApplication
+    from PySide6.QtWidgets import QApplication, QLabel
 except ImportError:
     QT_AVAILABLE = False
 else:
@@ -481,6 +481,43 @@ class NativeMapTests(unittest.TestCase):
         self.assertEqual(selected, ['ZERO'])
         radar.close()
         radar.deleteLater()
+
+    def test_firefighting_key_is_clickable_and_guide_explains_roles(self):
+        from frw.aircraft_symbols import FIREFIGHTING_ROLES, SYMBOLS
+        from frw.native_symbols import AircraftSymbolGuide
+
+        requested = []
+        self.map.aircraftKeyRequested.connect(lambda: requested.append(True))
+        self.map.key_button.click()
+        self.assertEqual(requested, [True])
+        self.assertEqual(self.map.key_button.accessibleName(),
+                         'Open the aircraft and firefighting role key')
+
+        guide = AircraftSymbolGuide()
+        labels = [label.text() for label in guide.findChildren(QLabel)]
+        for role, spec in FIREFIGHTING_ROLES.items():
+            self.assertTrue(any(spec['tag'] in text and spec['description'] in text for text in labels), role)
+        for label, _size in SYMBOLS.values():
+            self.assertTrue(any(text == label for text in labels), label)
+        guide.close()
+        guide.deleteLater()
+        self.app.processEvents()
+
+    def test_range_radar_uses_firefighting_role_when_broadcast_category_is_unknown(self):
+        from frw.aircraft_symbols import symbol_radius
+
+        radar = RangeRadar()
+        radar.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
+        radar.resize(500, 400)
+        radar.show()
+        radar.update_aircraft([dict(icao='HTK01', callsign='HTK01', latitude=0, longitude=.1,
+                                    track=0, firefighting_role='helitak')],
+                              dict(latitude=0, longitude=0))
+        self.app.processEvents()
+        self.assertEqual(radar.canvas._marker_radii['HTK01'], symbol_radius('helicopter'))
+        radar.close()
+        radar.deleteLater()
+        self.app.processEvents()
 
 
 if __name__ == '__main__':
