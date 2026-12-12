@@ -91,7 +91,7 @@
     <p id="acars-source-status" class="muted" role="status" aria-live="polite">Checking ACARS sources</p>
     <p id="acars-selection-status" class="muted" role="status" aria-live="polite"></p>
     <label class="sr-only" for="acars-filter">Search ACARS messages</label><input id="acars-filter" type="search" placeholder="Search message, aircraft or source" autocomplete="off">
-    <div id="acars-messages" class="acars-message-list" role="list" aria-label="Recent received ACARS messages"></div>
+    <div id="acars-messages" class="acars-message-list" role="list" aria-label="Recent received ACARS messages" hidden></div>
   </article>
 </section>
 <section id="page-receiver-views" class="page" hidden><div id="receiver-views"></div></section>
@@ -125,7 +125,7 @@
   <article class="card"><h2>Upload &amp; MLAT</h2><form id="sharing-form"><div id="sharing-fields"></div><p class="muted">The USB decoder sends a private timestamped Beast stream to the official feeder. MLAT requires accurate station coordinates, Flightradar24 approval and overlapping receiver coverage. When also sharing with Plane Finder or another network, Flightradar24 asks T-feed operators to turn off both FR24 MLAT options. <a href="https://support.fr24.com/support/solutions/articles/3000115339-how-to-disable-mlat-on-t-feeds-" target="_blank" rel="noreferrer">Flightradar24 guidance</a></p><button type="submit" class="primary">Save sharing settings</button></form></article></div>
   <article class="card"><h2>Register a receiver</h2><p>The official signup wizard runs locally below. Your answers are sent only when you submit them to the vendor’s wizard. Registration may contact Flightradar24 using your email and antenna location.</p><div class="actions"><button id="register" class="secondary">Start official registration</button><button id="cancel-register" class="secondary">Cancel registration</button></div><div id="signup-panel" hidden><pre id="signup-text" tabindex="0" aria-label="Official registration output"></pre><form id="signup-form"><label for="signup-answer">Answer the latest question above</label><div class="answer-row"><input id="signup-answer" autocomplete="off" spellcheck="false" maxlength="512"><button class="primary" type="submit">Send answer</button></div></form><p class="muted">For the receiver type, choose a Beast TCP input. The app manages its local address when reception starts.</p></div></article>
   </div>
-  <article class="card" id="planefinder-card" hidden>
+  <div class="card" id="planefinder-card" hidden>
     <h2>Share with Plane Finder</h2>
     <p>Create a receiver code using the Plane Finder client’s email-and-location setup. Selecting the button sends this email address and saved antenna coordinates over HTTPS. A website password is not required. Creating a code does not turn sharing on.</p>
     <p><a href="https://planefinder.net/account/receivers" target="_blank" rel="noreferrer">Open Plane Finder receiver account ↗</a></p>
@@ -169,9 +169,11 @@
     </form>
     <p id="planefinder-status" class="muted" role="status" aria-live="polite">Plane Finder is off.</p>
     <p id="planefinder-mlat-status" class="note" role="status" aria-live="polite">Plane Finder MLAT status is not available.</p>
-  </article>
+  </div>
   <article class="card"><h2>Official feeder status</h2><p>The values below come from the feeder’s own monitor file. A blank monitor does not establish upload success.</p><pre id="feeder-monitor" tabindex="0">The feeder is stopped.</pre></article>
-  <form id="shared-output" hidden><div class="intro"><h2 id="network-title"></h2><p id="network-guidance"></p></div><button class="primary" type="submit">Save shared feeder output</button></form>
+  <div id="shared-output-panel" hidden>
+    <form id="shared-output" aria-labelledby="network-title"><div class="intro"><h2 id="network-title"></h2><p id="network-guidance"></p></div><button class="primary" type="submit">Save shared feeder output</button></form>
+  </div>
   <div id="airframes-sharing" hidden></div>
 </section>
 <section id="page-ship-alerts" class="page" hidden>
@@ -225,11 +227,11 @@
 </dialog>
 <section id="page-logs" class="page" hidden>
   <div class="intro"><h2>See what the receiver is doing</h2><p>Decoder and official feeder messages are shown together. Sharing keys are redacted.</p></div>
-  <article class="card"><div class="panel-heading"><h2>Session log</h2><div class="actions"><label class="check"><input id="follow-log" type="checkbox" checked> Follow latest</label><button id="diagnostics" class="secondary">Download diagnostics</button></div></div><pre id="log-output" tabindex="0" aria-label="Receiver session log">Waiting for events…</pre><p class="muted">The diagnostic ZIP includes settings and status with sensitive fields removed. It excludes logs and registration answers. Nothing is submitted automatically.</p></article>
+  <article class="card"><div class="panel-heading"><h2>Session log</h2><div class="actions"><label class="check"><input id="follow-log" type="checkbox" checked> Follow latest</label><button id="diagnostics" class="secondary">Download diagnostics</button></div></div><pre id="log-output" tabindex="0" role="region" aria-label="Receiver session log">Waiting for events…</pre><p class="muted">The diagnostic ZIP includes settings and status with sensitive fields removed. It excludes logs and registration answers. Nothing is submitted automatically.</p></article>
 </section>
 <footer class="app-footer"><p>Independent Windows application · official feeder 1.0.57-1 · Pi image analysed: feeder 1.0.53-0</p><button id="quit-footer" class="secondary">Quit app</button></footer>
 <dialog id="workspace-manager" aria-labelledby="workspace-manager-title"><form method="dialog" class="workspace-manager-inner"><header class="panel-heading"><div><span class="eyebrow">LIVE WORKSPACE</span><h2 id="workspace-manager-title">Arrange your workspace</h2><p>Show the information you need, order widgets, and choose where each group appears.</p></div><button type="submit" class="secondary" aria-label="Close workspace settings">Done</button></header><p id="workspace-popup-status" class="workspace-layout-hint" role="status" aria-live="polite"></p><div id="workspace-widget-list" class="workspace-widget-list"></div></form></dialog></main></div>
-<aside id="aircraft-details" class="aircraft-details" role="dialog" aria-modal="false" aria-labelledby="detail-callsign" hidden>
+<div id="aircraft-details" class="aircraft-details" role="dialog" aria-modal="false" aria-labelledby="detail-callsign" hidden>
   <header class="details-header"><div><span class="eyebrow">AIRCRAFT DETAILS</span><h2 id="detail-callsign">Aircraft details</h2><p id="detail-subtitle"></p></div><nav class="details-actions" aria-label="Aircraft detail controls"><button id="details-customise" class="secondary" type="button">Customise</button><button id="details-detach" class="secondary" type="button" aria-label="Detach aircraft details to a separate window">Detach</button><button id="details-return" class="secondary" type="button" hidden>Return</button><button id="details-close" class="details-close" aria-label="Close aircraft details" title="Close aircraft details (Escape)">×</button></nav></header>
   <div id="detail-scroll" class="detail-scroll">
     <div class="detail-reception-row" data-layout-section="reception" data-layout-parent="primary"><span class="detail-layout-caption" data-layout-caption>Reception</span><span id="detail-reception" class="detail-reception">Receiving</span><span id="detail-last-seen"></span></div>
@@ -241,7 +243,7 @@
     <div id="detail-fields" data-layout-section="details" data-layout-parent="primary"><h3 class="detail-layout-caption" data-layout-caption>Aircraft information</h3></div>
     <p class="detail-footnote" data-layout-section="footnote" data-layout-parent="primary"><span class="detail-layout-caption" data-layout-caption>Notes</span><span>Radio measurements come from your receiver. Provider details are shown when available.</span></p>
   </div>
-</aside>
+</div>
 <dialog class="console-dialog" id="tool-dialog" aria-labelledby="tool-title">
   <h2 id="tool-title">Find a tool</h2>
   <input type="search" id="tool-query" placeholder="Try radar, AIS or sharing" aria-label="Search tools">

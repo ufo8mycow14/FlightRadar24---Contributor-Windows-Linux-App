@@ -25,6 +25,13 @@ for (const text of [
 ]) assert.ok(html.includes(text), `Expected feeder guidance: ${text}`);
 assert.ok(html.includes('flightaware.com/adsb/piaware/advanced_configuration'));
 assert.ok(html.includes('opensky-network.org/feed/debian'));
+assert.match(html, /<div [^>]*id="planefinder-card"[^>]*hidden>/);
+assert.match(html, /<div id="shared-output-panel" hidden>\s*<form id="shared-output" aria-labelledby="network-title">/);
+assert.match(html, /<div id="aircraft-details"[^>]*role="dialog"[^>]*aria-labelledby="detail-callsign"/);
+const workspace = fs.readFileSync('src/frw/web/console.js', 'utf8');
+for (const provider of ['FlightAware', 'OpenSky Network']) {
+  assert.ok(workspace.includes(`['${provider}','shared-output-panel']`));
+}
 
 const elements = new Map();
 const $ = id => {

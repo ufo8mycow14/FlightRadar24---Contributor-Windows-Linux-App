@@ -105,7 +105,7 @@ const FrwAcars = (() => {
 
   function createCard(message) {
     const doc = root.ownerDocument;
-    const article = doc.createElement('article');
+    const article = doc.createElement('div');
     article.className = 'acars-message';
     article.setAttribute('role', 'listitem');
     article.dataset.messageId = message.id;
@@ -321,6 +321,7 @@ const FrwAcars = (() => {
       if (card !== cursor) el.list.insertBefore(card, cursor);
       cursor = card.nextElementSibling;
     }
+    el.list.hidden = ordered.length === 0;
     renderStatus(el.status, visible.length, Number(latest.total) || 0, latest.sources?.length || 0);
     renderSourceStatus(el.sourceStatus, latest.sources);
   }
@@ -371,6 +372,7 @@ const FrwAcars = (() => {
     for (const card of items.values()) card.remove();
     items.clear();
     const el = nodes();
+    if (el?.list) el.list.hidden = true;
     if (el?.status) el.status.textContent = 'ACARS message display cleared.';
   }
 

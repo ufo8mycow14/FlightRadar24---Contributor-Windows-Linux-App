@@ -1235,7 +1235,8 @@ class NativeMap(QWidget):
         self.summary = QLabel('Local airspace · waiting for aircraft positions', self.canvas)
         self.summary.setObjectName('mapChip')
         self.summary.setWordWrap(False)
-        self.summary.setToolTip('Drag to pan · double-click or wheel to zoom · select an aircraft for details')
+        self._air_tooltip = 'Drag to pan · double-click or wheel to zoom · select an aircraft for details'
+        self.summary.setToolTip(self._air_tooltip)
         self.view_switch = QWidget(self.canvas)
         self.view_switch.setObjectName('airspaceView')
         self.view_switch.setAccessibleName('Map display')
@@ -1534,9 +1535,9 @@ class NativeMap(QWidget):
                 pairs = conflicts.get('pairs', 0)
                 self.summary.setText(self.summary.text() + (f' · {pairs} estimated conflict pairs' if pairs else '')
                                      + f" · {conflicts.get('unassessed', 0)} unassessed")
-        self.summary.setToolTip('Estimated conflicts compare all received aircraft, including traffic hidden by filters. '
-                               'Fresh position, pressure altitude, speed, track, vertical rate and airborne status are required. '
-                               'Unassessed includes ground, missing and stale data. This display is not TCAS or navigation guidance.')
+        self._air_tooltip = ('Estimated conflicts compare all received aircraft, including traffic hidden by filters. '
+                             'Fresh position, pressure altitude, speed, track, vertical rate and airborne status are required. '
+                             'Unassessed includes ground, missing and stale data. This display is not TCAS or navigation guidance.')
         self.home_button.setEnabled(station is not None)
         self._air_summary = self.summary.text()
         self._traffic_summary()
@@ -1562,6 +1563,10 @@ class NativeMap(QWidget):
         if self.canvas.sea_radar:
             parts.insert(0, 'N UP · Map centre')
             self.summary.setToolTip(SEA_DESCRIPTION)
+        elif mode == 'sea':
+            self.summary.setToolTip('Select an AIS position for vessel details. For monitoring only, not navigation.')
+        else:
+            self.summary.setToolTip(self._air_tooltip)
         self.summary.setText(' · '.join(parts))
         self.fit_button.setEnabled(bool((mode != 'sea' and (self.canvas.rows or self.canvas.flarm_tracks)) or
                                         (mode != 'air' and self.canvas.ships)))

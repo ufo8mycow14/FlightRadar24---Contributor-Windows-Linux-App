@@ -254,9 +254,9 @@ const OmniConsole = (() => {
     const accountStatus = document.querySelector('.airframes-notice');
     new MutationObserver(() => { notice.textContent = accountStatus.textContent; }).observe(accountStatus, {childList:true});
     const choose = tabs(byId('provider-tabs'), [['Flightradar24','fr24-sharing'], ['Plane Finder','planefinder-card'],
-      ['FlightAware','shared-output'], ['OpenSky Network','shared-output'], ['Airframes','airframes-sharing'], ['Marine','marine-dialog']], title => {
+      ['FlightAware','shared-output-panel'], ['OpenSky Network','shared-output-panel'], ['Airframes','airframes-sharing'], ['Marine','marine-dialog']], title => {
       if (title === 'Marine' && !saved) field('reload').click();
-      if (!output.hidden) {
+      if (!byId('shared-output-panel').hidden) {
         byId('network-title').textContent = title;
         byId('network-guidance').textContent = (title === 'FlightAware' ? 'Install PiAware separately and select receiver type “other”.' : 'Install the OpenSky feeder separately and select a Beast input.') + ' Both feeders use this same output.';
       }

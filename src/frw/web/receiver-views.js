@@ -433,12 +433,12 @@
           <p class="muted">Bird’s-eye view with selectable perspective. Points use fresh aircraft positions and transmitted altitude. Drag on the canvas to rotate the view.</p>
           <div class="receiver-view-controls"><label for="receiver-range">View range</label><select id="receiver-range"><option value="50">50 NM</option><option value="100">100 NM</option><option value="150" selected>150 NM</option><option value="250">250 NM</option><option value="500">500 NM</option></select><button type="button" class="secondary" data-projection>Switch to 2D</button></div>
           <canvas data-canvas="perspective" role="img" aria-label="Local receiver aircraft plotted by bearing, distance and transmitted altitude"></canvas>
-          <div class="receiver-view-text" aria-label="Aircraft in view"></div>
+          <div class="receiver-view-text" role="group" aria-label="Aircraft in view"></div>
         </section>
         <section data-panel="coverage" hidden>
           <p class="muted">Observed receiver coverage grouped by bearing, range and transmitted altitude during the last 24 hours. Height is shown vertically. It records observed aircraft and does not measure obstructions.</p>
           <canvas data-canvas="coverage" role="img" aria-label="Observed aircraft coverage by bearing, range and altitude"></canvas>
-          <div class="receiver-view-text" aria-label="Coverage observations"></div>
+          <div class="receiver-view-text" role="group" aria-label="Coverage observations"></div>
           <p data-coverage-note class="muted"></p>
         </section>
         <section data-panel="performance" hidden>
@@ -456,7 +456,7 @@
             <p data-dashboard-status class="muted" role="status" aria-live="polite"></p>
           </section>
           <canvas data-canvas="performance" role="img" aria-label="24-hour received aircraft and message history"></canvas>
-          <div class="receiver-view-text" aria-label="Recent receiver counts"></div>
+          <div class="receiver-view-text" role="group" aria-label="Recent receiver counts"></div>
           <p data-performance-note class="muted"></p>
         </section>
       </div>`;

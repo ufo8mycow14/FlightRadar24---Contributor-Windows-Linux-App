@@ -1,5 +1,10 @@
 # Changes
 
+## 2.2.1 — Accessible settings and map guidance · 12 December 2026
+
+- **fix(settings):** Give Plane Finder, FlightAware and OpenSky Network valid tab panels while keeping their existing settings and shared output form. Correct the aircraft details dialog, receiver summaries, session log and empty ACARS list for assistive technology.
+- **fix(map):** Switch the desktop map guidance immediately when leaving Marine Radar, including while updates are paused. Keep the ATC Radar, Marine Radar and Map 3D buttons in the same order.
+
 ## 2.2.0 — Marine Radar · 12 December 2026
 
 - **feat(map):** Put ATC Radar, Marine Radar and Map 3D side by side in the desktop and browser. Selecting Sea opens Marine Radar. Returning to Air or Air + sea restores the prior display.
