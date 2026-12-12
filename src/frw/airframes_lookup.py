@@ -30,7 +30,7 @@ MAX_LOCAL_CALLSIGN_AGE_SECONDS = 300
 MAX_PROVIDER_FLIGHT_AGE_SECONDS = 900
 FLIGHT_QUERY_LOOKBACK_SECONDS = 1800
 FLIGHT_RESPONSE_LIMIT = 1_000_000
-USER_AGENT = "FlightRadar24 Airframes API client"
+USER_AGENT = "OmniRadar Airframes API client"
 _ICAO_RE = re.compile(r"^[0-9A-F]{6}$")
 
 
@@ -310,7 +310,7 @@ class AirframesLookup:
             return self._flight_error("invalid_response", "Airframes returned a message without joined flight details.")
         aliases = {self._normalize_callsign(flight.get(name))
                    for name in ("flightIcao", "flightIata", "flight", "callsign")
-                   if isinstance(flight.get(name), str) and flight.get(name).strip()}
+                   if isinstance(flight.get(name), str) and flight[name].strip()}
         if requested_callsign not in aliases:
             return self._flight_error("identity_mismatch", "The received callsign does not match Airframes flight data.")
         reported_at = self._parse_timestamp(row.get("timestamp"))

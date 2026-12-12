@@ -1,4 +1,4 @@
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import os
 import tempfile
 import unittest
@@ -6,24 +6,47 @@ from types import SimpleNamespace
 from unittest.mock import patch, Mock
 
 from frw.platform_support import data_directory, is_linux_x64, rtl_sdr_udev_rules
-from frw.runtime import ConfigError, Feeder, decoder_executable, linux_decoder_argv
+from frw.runtime import Feeder, decoder_executable, linux_decoder_argv
 from frw.config import DEFAULT, ConfigError, validate
 
 
 class PlatformSupportTests(unittest.TestCase):
-    @unittest.skipIf(os.name == 'nt', 'POSIX path semantics require a Linux test host')
     def test_linux_xdg_profile_path(self):
+        class PosixFixture(PurePosixPath):
+            def is_dir(self):
+                return False
+
+            @classmethod
+            def home(cls):
+                return cls('/home/example')
+
+            def expanduser(self):
+                return self
+
+        path_type = PosixFixture if os.name == 'nt' else Path
         with patch('frw.platform_support.platform.system', return_value='Linux'), \
+             patch('frw.platform_support.Path', path_type), \
              patch.dict(os.environ, {'XDG_DATA_HOME': '/tmp/fr24-test-data'}):
-            self.assertEqual(data_directory(), Path('/tmp/fr24-test-data/FlightRadarWindows'))
+            self.assertEqual(data_directory(), path_type('/tmp/fr24-test-data/OmniRadar'))
+            os.environ['XDG_DATA_HOME'] = 'relative'
+            self.assertEqual(data_directory(), path_type.home() / '.local/share/OmniRadar')
 
     def test_windows_and_macos_profile_paths(self):
         with patch('frw.platform_support.platform.system', return_value='Windows'), \
              patch.dict(os.environ, {'LOCALAPPDATA': 'C:/Users/test/AppData/Local'}):
-            self.assertEqual(data_directory(), Path('C:/Users/test/AppData/Local/FlightRadarWindows'))
+            self.assertEqual(data_directory(), Path('C:/Users/test/AppData/Local/OmniRadar'))
         with patch('frw.platform_support.platform.system', return_value='Darwin'), \
              patch('frw.platform_support.Path.home', return_value=Path('/Users/test')):
-            self.assertEqual(data_directory(), Path('/Users/test/Library/Application Support/FlightRadarWindows'))
+            self.assertEqual(data_directory(), Path('/Users/test/Library/Application Support/OmniRadar'))
+
+    def test_existing_receiver_profile_is_never_moved(self):
+        with tempfile.TemporaryDirectory() as folder, patch('frw.platform_support.platform.system', return_value='Windows'), \
+                patch.dict(os.environ, {'LOCALAPPDATA': folder}):
+            existing = Path(folder) / 'FlightRadarWindows'
+            existing.mkdir()
+            self.assertEqual(data_directory(), existing)
+            self.assertEqual(data_directory('Practice'), Path(folder) / 'Practice')
+            self.assertFalse((Path(folder) / 'OmniRadar').exists())
 
     def test_linux_decoder_does_not_accept_windows_executable(self):
         with tempfile.TemporaryDirectory() as directory:

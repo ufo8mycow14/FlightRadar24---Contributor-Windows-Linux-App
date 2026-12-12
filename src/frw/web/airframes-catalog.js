@@ -47,6 +47,7 @@
     form.append(summary, fields, buttons);
     const result = el(doc, 'pre', '', 'airframes-catalog-result');
     result.tabIndex = 0;
+    result.setAttribute('role', 'region');
     result.setAttribute('aria-label', 'Airframes query response');
     result.setAttribute('aria-live', 'polite');
     page.append(status, form, result);

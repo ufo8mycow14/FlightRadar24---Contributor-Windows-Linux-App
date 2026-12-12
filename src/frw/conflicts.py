@@ -7,6 +7,22 @@ from __future__ import annotations
 import math
 import re
 import time
+from typing import TypedDict
+
+
+class ConflictPartner(TypedDict):
+    icao: str
+    callsign: str
+    level: str
+    seconds: float
+    horizontal_nm: float
+    vertical_ft: float
+
+
+class ConflictAlert(TypedDict):
+    level: str
+    partners: list[ConflictPartner]
+    summary: str
 
 _EARTH_NM = 3440.065
 _KNOTS_TO_NMPS = 1.0 / 3600.0
@@ -183,13 +199,13 @@ def _candidate_pairs(planes):
     NM. A 42 NM cubic cell and its 26 neighbours therefore cannot omit a
     qualifying pair (Euclidean chord distance is no greater than arc length).
     """
-    buckets = {}
+    buckets: dict[tuple[int, int, int], list[int]] = {}
     points = [_xyz_nm(plane) for plane in planes]
     max_sq = _MAX_SEARCH_NM * _MAX_SEARCH_NM
     cells = [(math.floor(p[0] / _CELL_NM), math.floor(p[1] / _CELL_NM), math.floor(p[2] / _CELL_NM)) for p in points]
     for index, cell in enumerate(cells):
         buckets.setdefault(cell, []).append(index)
-    for index, (cell, point) in enumerate(zip(cells, points)):
+    for index, (cell, point) in enumerate(zip(cells, points, strict=True)):
         cx, cy, cz = cell
         px, py, pz = point
         for dx in (-1, 0, 1):
@@ -289,7 +305,7 @@ def evaluate_conflicts(rows, now=None, enabled=True):
         result['assessed'] = 0 if not math.isfinite(now) else result['assessed']
         return result
 
-    alerts = {}
+    alerts: dict[str, ConflictAlert] = {}
     pair_count = 0
     for first_index, second_index in _candidate_pairs(prepared):
         first, second = prepared[first_index], prepared[second_index]

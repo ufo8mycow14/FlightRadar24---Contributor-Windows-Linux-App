@@ -31,7 +31,7 @@ def _schema_source(allowlist, override):
         request = urllib.request.Request(
             allowlist["source"],
             headers={"Accept": "application/yaml, text/yaml, */*",
-                     "User-Agent": "FlightRadar24-Airframes-catalog-generator"},
+                     "User-Agent": "OmniRadar-Airframes-catalog-generator"},
         )
         with urllib.request.urlopen(request, timeout=30) as response:
             if response.geturl() != allowlist["source"]:

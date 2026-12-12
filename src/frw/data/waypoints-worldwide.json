@@ -10,7 +10,7 @@
   "upstream_sha256": "0be045e8acdcb2cf0656084063d58768976da4cd02902542e1bdb1fe44c23b95",
   "source_records": 119720,
   "excluded_malformed_records": 4,
-  "modification": "Worldwide fix records converted to JSON; malformed identifiers or coordinates omitted by FlightRadar24 contributors, 2026-11-26.",
+  "modification": "Worldwide fix records converted to JSON; malformed identifiers or coordinates omitted by OmniRadar contributors, 2026-11-26.",
   "points": [
     ["0000E", 0.0, 0.0],
     ["0010N", 0.0, -10.0],

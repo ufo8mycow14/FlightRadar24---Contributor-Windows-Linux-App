@@ -4,7 +4,7 @@ from __future__ import annotations
 import ctypes
 import hashlib
 import os
-import platform
+import sys
 from ctypes import wintypes
 from pathlib import Path
 
@@ -39,7 +39,7 @@ class _SECURITY_ATTRIBUTES(ctypes.Structure):
 
 
 def _win_api():
-    if os.name != 'nt':
+    if sys.platform != 'win32':
         raise OSError('Profile instance coordination is available on Windows only.')
     kernel = ctypes.WinDLL('kernel32', use_last_error=True)
     advapi = ctypes.WinDLL('advapi32', use_last_error=True)
@@ -78,6 +78,8 @@ def _win_api():
 
 
 def _current_user_sid(kernel, advapi):
+    if sys.platform != 'win32':
+        raise OSError('User security identifiers require Windows.')
     token = wintypes.HANDLE()
     if not advapi.OpenProcessToken(kernel.GetCurrentProcess(), TOKEN_QUERY, ctypes.byref(token)):
         raise ctypes.WinError(ctypes.get_last_error())
@@ -117,9 +119,10 @@ class ProfileInstance:
 
     def __init__(self, directory: str | os.PathLike[str]):
         self.directory = Path(directory).expanduser().resolve(strict=False)
-        if os.name != 'nt':
-            if platform.system() != 'Linux':
-                raise OSError('Profile instance coordination is currently supported on Windows and Linux.')
+        self._acquired = False
+        self.abandoned = False
+        self._closed = False
+        if sys.platform != 'win32':
             self._init_posix()
             return
         self._kernel, self._advapi = _win_api()
@@ -132,12 +135,11 @@ class ProfileInstance:
         self._mutex = None
         self._event = None
         self._owner_thread = None
-        self._acquired = False
-        self.abandoned = False
-        self._closed = False
         self._create_objects()
 
     def _init_posix(self):
+        if sys.platform != 'linux':
+            raise OSError('Profile instance coordination is currently supported on Windows and Linux.')
         import socket
         import tempfile
         uid = os.getuid()
@@ -167,11 +169,10 @@ class ProfileInstance:
         self._posix_lock = None
         self._posix_socket = None
         self._posix_socket_type = socket
-        self._acquired = False
-        self._closed = False
-        self.abandoned = False
 
     def _acquire_posix(self):
+        if sys.platform != 'linux':
+            raise OSError('The POSIX profile lock requires Linux.')
         import fcntl
         if self._closed: raise RuntimeError('Profile instance handle is closed.')
         if self._acquired: return True
@@ -198,6 +199,8 @@ class ProfileInstance:
         return True
 
     def _create_handle(self, name: str, event: bool):
+        if sys.platform != 'win32':
+            raise OSError('Named profile handles require Windows.')
         descriptor = ctypes.c_void_p()
         revision = wintypes.DWORD()
         sddl = f'D:P(A;;GA;;;{self._sid})(A;;GA;;;SY)S:(ML;;NW;;;LW)'
@@ -217,6 +220,8 @@ class ProfileInstance:
             self._kernel.LocalFree(descriptor)
 
     def _create_objects(self):
+        if sys.platform != 'win32':
+            raise OSError('Named profile handles require Windows.')
         try:
             self._mutex = self._create_handle(self._mutex_name, event=False)
             self._event = self._create_handle(self._event_name, event=True)
@@ -225,7 +230,7 @@ class ProfileInstance:
             raise
 
     def acquire(self) -> bool:
-        if os.name != 'nt': return self._acquire_posix()
+        if sys.platform != 'win32': return self._acquire_posix()
         if self._closed:
             raise RuntimeError('Profile instance handle is closed.')
         if self._acquired:
@@ -244,7 +249,7 @@ class ProfileInstance:
 
     def request_activation(self) -> bool:
         """Signal the profile's auto-reset event; return False if no handle exists."""
-        if os.name != 'nt':
+        if sys.platform != 'win32':
             sock = self._posix_socket_type.socket(self._posix_socket_type.AF_UNIX,
                                                    self._posix_socket_type.SOCK_DGRAM)
             try:
@@ -264,7 +269,7 @@ class ProfileInstance:
 
     def activation_requested(self) -> bool:
         """Consume one pending activation request without waiting."""
-        if os.name != 'nt':
+        if sys.platform != 'win32':
             if not self._posix_socket: return False
             try: return self._posix_socket.recv(64) == b'activate'
             except BlockingIOError: return False
@@ -280,6 +285,8 @@ class ProfileInstance:
         raise OSError(f'Unexpected Windows event wait result: 0x{result:08X}')
 
     def _close_handles(self):
+        if sys.platform != 'win32':
+            return
         for attribute in ('_event', '_mutex'):
             handle = getattr(self, attribute, None)
             if handle:
@@ -287,7 +294,7 @@ class ProfileInstance:
                 setattr(self, attribute, None)
 
     def close(self):
-        if os.name != 'nt':
+        if sys.platform != 'win32':
             if self._closed: return
             if self._posix_socket:
                 self._posix_socket.close(); self._posix_socket = None
@@ -314,7 +321,7 @@ class ProfileInstance:
     def __enter__(self):
         if not self.acquire():
             self.close()
-            raise RuntimeError('Another FlightRadar24 instance owns this profile.')
+            raise RuntimeError('Another OmniRadar instance owns this profile.')
         return self
 
     def __exit__(self, exc_type, exc, tb):

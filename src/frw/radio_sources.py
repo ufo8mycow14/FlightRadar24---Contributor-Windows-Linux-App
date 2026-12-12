@@ -8,7 +8,8 @@ ICAO address or a unique, exact callsign match.
 from __future__ import annotations
 
 from collections import OrderedDict, deque
-from contextlib import closing
+from collections.abc import Callable, Iterable
+from typing import Any
 import copy
 import ipaddress
 import json
@@ -59,6 +60,7 @@ class RadioSourceError(ValueError):
 
 
 def _device_keys(value):
+    values: Iterable[object]
     if isinstance(value, dict):
         values = (value.get("index"), value.get("serial"), value.get("key"))
     elif isinstance(value, (list, tuple, set, frozenset)):
@@ -165,7 +167,7 @@ def validate_profile(value):
         raise RadioSourceError("A radio source profile must be an object.")
     allowed = {"id", "name", "protocol", "source", "decoder_id", "device_index", "device_key",
                "host", "port", "station_id", "enabled", "share", "frequency_hz",
-               "sample_rate", "gain", "channels", "serial_port", "baud_rate"}
+               "sample_rate", "gain", "channels", "serial_port", "baud_rate", "ais_gps"}
     if set(value) - allowed:
         raise RadioSourceError("A radio source profile contains an unknown setting.")
     profile_id = value.get("id") or uuid.uuid4().hex
@@ -199,13 +201,16 @@ def validate_profile(value):
                                    or not _DEVICE_KEY.fullmatch(device_key)):
         raise RadioSourceError("Choose a stable RTL device key from the current USB inventory.")
     serial_port = value.get("serial_port", "")
-    baud_rate = value.get("baud_rate", 115200)
+    ais_serial = source == 'serial' and protocol == 'ais'
+    if type(value.get('ais_gps', False)) is not bool or (value.get('ais_gps') and not ais_serial):
+        raise RadioSourceError('Optional GPS fixes require a serial AIS input.')
+    baud_rate = value.get("baud_rate", 38400 if ais_serial else 115200)
     if source == "serial":
         if (not isinstance(serial_port, str) or not serial_port.strip()
                 or len(serial_port) > 240 or "\0" in serial_port
                 or any(ord(char) < 32 for char in serial_port)):
             raise RadioSourceError("Enter a valid serial port such as COM3 or /dev/ttyUSB0.")
-        linux_device = re.fullmatch(r"/dev/tty[A-Za-z0-9_.-]{1,80}", serial_port)
+        linux_device = re.fullmatch(r"/dev/(?:tty|cu\.)[A-Za-z0-9_.-]{1,80}", serial_port)
         linux_stable_link = re.fullmatch(
             r"/dev/serial/by-(?:id|path)/[A-Za-z0-9_.:+-]{1,200}", serial_port)
         if not (re.fullmatch(r"(?i)COM[1-9][0-9]{0,2}", serial_port.strip())
@@ -259,6 +264,7 @@ def validate_profile(value):
             "host": host, "port": port, "station_id": station_id.strip(),
             "serial_port": serial_port.strip() if source == "serial" else "",
             "baud_rate": baud_rate if source == "serial" else 115200,
+            **({'ais_gps': True} if value.get('ais_gps') else {}),
             "enabled": value.get("enabled", False), "share": value.get("share", False),
             "frequency_hz": frequency_hz, "sample_rate": sample_rate,
             "gain": gain, "channels": list(channels)}
@@ -325,9 +331,11 @@ def normalize_record(protocol, payload, *, profile_id, station_id, now=None):
             limits = {"latitude": (-90, 90), "longitude": (-180, 180),
                       "altitude_ft": (-2000, 100000), "speed": (0, 10000),
                       "track": (0, 360), "frequency": (0, 1_000_000)}
+            if value is None or isinstance(value, bool):
+                continue
             try:
                 numeric = float(value)
-            except (TypeError, ValueError):
+            except (TypeError, ValueError, OverflowError):
                 continue
             low, high = limits[target]
             if _number(numeric, low, high):
@@ -385,7 +393,7 @@ class RadioSources:
                  reserved_devices=None, device_inventory=None, device_key_supported=None,
                  decoder_catalog=None, decoder_resolver=None, socket_factory=None,
                  popen_factory=None, message_normalizer=None, ais_receiver=None,
-                 serial_factory=None):
+                 serial_factory=None, marine_output=None):
         self.path = Path(directory) / "radio-sources.sqlite3"
         self.share = share
         self.sharing_enabled = sharing_enabled or (lambda: False)
@@ -393,7 +401,7 @@ class RadioSources:
         self.reserved_devices = reserved_devices or (lambda: ())
         self.device_inventory = device_inventory or (lambda: ())
         self.device_key_supported = device_key_supported or self._default_device_key_support
-        self.decoder_catalog = decoder_catalog or (lambda: [])
+        self.decoder_catalog: Callable[[], list[dict[str, Any]]] = decoder_catalog or (lambda: [])
         self.decoder_resolver = decoder_resolver
         if message_normalizer is None:
             try:
@@ -409,6 +417,8 @@ class RadioSources:
             except ImportError:
                 pass
         self.ais_receiver = ais_receiver
+        self.marine_output = marine_output
+        self.gps_fixes: dict[str, dict[str, Any]] = {}
         self.socket_factory = socket_factory or socket.socket
         self.serial_factory = serial_factory or self._open_serial
         self.popen_factory = popen_factory or subprocess.Popen
@@ -416,8 +426,8 @@ class RadioSources:
         self._lifecycle_lock = threading.RLock()
         self._profiles = {}
         self._workers = {}
-        self._events = deque(maxlen=MAX_MESSAGES)
-        self._marine_events = deque(maxlen=MAX_MESSAGES)
+        self._events: deque[dict[str, Any]] = deque(maxlen=MAX_MESSAGES)
+        self._marine_events: deque[dict[str, Any]] = deque(maxlen=MAX_MESSAGES)
         self._identities = OrderedDict()
         self._selection_revision = 0
         self._initialize()
@@ -568,12 +578,12 @@ class RadioSources:
                 1 for item in rows
                 if isinstance(item, dict) and item.get("device_key") == selected_key) != 1:
             raise RadioSourceError(f"{profile['name']} stable USB device key is duplicated in the current inventory.")
-        serial_valid = isinstance(serial, str) and re.fullmatch(r"[A-Za-z0-9_.:-]{1,96}", serial)
-        serial_unique = bool(serial_valid and sum(
+        serial_key = serial.casefold() if isinstance(serial, str) and re.fullmatch(r"[A-Za-z0-9_.:-]{1,96}", serial) else ''
+        serial_unique = bool(serial_key and sum(
             1 for item in rows if isinstance(item, dict)
             and isinstance(item.get("serial"), str)
-            and item.get("serial").casefold() == serial.casefold()) == 1)
-        if not selected_key and not serial_valid:
+            and item["serial"].casefold() == serial_key) == 1)
+        if not selected_key and not serial_key:
             raise RadioSourceError(f"{profile['name']} needs a receiver with a stable USB serial number or device key.")
         if not selected_key and not serial_unique:
             raise RadioSourceError(f"{profile['name']} USB serial is ambiguous in the current device inventory.")
@@ -600,7 +610,7 @@ class RadioSources:
             catalog = self.decoder_catalog() or []
             catalog_by_id = {(row.get("decoder_id", row.get("id")), row.get("protocol")): row
                              for row in catalog if isinstance(row, dict)}
-            claimed_profile_keys = set()
+            claimed_profile_keys: set[str] = set()
             managed = [profile for profile in profiles if profile["source"] == "decoder"]
             inventory = self.device_inventory() or [] if managed else []
             stable_supported = self.device_key_supported() if any(
@@ -657,6 +667,7 @@ class RadioSources:
             self._workers = remaining
             if workers and not remaining:
                 self._identities.clear()
+                self.gps_fixes.clear()
                 self._selection_revision += 1
         if remaining:
             raise RadioSourceError("One or more radio source workers are still shutting down; receiver claims remain reserved.")
@@ -679,6 +690,23 @@ class RadioSources:
     def marine_snapshot(self):
         with self._lock:
             return [copy.deepcopy(value) for value in self._marine_events]
+
+    def shipping(self):
+        now = time.time()
+        with self._lock:
+            profiles = [row for row in self.snapshot(include_messages=False)['profiles'] if row['protocol'] == 'ais']
+            active = {row['id'] for row in profiles if row['connected']}
+            rows = self.ais_receiver.tracks(now) if self.ais_receiver else []
+            for row in rows:
+                if row.get('position_source', row['source_id']) not in active:
+                    row['position_current'] = False
+                    for key in ('latitude', 'longitude', 'speed_over_ground_knots', 'course_over_ground_deg', 'heading_deg'):
+                        row.pop(key, None)
+            messages = [event for event in reversed(self._marine_events) if event.get('data_source') == 'AIS']
+            fixes = [dict(fix) for key, fix in self.gps_fixes.items()
+                     if key in active and 0 <= now - fix['received_at'] < 60]
+            return {'profiles': profiles, 'tracks': rows, 'messages': copy.deepcopy(messages),
+                    'fixes': fixes, 'received_at': now, 'active': len(active)}
 
     @staticmethod
     def _profile_status(profile):
@@ -783,7 +811,17 @@ class RadioSources:
                     return False
                 self._marine_events.extend(copy.deepcopy(rows))
                 self._selection_revision += 1
-            self._share_event(profile, None, timestamp, payload_override=payload)
+            if not any(row.get('own_vessel') for row in rows):
+                clean = {key:payload[key] for key in ('class','device','nmea','rxuxtime') if key in payload}
+                if 'body' in payload:
+                    clean = {'mode':'ais', 'body':{key:payload['body'][key] for key in ('type','mmsi','msg_type','nmea')}}
+                sentences = [clean.get('nmea')] if isinstance(clean.get('nmea'), str) else clean.get('nmea')
+                if 'body' in clean:
+                    sentences = clean['body']['nmea']
+                if isinstance(sentences, str):
+                    sentences = [sentences]
+                if sentences and all(isinstance(line, str) and line.startswith('!AIVDM') for line in sentences):
+                    self._share_event(profile, None, timestamp, payload_override=clean)
             return True
         if protocol == "sonde":
             try:
@@ -1009,7 +1047,7 @@ class _ProfileWorker:
         if (not isinstance(argv, (list, tuple)) or not argv
                 or not all(isinstance(part, str) and part and "\\0" not in part for part in argv)):
             raise RadioSourceError("The decoder catalogue returned an invalid launch command.")
-        options = {"stdin": subprocess.DEVNULL, "stdout": subprocess.PIPE,
+        options: dict[str, Any] = {"stdin": subprocess.DEVNULL, "stdout": subprocess.PIPE,
                    "stderr": subprocess.DEVNULL, "shell": False}
         try:
             from .radio_decoders import decoder_environment, resolve_decoder
@@ -1179,6 +1217,8 @@ class _ProfileWorker:
             listener.close()
 
     def _set_connection(self, connection, *, state="receiving"):
+        if state == 'receiving' and self.profile['protocol'] == 'ais':
+            self._reset_ais()
         with self.lock:
             self.connections.append(connection)
             self.state = state
@@ -1218,6 +1258,12 @@ class _ProfileWorker:
                 continue
             self._consume_line(content)
 
+    def _reset_ais(self):
+        with self.owner._lock:
+            self.owner.gps_fixes.pop(self.profile['id'], None)
+            if self.owner.ais_receiver and hasattr(self.owner.ais_receiver, 'reset_source'):
+                self.owner.ais_receiver.reset_source(self.profile['id'])
+
     def _reset_stream_framing(self):
         # Reopening the same port may connect a different receiver.
         self._stream_id = object()
@@ -1233,9 +1279,14 @@ class _ProfileWorker:
             if vessel is not None:
                 self.owner._marine_events.append(copy.deepcopy(vessel))
                 self.owner._selection_revision += 1
-        for sentence in sentences:
-            self.owner._share_event(self.profile, None, stamp,
-                                    payload_override={"sentence": sentence})
+        if (self.owner.marine_output and vessel and not vessel.get('own_vessel') and
+                self.profile['source'] == 'serial' and all(item.startswith('!AIVDM,') for item in sentences)):
+            self.owner.marine_output(self.profile['id'], sentences)
+        if vessel and not vessel.get('own_vessel'):
+            for sentence in sentences:
+                if sentence.startswith('!AIVDM,'):
+                    self.owner._share_event(self.profile, None, stamp,
+                                            payload_override={"sentence": sentence})
         return True
 
     def _consume_line(self, line, *, sender=None):
@@ -1249,8 +1300,15 @@ class _ProfileWorker:
             self._rejected()
             return
         try:
-            text = line.decode("utf-8").strip()
-            if self.profile["protocol"] == "ais" and self.owner.ais_receiver and text.startswith("!"):
+            text = line.decode("utf-8")
+            if self.profile.get('ais_gps') and text.startswith('$GP'):
+                from .ais_reports import gps_fix
+                fix = gps_fix(text)
+                accepted = fix is not None
+                if fix:
+                    with self.owner._lock:
+                        self.owner.gps_fixes[self.profile['id']] = {**fix, 'received_at': time.time()}
+            elif self.profile["protocol"] == "ais" and self.owner.ais_receiver and text.startswith("!"):
                 accepted = self._accept_nmea(text, sender)
             else:
                 payload = json.loads(text)

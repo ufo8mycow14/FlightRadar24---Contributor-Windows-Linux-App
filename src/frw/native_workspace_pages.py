@@ -3,11 +3,12 @@ from __future__ import annotations
 
 import json
 import re
+from typing import Any
 
 from PySide6.QtCore import QTimer, Qt
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (
-    QDockWidget, QHBoxLayout, QLabel, QPushButton, QTabWidget, QVBoxLayout,
+    QDockWidget, QLabel, QPushButton, QTabWidget, QVBoxLayout,
     QWidget,
 )
 
@@ -30,8 +31,8 @@ class NativeWorkspacePages:
         self.tabs = tabs
         self.settings = settings
         self.key = key
-        self._entries = {}
-        self._by_page = {}
+        self._entries: dict[str, dict[str, Any]] = {}
+        self._by_page: dict[QWidget | None, dict[str, Any]] = {}
         self._syncing = False
 
         self.toggle_button = QPushButton("Detach panel")

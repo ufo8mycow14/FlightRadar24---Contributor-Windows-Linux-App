@@ -216,5 +216,10 @@
     return {isPopup, panelId: isPopup ? panelId : '', open, returnToWorkspace, publishSelection,
       isDetached: id => detachedIds.has(id)};
   }
-  window.WorkspaceWindows = {init, open, publishSelection, returnToWorkspace};
+  function sendTo(id, data) {
+    const target = openPopups.get(id)?.win;
+    if (target && !target.closed) target.postMessage(data, location.origin);
+  }
+  const owns = source => [...openPopups.values()].some(entry => entry.win === source && !source.closed);
+  window.WorkspaceWindows = {init, open, publishSelection, returnToWorkspace, sendTo, owns};
 })();

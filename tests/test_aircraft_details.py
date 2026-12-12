@@ -264,6 +264,14 @@ class AircraftDetailTests(unittest.TestCase):
         self.assertNotEqual(fresh['field_sources']['altitude_baro'],'changed')
         self.assertNotIn([1,2,3],fresh['trail'])
 
+    def test_detail_expires_requested_row_without_scanning_the_fleet(self):
+        self.aircraft.frame(position(35000), EPOCH)
+        with patch.object(self.aircraft, 'prune', side_effect=AssertionError('Full scan')):
+            self.assertNotIn('altitude_baro', self.row(EPOCH + 61))
+            self.assertEqual(self.row(EPOCH + 601)['history'], [])
+            self.assertIsNone(self.row(EPOCH + 3600))
+            self.assertNotIn(ICAO, self.aircraft.rows)
+
     def test_sbs_keeps_unspecified_sources_and_legacy_values(self):
         fields=['MSG','4','1','1',ICAO,'1','','','','','TEST123','12000','210','45','','','512','1200','','','','0']
         self.aircraft.ingest_sbs(','.join(fields),EPOCH)

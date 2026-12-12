@@ -56,7 +56,7 @@ def main():
                 'upstream_url': URL, 'upstream_commit': COMMIT,
                 'upstream_sha256': source_sha256, 'source_records': source_records,
                 'excluded_malformed_records': excluded_records,
-                'modification': 'Worldwide fix records converted to JSON; malformed identifiers or coordinates omitted by FlightRadar24 contributors, 2026-11-26.',
+                'modification': 'Worldwide fix records converted to JSON; malformed identifiers or coordinates omitted by OmniRadar contributors, 2026-11-26.',
                 'points': sorted(points)}
     # One waypoint per line keeps the data easy to inspect and modify.
     encoded = json.dumps({k: v for k, v in document.items() if k != 'points'}, indent=2, ensure_ascii=False)

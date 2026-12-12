@@ -23,7 +23,8 @@ const sample = {
 };
 let online = true;
 const context = vm.createContext({
-  $: select, document: {createElementNS: element}, page: 'overview', stopped: false, status: null,
+  $: select, document: {createElementNS: element}, page: 'overview', stopped: false, status: null, config: {},
+  renderAircraft() { select('aircraft-body').replaceChildren(); },
   planefinderRevision: 0, statusPollError: null, setTimeout() {}, showNotice() {},
   AircraftDetails: {connectionError() {}, refresh: async () => { throw new Error('Details unavailable'); }},
   renderStatus() { select('connection').textContent = sample.label; context.renderPulse(sample); },
@@ -42,12 +43,25 @@ vm.runInContext(source.slice(source.indexOf('async function poll()'), source.ind
   const bars = select('pulse-chart').children;
   context.renderPulse(sample);
   assert.equal(select('pulse-chart').children, bars);
+  let release;
+  let acarsReads = 0;
+  context.refreshAcars = () => new Promise(resolve => { release = resolve; acarsReads++; });
+  await context.poll();
+  await context.poll();
+  assert.equal(acarsReads, 1);
+  assert.equal(select('connection').textContent, 'Receiving');
+  select('aircraft-body').append(element());
   online = false;
   await context.poll();
   assert.equal(select('connection').textContent, 'Disconnected');
   assert.equal(select('pulse-copy').disabled, true);
   assert.equal(select('pulse-chart').children.length, 0);
   assert.equal(select('metric-rate').textContent, '—');
+  assert.equal(context.status, null);
+  assert.equal(select('aircraft-body').children.length, 0);
+  assert.equal(select('start').disabled, true);
+  assert.equal(select('stop').disabled, true);
+  release();
   online = true;
   await context.poll();
   assert.equal(select('pulse-copy').disabled, false);

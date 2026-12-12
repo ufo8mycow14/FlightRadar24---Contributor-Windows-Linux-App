@@ -123,6 +123,7 @@ function mount(root, {api, onMessage = () => {}, onInspect}) {
         flights: id !== 'opensky' && checked(`${id}-flights-enabled`),
         daily_limit: Number(input(`${id}-daily-limit`)),
         monthly_limit: Number(input(`${id}-monthly-limit`)),
+        min_interval_seconds: Number(input(`${id}-gap`)),
       };
       const hasNewCredential = Object.values(credentials).some(value => value !== '');
       if (hasNewCredential) provider.credentials = credentials;
@@ -148,6 +149,7 @@ function mount(root, {api, onMessage = () => {}, onInspect}) {
         element(`${id}-positions-enabled`).checked = !!provider.positions;
         element(`${id}-daily-limit`).value = String(provider.daily_limit ?? '100');
         element(`${id}-monthly-limit`).value = String(provider.monthly_limit ?? '1000');
+        element(`${id}-gap`).value = String(provider.min_interval_seconds ?? 0);
         if (id === 'flightaware') element(`${id}-flights-enabled`).checked = !!provider.flights;
         if (id === 'planefinder') element(`${id}-flights-enabled`).checked = !!provider.flights;
         text(`${id}-usage`, `${provider.used_today ?? 0} today · ${provider.used_month ?? 0} this month`);
@@ -302,7 +304,8 @@ function mount(root, {api, onMessage = () => {}, onInspect}) {
         return provider?.enabled && provider[kind];
       });
       if (!hasProvider) throw new Error(`Enable at least one provider for ${kind}.`);
-      await api('api-data/refresh', {kind, ident});
+      const provider = input(`api-data-${kind}-route`);
+      await api('api-data/refresh', provider ? {kind, ident, provider} : {kind, ident});
       if (!active || requestGeneration !== generation) return;
       const snapshot = await api('api-data/results');
       const settings = await api('api-data');
@@ -329,7 +332,7 @@ function mount(root, {api, onMessage = () => {}, onInspect}) {
 
   root.querySelectorAll('input,select').forEach(node => {
     const markSettingsDirty = () => {
-      if (node.id === 'api-data-flight-ident' || node.id === 'api-data-positions-source' || node.id === 'api-data-flights-source') return;
+      if (node.id === 'api-data-flight-ident' || /^api-data-(positions|flights)-(source|route)$/.test(node.id)) return;
       dirty = true;
       generation += 1;
     };

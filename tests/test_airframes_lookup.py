@@ -9,7 +9,6 @@ from datetime import datetime, timezone
 from email.message import Message
 from pathlib import Path
 from urllib.error import HTTPError
-from urllib.request import Request
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))

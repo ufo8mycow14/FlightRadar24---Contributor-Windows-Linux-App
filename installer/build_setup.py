@@ -89,7 +89,7 @@ def validate_flarm_provenance(package):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--package', type=Path, default=ROOT/'work/package/FlightRadar24')
+    parser.add_argument('--package', type=Path, default=ROOT/'work/package/OmniRadar')
     parser.add_argument('--output', type=Path, default=ROOT/'work/installer-dist')
     parser.add_argument('--iscc', type=Path, required=True, help='Inno Setup 6 compiler executable')
     parser.add_argument('--version', default=__version__)
@@ -101,7 +101,7 @@ def main():
     if args.public_release and (package/'runtime/feeder/fr24feed').exists():
         raise RuntimeError('Public packages must not contain the proprietary feeder executable.')
     drivers = package/'runtime/drivers/winusb'
-    required = ('FlightRadar24.exe', 'runtime/decoder/dump1090.exe',
+    required = ('OmniRadar.exe', 'runtime/decoder/dump1090.exe',
                 'runtime/drivers/winusb/manifest.json', 'runtime/drivers/winusb/wdi-simple.exe')
     if args.version in FLARM_WINDOWS_VERSIONS:
         required += ('runtime/decoder/flarm-iq.exe',
@@ -163,7 +163,7 @@ def main():
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=True)
     command = [str(args.iscc.resolve()), '/DAppSource='+str(package), '/DSetupOutput='+str(output),
-               '/DAppVersion='+args.version, str(ROOT/'installer/FlightRadar24.iss')]
+               '/DAppVersion='+args.version, str(ROOT/'installer/OmniRadar.iss')]
     if args.icon:
         command.insert(-1, '/DAppIcon='+str(args.icon.resolve()))
     if args.public_release:
@@ -173,7 +173,7 @@ def main():
                               creationflags=0x08000000 if os.name == 'nt' else 0)
     print(compiled.stdout, end='', flush=True)
     compiled.check_returncode()
-    setup = output/f'FlightRadar24-{args.version}-Windows-x64-Setup.exe'
+    setup = output/f'OmniRadar-{args.version}-Windows-x64-Setup.exe'
     if not setup.is_file():
         raise RuntimeError('Inno Setup did not produce the expected installer.')
     result = {'installer': str(setup), 'bytes': setup.stat().st_size,

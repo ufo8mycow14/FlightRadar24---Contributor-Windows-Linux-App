@@ -26,7 +26,8 @@ class Waypoint:
 
 
 def validate_points(rows):
-    points, seen = [], set()
+    points: list[Waypoint] = []
+    seen: set[Waypoint] = set()
     max_points = MAX_POINTS
     ident_match = _IDENT_RE.fullmatch
     isfinite = math.isfinite

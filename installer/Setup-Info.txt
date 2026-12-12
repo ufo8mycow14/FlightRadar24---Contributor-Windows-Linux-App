@@ -1,4 +1,6 @@
-FlightRadar24 installs a native Windows desktop application and its receiver runtime.
+OmniRadar - Combining Land Air & Sea
+
+Install the native Windows desktop application and receiver runtime. Existing receiver profiles stay in place.
 
 Setup checks supported RTL2832 USB receivers and installs WinUSB when needed. A working WinUSB receiver is left as it is. Setup targets the SDR bulk interface only; it does not replace a USB composite parent or an infrared-control interface.
 

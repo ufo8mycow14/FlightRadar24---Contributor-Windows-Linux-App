@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import datetime
 import math
+from typing import Any
 from PySide6.QtCore import Qt, Signal, QTimer
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtCore import QUrl
@@ -107,6 +108,7 @@ class ApiDataDialog(QDialog):
         self.dataset_checks = {}
         self.daily_limits = {}
         self.monthly_limits = {}
+        self.spacing = {}
         self.credential_fields = {}
         self.provider_status = {}
         providers = QGridLayout()
@@ -116,6 +118,7 @@ class ApiDataDialog(QDialog):
         providers.addWidget(QLabel('Flight lookup'), 0, 3)
         providers.addWidget(QLabel('Daily maximum'), 0, 4)
         providers.addWidget(QLabel('Monthly maximum'), 0, 5)
+        providers.addWidget(QLabel('Minimum gap'), 0, 6)
         for row, provider in enumerate(PROVIDERS, 1):
             providers.addWidget(QLabel(PROVIDER_TITLES[provider]), row, 0)
             self.provider_checks[provider] = QCheckBox('Allow')
@@ -145,6 +148,14 @@ class ApiDataDialog(QDialog):
             monthly.setSuffix(' calls')
             self.monthly_limits[provider] = monthly
             providers.addWidget(monthly, row, 5)
+            gap = QSpinBox()
+            gap.setRange(0, 86400)
+            gap.setSpecialValueText('Standard')
+            gap.setSuffix(' s')
+            gap.setAccessibleName(f'{PROVIDER_TITLES[provider]} minimum request gap in seconds')
+            gap.setToolTip('Applies to all requests. Standard adds no delay to provider limits.')
+            self.spacing[provider] = gap
+            providers.addWidget(gap, row, 6)
             status = QLabel('Loading…')
             status.setWordWrap(True)
             status.setTextFormat(Qt.TextFormat.PlainText)
@@ -221,6 +232,12 @@ class ApiDataDialog(QDialog):
         self.ident.setPlaceholderText('Flight callsign or ident')
         self.ident.setAccessibleName('Flight callsign or ident')
         request_row.addWidget(self.ident)
+        self.request_source = QComboBox()
+        self.request_source.setAccessibleName('Provider for this request')
+        self.request_source.addItem('Balance eligible providers', '')
+        for provider in PROVIDERS:
+            self.request_source.addItem(PROVIDER_TITLES[provider] + ' only', provider)
+        request_row.addWidget(self.request_source)
         self.refresh = QPushButton('Request data')
         self.refresh.setDefault(True)
         self.refresh.clicked.connect(self._request_data)
@@ -348,6 +365,7 @@ class ApiDataDialog(QDialog):
                 self.dataset_checks[provider]['flights'].setChecked(False)
             self.daily_limits[provider].setValue(int(settings.get('daily_limit', 0)))
             self.monthly_limits[provider].setValue(int(settings.get('monthly_limit', 0)))
+            self.spacing[provider].setValue(int(settings.get('min_interval_seconds', 0)))
             self.provider_status[provider].setText(self._provider_summary(provider, settings))
 
     def _provider_summary(self, provider, settings):
@@ -480,7 +498,10 @@ class ApiDataDialog(QDialog):
             return
         self.refresh.setEnabled(False)
         self.results_status.setText('Requesting provider data…')
-        self.invoke('/api/api-data/refresh', {'kind': kind, 'ident': ident}, self._requested)
+        request = {'kind': kind, 'ident': ident}
+        if self.request_source.currentData():
+            request['provider'] = self.request_source.currentData()
+        self.invoke('/api/api-data/refresh', request, self._requested)
 
     def _requested(self, value, error):
         self.refresh.setEnabled(True)
@@ -496,21 +517,23 @@ class ApiDataDialog(QDialog):
     def _save(self):
         bounds = ','.join(format(self.bounds[key].value(), '.7g')
                           for key in ('north', 'south', 'west', 'east'))
+        providers: dict[str, dict[str, Any]] = {}
         patch = {
             'automatic': self.automatic.isChecked(),
             'interval_seconds': self.interval.value(),
             'bounds': bounds if self.use_bounds.isChecked() else '',
-            'providers': {},
+            'providers': providers,
         }
         for provider in PROVIDERS:
-            patch['providers'][provider] = {
+            providers[provider] = {
                 'enabled': self.provider_checks[provider].isChecked(),
                 'positions': self.dataset_checks[provider]['positions'].isChecked(),
                 'flights': self.dataset_checks[provider]['flights'].isChecked(),
                 'daily_limit': self.daily_limits[provider].value(),
                 'monthly_limit': self.monthly_limits[provider].value(),
+                'min_interval_seconds': self.spacing[provider].value(),
             }
-        credentials = {}
+        credentials: dict[str, dict[str, str]] = {}
         client_id = self.credential_fields['opensky_client_id'].text().strip()
         client_secret = self.credential_fields['opensky_client_secret'].text().strip()
         api_key = self.credential_fields['flightaware_api_key'].text().strip()
@@ -521,16 +544,16 @@ class ApiDataDialog(QDialog):
         planefinder_key = self.credential_fields['planefinder_api_key'].text().strip()
         if self.remove_credentials['planefinder'].isChecked():
             credentials['planefinder'] = {}
-            patch['providers']['planefinder']['enabled'] = False
         elif planefinder_key:
             credentials['planefinder'] = {'api_key': planefinder_key}
         if self.remove_credentials['flightaware'].isChecked():
             credentials['flightaware'] = {}
-            patch['providers']['flightaware']['enabled'] = False
         elif api_key:
             credentials['flightaware'] = {'api_key': api_key}
         for provider, value in credentials.items():
-            patch['providers'][provider]['credentials'] = value
+            providers[provider]['credentials'] = value
+            if not value:
+                providers[provider]['enabled'] = False
         self.save.setEnabled(False)
         self.invoke('/api/api-data', patch, self._saved)
 

@@ -47,7 +47,7 @@ def fetch_planefinder(*, kind, bounds, ident, credentials, request):
         result_field = None
 
     headers = {"Accept": "application/json", "Authorization": "Bearer " + api_key,
-               "User-Agent": "FlightRadar24/aircraft-data"}
+               "User-Agent": "OmniRadar/aircraft-data"}
     payload, response_headers = request(API_ROOT + "/live/aircraft", params, headers)
     remaining = _credit_header(response_headers)
     records = payload.get("data") if isinstance(payload, dict) else None

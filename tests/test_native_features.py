@@ -13,11 +13,10 @@ sys.path[:0]=[str(ROOT/'src'),str(ROOT/'work/applibs'),str(ROOT/'work/desktoplib
 os.environ.setdefault('QT_QPA_PLATFORM','offscreen')
 from PySide6.QtCore import QCoreApplication,QEvent,Qt,QSettings
 from PySide6.QtWidgets import QApplication,QDialog,QStyledItemDelegate
-from frw.activity import AlertEngine
 from frw.config import Settings
 from frw.desktop import FlightRadarWindow
-from frw.features import FEATURE_DEFAULT,FILTER_DEFAULT
-from frw.native_features import AirportDialog,FilterEditor,RuleDialog,table,fill_table
+from frw.features import FILTER_DEFAULT
+from frw.native_features import AirportDialog,RuleDialog,table,fill_table
 from frw.native_map import _MapCanvas
 from frw.runtime import Receiver
 

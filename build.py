@@ -6,13 +6,15 @@ parser=argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--dist-dir',type=Path,default=ROOT/'work/package',help='Portable application output directory')
 parser.add_argument('--work-dir',type=Path,default=ROOT/'work/pyinstaller',help='PyInstaller temporary build directory')
 parser.add_argument('--runtime-dir',type=Path,default=ROOT/'work/runtime',help='Runtime built for the target operating system')
+parser.add_argument('--desktop-libs',type=Path,default=ROOT/'work/desktoplibs')
+parser.add_argument('--build-libs',type=Path,default=ROOT/'work/pythonlibs')
 parser.add_argument('--full-windows-release',action='store_true',
                     help='Require and bundle the pinned xng decoder for a supported full Windows release')
 parser.add_argument('--xng-runtime-dir',type=Path,
                     default=ROOT/'work/airframes-decoders/runtime',
                     help='Staged runtime tree with verified xng, upstream README, and licence notices')
 args=parser.parse_args()
-if struct.calcsize('P') != 8: raise SystemExit('FlightRadar24 requires a 64-bit Python build.')
+if struct.calcsize('P') != 8: raise SystemExit('OmniRadar requires a 64-bit Python build.')
 if os.name == 'nt':
     console_helper = args.runtime_dir / 'bin/cygwin-console-helper.exe'
     if not console_helper.is_file():
@@ -24,7 +26,7 @@ if os.name == 'nt':
     os.environ['PATH'] = os.pathsep.join(map(str, (Path(sys.executable).parent,
                                                  windows/'System32', windows)))
 dist=args.dist_dir.resolve(); work=args.work_dir.resolve()
-sys.path[:0]=[str(ROOT/'work/pythonlibs'),str(ROOT/'work/desktoplibs'),str(ROOT/'work/applibs')]
+sys.path[:0]=[str(args.build_libs.resolve()),str(args.desktop_libs.resolve()),str(ROOT/'work/applibs')]
 sys.path.insert(0,str(ROOT/'src'))
 from frw import __version__
 if args.full_windows_release:
@@ -38,25 +40,26 @@ if args.full_windows_release:
 work.mkdir(parents=True,exist_ok=True)
 from frw.app_icon import write_windows_icon
 from PyInstaller.__main__ import run
-icon_path=work/'FlightRadar24.ico'
+icon_path=work/'OmniRadar.ico'
 write_windows_icon(icon_path)
 extra_data=[]
 # Some bundled Python distributions load this stdlib trust resource in SSLContext.
 # Keep their certificate policy intact in the frozen application.
 trust_resource=Path(ssl.__file__).with_name('codex-rejected-cas.pem')
 if trust_resource.is_file(): extra_data=['--add-data',str(trust_resource)+';.']
-run([str(ROOT/'src/launcher.py'),'--name','FlightRadar24','--onedir','--windowed','--noconfirm','--clean',
+run([str(ROOT/'src/launcher.py'),'--name','OmniRadar','--onedir','--windowed','--noconfirm','--clean',
      '--icon',str(icon_path),
      '--distpath',str(dist),'--workpath',str(work),
      '--specpath',str(work),'--paths',str(ROOT/'src'),'--paths',str(ROOT/'work/applibs'),
-     '--paths',str(ROOT/'work/desktoplibs'),
+     '--paths',str(args.desktop_libs.resolve()),
      '--add-data',str(ROOT/'src/frw/web')+';frw/web',
      '--add-data',str(ROOT/'src/frw/data')+';frw/data',
-     '--collect-all','pyModeS','--hidden-import','serial',
+     '--collect-all','pyModeS','--hidden-import','serial','--hidden-import','pyais',
+     '--copy-metadata','pyais','--copy-metadata','attrs',
      '--exclude-module','PySide6.QtWebEngineCore','--exclude-module','PySide6.QtWebEngineWidgets',
      '--exclude-module','PySide6.QtWebEngineQuick','--exclude-module','PySide6.QtQml',
      '--exclude-module','PySide6.QtQuick','--noupx']+extra_data)
-dest=dist/'FlightRadar24'
+dest=dist/'OmniRadar'
 shutil.copytree(args.runtime_dir,dest/'runtime',dirs_exist_ok=True)
 if args.full_windows_release:
     from xng_package import copy_xng_runtime, validate_app_local_msvc

@@ -3,11 +3,9 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-import re
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
@@ -39,7 +37,7 @@ from test_updates import release_fixture
 
 class InstallerAndTaskbarIconRegressionTests(unittest.TestCase):
     def test_iss_guards_icons_from_isolated_installs_refreshes_cache_and_sets_setup_icon(self):
-        iss = (ROOT / 'installer' / 'FlightRadar24.iss').read_text(encoding='utf-8')
+        iss = (ROOT / 'installer' / 'OmniRadar.iss').read_text(encoding='utf-8')
         icon_section = iss.split('[Icons]', 1)[1].split('\n[', 1)[0]
         icon_lines = [line.strip() for line in icon_section.splitlines() if line.strip().startswith('Name:')]
         self.assertEqual(len(icon_lines), 2)
@@ -63,7 +61,7 @@ class InstallerAndTaskbarIconRegressionTests(unittest.TestCase):
                 self.assertTrue(hasattr(window, '_tray_menu'))
                 self.assertIsNotNone(window._tray_menu)
                 action_texts = [a.text() for a in window._tray_menu.actions() if a.text()]
-                self.assertTrue(any('Show FlightRadar24' in t for t in action_texts), action_texts)
+                self.assertTrue(any('Show OmniRadar' in t for t in action_texts), action_texts)
                 self.assertTrue(any('Start receiver' in t for t in action_texts), action_texts)
                 self.assertTrue(any('Stop receiver' in t for t in action_texts), action_texts)
                 self.assertTrue(any('Quit' in t for t in action_texts), action_texts)

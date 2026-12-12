@@ -18,7 +18,7 @@ class PlaneFinderRegistrationDraftTests(unittest.TestCase):
         self.assertEqual(parsed.scheme, 'mailto')
         self.assertEqual(parsed.path, RECIPIENT)
         self.assertEqual(fields['subject'], [SUBJECT])
-        self.assertIn('Software: FlightRadar24 for Windows', fields['body'][0])
+        self.assertIn('Software: OmniRadar for Windows', fields['body'][0])
         self.assertIn('Receiver latitude: -34.928500', fields['body'][0])
         self.assertIn('Receiver longitude: 138.600700', fields['body'][0])
         self.assertIn('Could you please advise how to obtain and link a receiver share code',

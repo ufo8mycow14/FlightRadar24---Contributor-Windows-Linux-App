@@ -99,8 +99,9 @@ class RuntimeRecoveryTests(unittest.TestCase):
             self.assertIs(feeder.signup_process, process)
 
     def test_non_windows_helpers_have_no_windows_startup_info(self):
-        with patch('frw.runtime.os.name', 'posix'):
-            self.assertIsNone(hidden_startupinfo())
+        for platform in ('linux', 'darwin'):
+            with self.subTest(platform=platform), patch.object(sys, 'platform', platform):
+                self.assertIsNone(hidden_startupinfo())
 
 
 if __name__ == '__main__':

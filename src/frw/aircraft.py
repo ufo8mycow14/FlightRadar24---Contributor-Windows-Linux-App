@@ -1,5 +1,6 @@
 from __future__ import annotations
 import datetime, math, re, threading, time
+from typing import Any
 from pyModeS import PipeDecoder
 
 # Only decoded observations are retained. In particular, no registration, aircraft
@@ -341,12 +342,17 @@ class Aircraft:
                           for point in value['_history'] if now-point['time']<=HISTORY_TTL]
         return r
 
-    def detail(self,icao):
-        now=time.time()
+    def detail(self, icao: str) -> dict[str, Any] | None:
+        address = icao.upper()
         with self.lock:
-            self.prune(now)
-            value=self.rows.get(icao.upper())
-            return self._view(value,now,history=True) if value is not None else None
+            now = time.time()
+            value = self.rows.get(address)
+            if value is None:
+                return None
+            if now - value['last_seen'] >= self.config['aircraft_ttl']:
+                del self.rows[address]
+                return None
+            return self._view(value, now, history=True)
     def ingest_sbs(self,line,now=None):
         fields=line.strip().split(',')
         if len(fields)<22 or fields[0]!='MSG' or not _ICAO_RE.fullmatch(fields[4]):return
@@ -388,9 +394,13 @@ class Aircraft:
         self.rows={k:v for k,v in self.rows.items() if now-v['last_seen']<self.config['aircraft_ttl']}
         self.trusted={k:v for k,v in self.trusted.items() if now-v<120}
         for value in self.rows.values():
+            if now - value['first_seen'] <= FIELD_TTL:
+                continue
             for key in value['field_times']:
                 if not _fresh(value,key,now):value.pop(key,None)
-            value['_history']=[point for point in value['_history'] if now-point['time']<=HISTORY_TTL]
+            history = value['_history']
+            if history and now - history[0]['time'] > HISTORY_TTL:
+                value['_history'] = [point for point in history if now - point['time'] <= HISTORY_TTL]
     def snapshot(self):
         with self.lock:
             now=time.time()

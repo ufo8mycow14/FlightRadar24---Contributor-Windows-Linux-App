@@ -1,5 +1,6 @@
 """Merge Flightradar24 API records into a display-only aircraft view."""
 from __future__ import annotations
+from typing import Any, TypeGuard
 
 import copy
 import datetime
@@ -53,7 +54,7 @@ def _api_key(record):
     return None
 
 
-def _number(value):
+def _number(value: object) -> TypeGuard[int | float]:
     if not isinstance(value, (int, float)) or isinstance(value, bool):
         return False
     try:
@@ -169,15 +170,15 @@ def merge_display_rows(local_rows: list, api_snapshot: dict, now=None) -> list:
     records = snapshot.get("records")
     if not isinstance(records, list):
         return local
-    by_address = {}
-    for index, row in enumerate(local):
+    by_address: dict[str, int] = {}
+    for row_number, row in enumerate(local):
         address = _identity(row)
         if address:
-            by_address.setdefault(address, index)
+            by_address.setdefault(address, row_number)
     received_at = snapshot.get("received_at")
     added = set()
     seen_addresses = set()
-    api_rows = {}
+    api_rows: dict[str, dict[str, Any]] = {}
     ordered_records = sorted((record for record in records if isinstance(record, dict)),
                              key=lambda item: (_identity(item) is None, _provider_id(item) is None,
                                                -_record_time(item, 0, now)))

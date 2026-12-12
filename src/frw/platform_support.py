@@ -1,4 +1,4 @@
-"""Small OS-specific paths and capability reporting for FlightRadar24."""
+"""Small OS-specific paths and capability reporting for OmniRadar."""
 from __future__ import annotations
 
 import os
@@ -6,7 +6,7 @@ import platform
 from pathlib import Path
 
 
-def data_directory(app_name: str = 'FlightRadarWindows') -> Path:
+def data_directory(app_name: str | None = None) -> Path:
     """Return a per-user writable profile directory without creating it."""
     home = Path.home()
     system = platform.system()
@@ -17,7 +17,10 @@ def data_directory(app_name: str = 'FlightRadarWindows') -> Path:
     else:
         xdg = Path(os.environ.get('XDG_DATA_HOME', home / '.local' / 'share')).expanduser()
         root = xdg if xdg.is_absolute() else home / '.local' / 'share'
-    return root / app_name
+    if app_name is not None:
+        return root / app_name
+    legacy = root / 'FlightRadarWindows'
+    return legacy if legacy.is_dir() else root / 'OmniRadar'
 
 
 def key_storage_description() -> str:

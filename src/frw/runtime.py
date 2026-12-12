@@ -4,7 +4,9 @@ import collections, datetime, ipaddress, json, logging, logging.handlers, os, pl
 import math, shutil, socket, ssl, subprocess, threading, time
 import signal
 import sqlite3
+import sys
 from pathlib import Path
+from typing import Any, TypedDict
 from .aircraft import Aircraft
 from .capture import MessageCapture
 from .activity import ActivityService
@@ -17,7 +19,7 @@ from .flarm_radio import FlarmIqSession
 from .planefinder import PlaneFinderService
 from .planefinder_transport import PlaneFinderTransport
 from .platform_support import key_storage_description
-from .streams import AVRParser, BeastParser, Broadcast, Frame, legacy_interpretations
+from .streams import AVRParser, BeastParser, Broadcast, legacy_interpretations
 
 HIDDEN = 0x08000000 if os.name == 'nt' else 0
 
@@ -27,7 +29,7 @@ def check_feeder_input(config):
 
 def hidden_startupinfo():
     """Give Windows helper startup an explicit hidden-window hint as well."""
-    if os.name != 'nt': return None
+    if sys.platform != 'win32': return None
     info = subprocess.STARTUPINFO()
     info.dwFlags |= subprocess.STARTF_USESHOWWINDOW
     info.wShowWindow = subprocess.SW_HIDE
@@ -47,15 +49,14 @@ def free_port():
 def terminate_process_tree(process, timeout=4):
     """Stop the Linux process group, or the Windows child process."""
     if not process: return
-    is_linux = platform.system() == 'Linux'
-    if is_linux:
+    if sys.platform == 'linux':
         try: os.killpg(process.pid, signal.SIGTERM)
         except ProcessLookupError: pass
     elif process.poll() is None:
         process.terminate()
     try: process.wait(timeout)
     except subprocess.TimeoutExpired:
-        if is_linux:
+        if sys.platform == 'linux':
             try: os.killpg(process.pid, signal.SIGKILL)
             except ProcessLookupError: pass
         else:
@@ -119,12 +120,12 @@ def linux_decoder_argv(decoder: Path, c: dict, beast_port: int) -> list[str]:
 
 class EventLog:
     def __init__(self, directory, mode):
-        self.lines = collections.deque(maxlen=1200)
+        self.lines: collections.deque[dict[str, str]] = collections.deque(maxlen=1200)
         self.lock = threading.RLock()
         self.handler = None
         self.directory = directory
         self.max_mb, self.days = 20, 3
-        self._pruned = 0
+        self._pruned = 0.0
         self.configure(mode)
     def set_limits(self, max_mb, days):
         with self.lock:
@@ -198,14 +199,28 @@ def decoder_config(c):
     if c['receiver']=='usb' and c.get('bandwidth_khz'): values['rtlsdr-bandwidth']=c['bandwidth_khz']*1000
     return ''.join(f'{k}={v}\n' for k,v in values.items())
 
+class ReceptionTotals(TypedDict):
+    mode_s: int
+    accepted: int
+    mode_ac: int
+    levels: int
+    power: float
+    strong: int
+    measured_corrections: int
+    corrected: int
+    clean_accepted: int
+    input_bytes: int
+    df_counts: collections.Counter[str]
+
+
 class ReceptionQuality:
     def __init__(self, config=None):
         self.lock = threading.Lock()
         self.started = time.monotonic()
         self.next_summary = self.started + 60
-        self.buckets = collections.deque(maxlen=60)
-        self.recent_mode_ac = collections.deque(maxlen=40)
-        self._totals = {
+        self.buckets: collections.deque[tuple[int, collections.Counter[str]]] = collections.deque(maxlen=60)
+        self.recent_mode_ac: collections.deque[dict[str, Any]] = collections.deque(maxlen=40)
+        self._totals: ReceptionTotals = {
             'mode_s': 0, 'accepted': 0, 'mode_ac': 0, 'levels': 0, 'power': 0.0,
             'strong': 0, 'measured_corrections': 0, 'corrected': 0, 'clean_accepted': 0,
             'input_bytes': 0, 'df_counts': collections.Counter(),
@@ -213,7 +228,8 @@ class ReceptionQuality:
         self.settings = ''
         self.metrics_mode = 'sbs_reports' if config and config.get('receiver') in ('sbs-tcp', 'sbs-serial') else 'raw_frames'
         self.reported_gain = None
-        self.gain_steps = ()
+        self.gain_steps: tuple[float, ...] = ()
+        self.input_byte_source = ''
         self.device_index = config['device'] if config and config['receiver'] == 'usb' else None
         if config and config['receiver'] in ('iq-file', 'usb'):
             parts = [f"{config['sample_rate']/1e6:g} MHz", f"CRC fix {config['error_correction']}",
@@ -234,7 +250,7 @@ class ReceptionQuality:
         now_mono = time.monotonic()
         second = int(now_mono)
         legacy = len(frame.data) == 2
-        interp = legacy_interpretations(frame.data) if legacy else None
+        interp = legacy_interpretations(frame.data) if legacy else {}
         with self.lock:
             if not self.buckets or self.buckets[-1][0]!=second:
                 self.buckets.append((second,collections.Counter()))
@@ -299,7 +315,7 @@ class ReceptionQuality:
     def snapshot(self):
         now = time.monotonic()
         with self.lock:
-            totals = collections.Counter()
+            totals: collections.Counter[str] = collections.Counter()
             for second, bucket in self.buckets:
                 if second>int(now)-60: totals.update(bucket)
             recent_ac = [
@@ -386,6 +402,8 @@ class Receiver:
         self._api_data_closed = False
         if (self.directory / 'api-data-settings.json').is_file():
             self.api_data_service()
+        if (self.directory / ('marine.dpapi' if os.name == 'nt' else 'marine.private')).is_file():
+            self.airframes_service()
 
     def api_data_service(self):
         from .api_data import ApiDataService
@@ -397,12 +415,18 @@ class Receiver:
             return self._api_data
 
     def tick_api_data(self):
+        if self.settings.value.get('receiver') in ('iq-file', 'practice'):
+            return
+        if self._airframes_service is not None:
+            self._airframes_service.marine.request(automatic=True)
         with self._api_data_lock:
             service = self._api_data
-        if service is not None and self.settings.value.get('receiver') not in ('iq-file', 'practice'):
+        if service is not None:
             service.tick()
 
     def close_api_data(self):
+        if self._airframes_service is not None:
+            self._airframes_service.marine.close()
         with self._api_data_lock:
             self._api_data_closed = True
             if self._api_data is not None:
@@ -415,6 +439,7 @@ class Receiver:
                 self._airframes_service = AirframesService(self.directory, self.bundle,
                                                           reserved_devices=self._reserved_radios,
                                                           device_inventory=self._available_radio_devices,
+                                                          live_allowed=lambda: self.settings.value.get('receiver') not in ('iq-file', 'practice'),
                                                           receiver_lock=self.lock)
             return self._airframes_service
 
@@ -486,7 +511,7 @@ class Receiver:
         return {"serial_ports": self._serial_port_inventory()}
 
     def _reserved_radios(self):
-        devices = []
+        devices: list[str | int | None] = []
         if self.thread and self.thread.is_alive():
             if self.settings.value['receiver'] == 'usb':
                 devices.extend((self.primary_device_index(), self.settings.value['device'],
@@ -990,11 +1015,14 @@ class Receiver:
         self.process = p; self.state = 'receiving'; self.error = ''; parser = AVRParser()
         def watchdog():
             while p.poll() is None and not self.stop_event.wait(1):
-                if c['global_timeout'] and time.time() - self.last_frame > c['global_timeout']:
+                last_frame = self.last_frame
+                if c['global_timeout'] and last_frame is not None and time.time() - last_frame > c['global_timeout']:
                     self.log.add('receiver', 'No frames within the configured timeout; reconnecting.')
                     p.terminate(); return
         threading.Thread(target=watchdog, daemon=True).start()
         try:
+            if p.stdout is None:
+                raise OSError('No decoder output stream.')
             while not self.stop_event.is_set():
                 line = p.stdout.readline(16384)
                 if not line: break
@@ -1015,7 +1043,9 @@ class Receiver:
                     self.log.add('decoder', line.decode(errors='replace'))
             rc = p.wait(4)
             if rc and not self.stop_event.is_set(): raise OSError(f'Decoder exited ({rc}). Check the receiver log and USB device permissions.')
-        finally: p.stdout.close()
+        finally:
+            if p.stdout is not None:
+                p.stdout.close()
 
     def _native_linux(self, c):
         """Run FlightAware's pinned Linux decoder and ingest Beast on loopback."""
@@ -1034,6 +1064,8 @@ class Receiver:
         self.process = p
         self.state = 'starting'
         def collect_output():
+            if p.stdout is None:
+                return
             for line in iter(p.stdout.readline, b''):
                 if line.strip(): self.log.add('decoder', line.decode(errors='replace'))
         threading.Thread(target=collect_output, daemon=True, name='decoder-log').start()
@@ -1058,14 +1090,17 @@ class Receiver:
             self.state = 'receiving'; self.error = ''
             parser = BeastParser()
             if c['receiver'] == 'iq-file':
+                input_stream = p.stdin
+                if input_stream is None:
+                    raise OSError('No decoder input stream for recorded playback.')
                 def write_recording():
                     try:
                         with open(c['iq_file'], 'rb') as recording:
-                            shutil.copyfileobj(recording, p.stdin, length=65536)
+                            shutil.copyfileobj(recording, input_stream, length=65536)
                     except (BrokenPipeError, OSError) as error:
                         if not self.stop_event.is_set(): input_errors.append(error)
                     finally:
-                        try: p.stdin.close()
+                        try: input_stream.close()
                         except (BrokenPipeError, OSError, ValueError): pass
                 input_writer = threading.Thread(target=write_recording, daemon=True, name='iq-file-input')
                 input_writer.start()
@@ -1073,7 +1108,7 @@ class Receiver:
                 try: data = connection.recv(16384)
                 except (socket.timeout, TimeoutError): data = None
                 if data == b'':
-                    if c['receiver'] == 'iq-file':
+                    if input_writer is not None:
                         input_writer.join(2)
                         if input_writer.is_alive():
                             raise OSError('Recorded I/Q input writer did not finish after decoder EOF.')
@@ -1083,7 +1118,6 @@ class Receiver:
                         except subprocess.TimeoutExpired: exit_code = None
                         if exit_code == 1:
                             self.state = 'playback complete'
-                            input_writer.join(2)
                             return
                     raise OSError('Linux decoder Beast connection closed.')
                 if data:
@@ -1422,11 +1456,13 @@ class Feeder:
                                      stdin=subprocess.DEVNULL,creationflags=HIDDEN,startupinfo=hidden_startupinfo(),
                                      start_new_session=platform.system() == 'Linux')
                 self.process = p; self.state = 'running — upload unconfirmed'; self.error = ''; process_started = time.monotonic()
+                if p.stdout is None:
+                    raise OSError('No feeder output stream.')
                 while not self.stop_event.is_set():
                     line = p.stdout.readline(16384)
                     if not line: break
                     self.receiver.log.add('fr24feed',line.decode(errors='replace'))
-                rc = p.wait(4); p.stdout.close()
+                rc = p.wait(4)
                 if self.stop_event.is_set(): break
                 if time.monotonic() - process_started >= 300:
                     # Treat a long healthy session followed by a disconnect as a
@@ -1440,7 +1476,8 @@ class Feeder:
                 if p:
                     if platform.system() == 'Linux' or p.poll() is None:
                         terminate_process_tree(p)
-                    p.stdout.close()
+                    if p.stdout is not None:
+                        p.stdout.close()
             attempt += 1
             if attempt >= 3: break
             if self.stop_event.wait(10*attempt): break
@@ -1475,7 +1512,7 @@ class Feeder:
         self.receiver.feed_format = 'beast'
         argv,env = self.prepare(self.receiver.settings.value,True)
         self.signup_text = ''
-        if platform.system() == 'Linux':
+        if sys.platform == 'linux':
             import pty
             master, slave = pty.openpty()
             try:
@@ -1499,20 +1536,25 @@ class Feeder:
                     try: chunk = os.read(self.signup_master_fd, 1)
                     except OSError: chunk = b''
                     b = chunk
-                else:
+                elif p.stdout is not None:
                     b = p.stdout.read(1)
+                else:
+                    break
                 if not b: break
                 with self.signup_lock: self.signup_text = (self.signup_text+b.decode('utf-8',errors='replace'))[-30000:]
                 # The vendor may wait indefinitely after saving a completed signup.
                 # Closing its terminal input allows the supervisor to reap the tree.
                 if not saved and re.search(r'Saving settings to /etc/fr24feed\.ini\.\.\.\s*OK', self.signup_text):
                     saved = True
-                    if self.signup_master_fd is None:
+                    if self.signup_master_fd is None and p.stdin is not None:
                         try: p.stdin.close()
                         except (BrokenPipeError,OSError,ValueError): pass
             p.wait()
             if self.signup_master_fd is None:
-                p.stdout.close(); p.stdin.close()
+                if p.stdout is not None:
+                    p.stdout.close()
+                if p.stdin is not None:
+                    p.stdin.close()
             path = self.signup_config_path or (self.root/'etc/fr24feed.ini')
             try:
                 result = parse_ini(path.read_text(encoding='utf-8'))

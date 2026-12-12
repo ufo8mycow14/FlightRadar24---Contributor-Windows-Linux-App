@@ -15,7 +15,7 @@ class MessageCapture:
         self.source = source
         self.written = self.dropped = 0
         self.error = ''
-        self.pending = queue.Queue(4096)
+        self.pending: queue.Queue[tuple[float, str, str, bytes, int | None, int | None, int | None]] = queue.Queue(4096)
         self.lock = threading.Lock()
         self.stopping = threading.Event()
         self.worker = None
@@ -56,7 +56,7 @@ class MessageCapture:
         stream = None
         size = 0
         segment = min(1048576, self.budget // 4)
-        retry = 0
+        retry = 0.0
         try:
             while not self.stopping.is_set() or not self.pending.empty():
                 try:

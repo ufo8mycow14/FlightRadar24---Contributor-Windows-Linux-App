@@ -7,6 +7,7 @@ import math
 import os
 import re
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlsplit
 from .aircraft import distance_nm
 from .config import ConfigError, protect
@@ -26,7 +27,7 @@ RECEIVER_SOURCES = (
 DISPLAY_ONLY_SOURCES = ('Local receiver only', 'Flightradar24 API', 'Radarcape aircraft list')
 ALL_FILTER_SOURCES = RECEIVER_SOURCES + DISPLAY_ONLY_SOURCES
 CHANNELS = ('in_app', 'sound', 'desktop', 'email', 'webhook')
-FEATURE_DEFAULT = {
+FEATURE_DEFAULT: dict[str, Any] = {
     'filter': copy.deepcopy(FILTER_DEFAULT), 'filter_enabled': False, 'presets': [],
     'alerts_enabled': False, 'rules': [], 'quiet_start': '', 'quiet_end': '',
     'history_enabled': True, 'retention_days': 30, 'storage_mb': 256,
@@ -99,8 +100,9 @@ def matches(row, criteria, station=None):
         return False
     if criteria.get('distance_max') is not None:
         dist = None
-        if station and station[0] is not None and row.get('latitude') is not None and row.get('longitude') is not None:
-            dist = distance_nm(*station, row['latitude'], row['longitude'])
+        if (station and station[0] is not None and station[1] is not None
+                and row.get('latitude') is not None and row.get('longitude') is not None):
+            dist = distance_nm(station[0], station[1], row['latitude'], row['longitude'])
         if dist is None or dist > criteria['distance_max']:
             return False
     source_filter = criteria.get('source', 'any')
@@ -173,8 +175,8 @@ def validate_features(value):
         airport['name'] = text(airport['name'], 100)
         if not re.fullmatch(r'[A-Z0-9-]{2,12}', airport['code']):
             raise ConfigError('Use an airport code such as YPAD.')
-        for key, lo, hi in [('latitude', -90, 90), ('longitude', -180, 180), ('radius_nm', .1, 100)]:
-            airport[key] = number(airport[key], lo, hi, key)
+        for key, minimum, maximum in [('latitude', -90, 90), ('longitude', -180, 180), ('radius_nm', .1, 100)]:
+            airport[key] = number(airport[key], minimum, maximum, key)
     if len({a['code'] for a in c['airports']}) != len(c['airports']):
         raise ConfigError('Airport codes must be unique.')
     delivery = c['delivery']

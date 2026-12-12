@@ -1,0 +1,41 @@
+# OmniRadar receiver and provider connections
+
+Receiving, contributing and requesting API data are three different actions. No website signup or account benefit is implied by selecting a provider. Ask the network to confirm the station, data rights and access plan. Keep private keys in the relevant settings panel, not in a script, URL, screenshot or environment template.
+
+## Aviation
+
+| Service | Send observations | Display data and limits |
+| --- | --- | --- |
+| Flightradar24 | Optional official feeder and station sharing key. The vendor-free installer does not contain the proprietary feeder. | Separate [FR24 API](https://fr24api.flightradar24.com/) token, area, refresh and result limits. Native catalogue requests are manual. Not a fallback for other providers. |
+| Plane Finder | Opt-in sharing with the receiver code. Returned metadata is optional and can be absent. | Separate API key for regional positions and named flights. A receiver code is not an API key. [Receiver account](https://planefinder.net/account/receivers). |
+| FlightAware / PiAware | Connect the separate [PiAware client](https://github.com/flightaware/piaware) to the timestamped Beast output. PiAware is the feeder, not a second data provider. | [AeroAPI](https://www.flightaware.com/commercial/aeroapi/) key for regional positions and named flights. Check plan and endpoint entitlement first. |
+| OpenSky Network | Use a separately provisioned compatible feeder on the Beast output. | [OpenSky states](https://openskynetwork.github.io/opensky-api/rest.html): regional positions, anonymous where available or OAuth client ID and secret. No named-flight operation in this adapter. |
+
+The dedicated contributor port defaults to TCP 31005. Keep it off unless required. Limit access to the intended client and trusted network. Do not expose it to the internet. Use timestamped live input, not an SBS position list, imported traffic or practice playback. Check each provider dashboard for accepted uploads. A connected client is not proof of acceptance, MLAT participation, plan eligibility or billing credit. See [receiver sharing](../README.md#share-one-receiver-with-three-networks).
+
+In **API Data**, choose eligible operations, provider spacing and daily/monthly caps. Automatic updates request regional positions only. Balanced requests rotate eligible providers and can fall back. To use only one supplier for a manual request, select it explicitly. A local attempt counter is not a currency or credit meter; providers can bill different amounts per query or page.
+
+## Marine
+
+For local reception choose **Air + sea** or **Sea**, then **Shipping → AIS sources**. Configure a serial AIS profile, usually 38,400 baud. A physical USB serial device and driver are required. Optional GGA/RMC fixes and own-vessel VDO stay local. Radio reception does not require a contributor account.
+
+**Shipping → Sharing** provides named slots for partner-assigned public UDP destinations. Only enable one after the partner confirms that it accepts your station and this transport. These slots send received AIVDM sentences, including their payloads, unencrypted. They are not thirteen signed-in service integrations. They do not implement proprietary authentication, TLS uploads or automatic enrolment. Leave any unconfirmed destination off. A partner may disclose your position or coverage publicly.
+
+Before changing the serial port, disabling the source or deleting it, stop the sources and disable every destination assigned to that source. Save, make the change, then check the new assignment before opting back in. This prevents a replacement receiver from silently inheriting an upload agreement.
+
+| Partner | What to confirm before enabling |
+| --- | --- |
+| [AISHub](https://www.aishub.net/join-us) | Check the station requirements and public location terms. Eligible contributors can request an [API key](https://www.aishub.net/api). |
+| [VesselFinder](https://stations.vesselfinder.com/become-partner) | Confirm the assigned feed. A Premium website account is not proof of API access. |
+| MyShipTracking | Obtain current partner instructions, station assignment and endpoint. |
+| MarineTraffic | Obtain a current assignment from the network or Kpler; do not reuse another station's port. |
+| [ShipXplorer](https://www.shipxplorer.com/addcoverage) | Confirm NMEA over UDP and the assigned endpoint in the coverage process. |
+| PocketMariner / Boat Beacon | Ask for current receiver terms and transport. |
+| FleetMon | Confirm current service and station arrangements before using a historical destination. |
+| [aprs.fi](https://aprs.fi/page/api) | A named-object lookup API is not a contributor marine-area feed. Confirm separate feed acceptance. |
+| Shiptracker.live, CruiseMapper, VesselsValue | No verified self-service receiver or contributor API contract here. Keep disabled pending confirmation. |
+| Spire Maritime, Kpler | Ask the current partner network about station provisioning. Do not assume a commercial feed is included. |
+
+**AISHub is the only implemented marine read adapter.** Use a small area or an explicit MMSI list, optional voyage fields and a manual or scheduled request. The minimum spacing is one minute. Returned positions carry attribution, expire after ten minutes and do not replace fresh local positions. Do not redistribute raw data. No second qualifying free contributor API was established, so there is no cross-provider marine balancing. This avoids silently using a paid service. The aviation policy does not spend a marine allowance.
+
+For fields, failure behaviour and request examples see the [local API](API.md). For display settings see [Shipping, messages and weather](USER-GUIDE.md#shipping-messages-and-marine-weather).

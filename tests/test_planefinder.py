@@ -534,16 +534,12 @@ class PlaneFinderServiceTests(unittest.TestCase):
 
     def test_disabled_platform_rejects_secret_unless_secure_backend_injected(self):
         with tempfile.TemporaryDirectory() as directory:
-            service = PlaneFinderService(directory)
-            if os_name_is_windows():
-                self.skipTest('Host already provides Windows DPAPI.')
+            with patch('frw.planefinder.os') as system:
+                system.name = 'posix'
+                service = PlaneFinderService(directory)
             with self.assertRaises(ConfigError):
                 service.configure({'enabled': True}, share_code='ABCDEF123456')
-
-
-def os_name_is_windows():
-    import os
-    return os.name == 'nt'
+            self.assertFalse(list(Path(directory).glob('planefinder-sharecode*')))
 
 
 if __name__ == '__main__':

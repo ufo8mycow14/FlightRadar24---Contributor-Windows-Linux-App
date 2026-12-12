@@ -1,14 +1,14 @@
 """Column order, widths and visibility for the live aircraft table."""
 from __future__ import annotations
 
-from PySide6.QtCore import QTimer, Qt
+from PySide6.QtCore import QSettings, QTimer, Qt
 from PySide6.QtWidgets import (
     QDialog, QDialogButtonBox, QHBoxLayout, QListWidget, QListWidgetItem,
-    QPushButton, QVBoxLayout,
+    QPushButton, QTableWidget, QVBoxLayout,
 )
 
 
-def install_aircraft_columns(table, keys, settings):
+def install_aircraft_columns(table: QTableWidget, keys: list[str], settings: QSettings) -> QPushButton:
     header = table.horizontalHeader()
     header.setSectionsMovable(True)
     header.setFirstSectionMovable(True)
@@ -29,7 +29,7 @@ def install_aircraft_columns(table, keys, settings):
             header.restoreState(default)
         header.setSortIndicator(-1, Qt.SortOrder.AscendingOrder)
 
-    def save():
+    def save() -> None:
         settings.setValue(storage_key, header.saveState())
 
     # Resizing a column emits several signals for one drag.
@@ -44,8 +44,9 @@ def install_aircraft_columns(table, keys, settings):
     button.setAccessibleName('Choose aircraft table columns')
     button.setToolTip('Show, hide or reorder aircraft columns')
 
-    def choose():
+    def choose() -> None:
         dialog = QDialog(button.window())
+        dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         dialog.setWindowTitle('Aircraft table columns')
         layout = QVBoxLayout(dialog)
         columns = QListWidget()
@@ -53,7 +54,9 @@ def install_aircraft_columns(table, keys, settings):
         layout.addWidget(columns)
         for visual in range(header.count()):
             logical = header.logicalIndex(visual)
-            item = QListWidgetItem(table.horizontalHeaderItem(logical).text(), columns)
+            heading = table.horizontalHeaderItem(logical)
+            title = heading.text() if heading is not None else keys[logical].replace('_', ' ').title()
+            item = QListWidgetItem(title, columns)
             item.setData(Qt.ItemDataRole.UserRole, logical)
             item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
             item.setCheckState(Qt.CheckState.Unchecked if header.isSectionHidden(logical)
@@ -72,21 +75,21 @@ def install_aircraft_columns(table, keys, settings):
         actions.rejected.connect(dialog.reject)
         restore_widths = False
 
-        def sync():
+        def sync() -> None:
             row = columns.currentRow()
             earlier.setEnabled(row > 0)
             later.setEnabled(0 <= row < columns.count() - 1)
             actions.button(QDialogButtonBox.StandardButton.Ok).setEnabled(any(
                 columns.item(i).checkState() == Qt.CheckState.Checked for i in range(columns.count())))
 
-        def move(step):
+        def move(step: int) -> None:
             row = columns.currentRow()
             if 0 <= row + step < columns.count():
                 item = columns.takeItem(row)
                 columns.insertItem(row + step, item)
                 columns.setCurrentItem(item)
 
-        def reset():
+        def reset() -> None:
             nonlocal restore_widths
             restore_widths = True
             items = [columns.takeItem(0) for _ in range(columns.count())]
@@ -102,7 +105,8 @@ def install_aircraft_columns(table, keys, settings):
         columns.currentRowChanged.connect(sync)
         columns.itemChanged.connect(sync)
         sync()
-        if dialog.exec() == QDialog.DialogCode.Accepted:
+
+        def apply_columns() -> None:
             if restore_widths:
                 sort_col, sort_order = header.sortIndicatorSection(), header.sortIndicatorOrder()
                 header.restoreState(default)
@@ -113,7 +117,9 @@ def install_aircraft_columns(table, keys, settings):
                 header.moveSection(header.visualIndex(logical), visual)
                 header.setSectionHidden(logical, item.checkState() != Qt.CheckState.Checked)
             save()
-        dialog.deleteLater()
+
+        dialog.accepted.connect(apply_columns)
+        dialog.open()
 
     button.clicked.connect(choose)
     return button

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-app="${1:?usage: check-linux-desktop.sh /path/to/FlightRadar24}"
+app="${1:?usage: check-linux-desktop.sh /path/to/OmniRadar}"
 app="$(readlink -f "$app")"
 if ! command -v xvfb-run >/dev/null || ! command -v xdotool >/dev/null; then
   echo 'Install xvfb and xdotool to run the frozen desktop lifecycle check.' >&2
@@ -32,18 +32,18 @@ for _ in $(seq 1 150); do
   sleep 0.1
 done
 if [[ "$ready" != 1 ]]; then
-  echo 'Frozen FlightRadar24 desktop did not reach its native ready state.' >&2
+  echo 'Frozen OmniRadar desktop did not reach its native ready state.' >&2
   exit 1
 fi
 
 window=''
 for _ in $(seq 1 50); do
-  window="$(xdotool search --name FlightRadar24 2>/dev/null | head -n1 || true)"
+  window="$(xdotool search --name OmniRadar 2>/dev/null | head -n1 || true)"
   [[ -n "$window" ]] && break
   sleep 0.1
 done
 if [[ -z "$window" ]]; then
-  echo 'The native FlightRadar24 window was not visible under Xvfb.' >&2
+  echo 'The native OmniRadar window was not visible under Xvfb.' >&2
   exit 1
 fi
 xdotool windowclose "$window"

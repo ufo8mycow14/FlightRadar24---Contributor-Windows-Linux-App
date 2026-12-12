@@ -10,7 +10,7 @@ class WindowsBuildGuardTests(unittest.TestCase):
     def test_full_xng_runtime_guards_match_installer(self):
         contract = runpy.run_path(str(ROOT / 'work/xng_package.py'))
         version = runpy.run_path(str(ROOT / 'src/frw/__init__.py'))['__version__']
-        inno = (ROOT / 'installer/FlightRadar24.iss').read_text(encoding='utf-8')
+        inno = (ROOT / 'installer/OmniRadar.iss').read_text(encoding='utf-8')
         self.assertIn(f'#define AppVersion "{version}"', inno)
         self.assertIn(version, contract['FULL_XNG_WINDOWS_VERSIONS'])
         for supported in contract['FULL_XNG_WINDOWS_VERSIONS']:
@@ -29,7 +29,7 @@ class WindowsBuildGuardTests(unittest.TestCase):
 
     def test_0200_requires_stable_selector_binary_provenance_and_sources(self):
         setup = (ROOT / 'installer/build_setup.py').read_text(encoding='utf-8')
-        inno = (ROOT / 'installer/FlightRadar24.iss').read_text(encoding='utf-8')
+        inno = (ROOT / 'installer/OmniRadar.iss').read_text(encoding='utf-8')
 
         for path in (
             'runtime/decoder/xng/soapy/Library/lib/SoapySDR/modules0.8/rtlsdrStableSupport.dll',

@@ -33,6 +33,21 @@ class ApiDataServiceTests(unittest.TestCase):
         self.assertTrue(all(0 < provider["daily_limit"] <= MAX_BUDGET
                             for provider in settings["providers"].values()))
 
+    def test_manual_route_and_gap_survive_restart_without_fallback(self):
+        self.enable('opensky')
+        self.service.configure({'providers': {'opensky': {'min_interval_seconds': 90}}})
+        self.enable('flightaware')
+        self.providers.fetch.return_value = ([], None)
+        self.assertEqual(self.service.refresh(provider='opensky')['provider'], 'opensky')
+        self.assertFalse(self.service.refresh(provider='opensky')['provider'])
+        self.assertEqual(self.providers.fetch.call_count, 1)
+        self.assertEqual(self.service.refresh()['provider'], 'flightaware')
+        restored = ApiDataService(Path(self.temporary.name), providers=self.providers, clock=self.clock)
+        self.addCleanup(restored.close)
+        self.assertFalse(restored.refresh(provider='opensky')['provider'])
+        self.clock.return_value += 91
+        self.assertEqual(restored.refresh(provider='opensky')['provider'], 'opensky')
+
     def test_successful_request_is_cached_and_charged(self):
         self.enable("opensky")
         self.providers.fetch.return_value = ([{"icao24": "406a9f"}], 399)

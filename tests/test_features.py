@@ -11,7 +11,7 @@ import sys
 import tempfile
 import time
 import unittest
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path[:0]=[str(ROOT/'src'),str(ROOT/'work/applibs'),str(ROOT/'work/desktoplibs')]
@@ -21,7 +21,6 @@ from frw.aircraft import Aircraft
 from frw.config import validate,ConfigError,Settings
 from frw.control import Controller
 from frw.runtime import Receiver,EventLog
-from frw.streams import Frame
 
 def rule(**changes):
     value={'id':'test-rule','name':'Low nearby aircraft','enabled':True,'filter':{**FILTER_DEFAULT,'altitude_max':1000},
@@ -137,6 +136,18 @@ class HistoryTests(unittest.TestCase):
         self.assertEqual(report['summary']['closest_nm'],0)
         self.assertEqual(sum(p['messages'] for p in report['traffic']),5)
         self.assertEqual(self.store.report(self.config,24,'playback',now=self.now+1400)['summary']['messages'],1)
+
+    def test_overlapping_history_reads_are_isolated_and_invalidated_on_write(self):
+        self.store.write([(self.now, 'live', observation())], [], self.config, (0, 0))
+        with patch.object(self.store, '_read_report', wraps=self.store._read_report) as query:
+            first = self.store.report(self.config)
+            first['summary']['messages'] = -1
+            self.assertEqual(self.store.report(self.config)['summary']['messages'], 1)
+            self.assertEqual(query.call_count, 1)
+            self.store.write([(self.now+1, 'live', observation())], [], self.config, (0, 0))
+            self.assertEqual(self.store.report(self.config)['summary']['messages'], 2)
+            self.assertEqual(self.store.report(self.config, mode='playback')['summary']['messages'], 0)
+            self.assertEqual(query.call_count, 3)
 
     def test_callsign_date_and_days_are_independent_of_aircraft_encounter_counts(self):
         midnight = dt.datetime.combine(dt.date.today(), dt.time()).timestamp()

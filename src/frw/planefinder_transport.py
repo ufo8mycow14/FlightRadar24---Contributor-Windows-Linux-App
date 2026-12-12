@@ -1,13 +1,13 @@
 """Write-only HTTPS transport for current local Plane Finder observations.
 
-This deliberately identifies FlightRadar24 as the sender. It does not implement
+This deliberately identifies OmniRadar as the sender. It does not implement
 Plane Finder's streaming protocol, registration flow, API reads, redirects or
 client-control messages.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import timezone
 from email.utils import parsedate_to_datetime
 import gzip
 import json
@@ -255,7 +255,7 @@ class PlaneFinderTransport:
 
         metadata = {
             'sharecode': self._share_code,
-            'client_version': f'FlightRadar24 Windows {__version__}',
+            'client_version': f'OmniRadar Windows {__version__}',
             'client_architecture': platform.machine().lower()[:32] or 'unknown',
             'start_time': self._started_at,
             'lat': lat,
@@ -278,7 +278,7 @@ class PlaneFinderTransport:
                 'Accept': 'application/json',
                 'Content-Type': 'text/json',
                 'Content-Encoding': 'gzip',
-                'User-Agent': f'FlightRadar24-Windows/{__version__} (independent ADS-B data sharer)',
+                'User-Agent': f'OmniRadar-Windows/{__version__} (independent ADS-B data sharer)',
             },
         )
         try:

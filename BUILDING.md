@@ -1,4 +1,4 @@
-# Build and run FlightRadar24
+# Build and run OmniRadar
 
 ## Source application
 
@@ -22,6 +22,7 @@ The optional [.env.example](.env.example) lists **test-process** defaults. The a
 
 ```powershell
 .\.venv\Scripts\python.exe scripts/check-source.py
+.\.venv\Scripts\python.exe scripts/check-controls.py
 .\.venv\Scripts\python.exe scripts/generate-help.py
 ```
 
@@ -40,7 +41,7 @@ The public repository intentionally excludes native/vendor binaries and private 
 ```text
 runtime/
   decoder/dump1090.exe
-  decoder/xng/xng.exe, provenance.json  (complete Windows 0.19.x release)
+  decoder/xng/xng.exe, provenance.json  (complete Windows release)
   decoder/xng/soapy/Library/  (SoapySDR + RTL-SDR runtime DLLs)
   decoder/xng/soapy/Library/lib/SoapySDR/modules0.8/rtlsdrStableSupport.dll
   decoder/xng/soapy/provenance.json
@@ -58,7 +59,7 @@ runtime/
 
 The official `fr24feed` binary is proprietary. The public Windows installer excludes it. Its optional sharing task obtains the unchanged, pinned 1.0.57-1 archive directly from the vendor over HTTPS, verifies the archive and executable SHA-256 values, and retains its notices. The receiver and driver setup work without that optional download. See [release and corresponding-source information](docs/RELEASE.md).
 
-The complete Windows 0.19.x package also includes Airframes xng v0.35.1 (Windows x64) and a verified relocatable SoapySDR/RTL-SDR runtime. Stage the official xng release and sidecars, their source archives, recipes, notices and provenance before building:
+The complete Windows package also includes Airframes xng v0.35.1 (Windows x64) and a verified relocatable SoapySDR/RTL-SDR runtime. Stage the official xng release and sidecars, their source archives, recipes, notices and provenance before building:
 
 ```powershell
 & .\scripts\stage-airframes-xng.ps1
@@ -72,17 +73,21 @@ Once a complete runtime has been lawfully prepared:
 
 ```powershell
 python -m pip install -r requirements.txt -r requirements-desktop.txt -r requirements-build.txt
-python build.py --dist-dir C:\FlightRadarBuild\dist --work-dir C:\FlightRadarBuild\build
-python installer/build_setup.py --package C:\FlightRadarBuild\dist\FlightRadar24 --output C:\FlightRadarBuild\setup --iscc 'C:\path\to\ISCC.exe'
+python build.py --full-windows-release --dist-dir C:\OmniRadarBuild\dist --work-dir C:\OmniRadarBuild\build
+python installer/build_setup.py --package C:\OmniRadarBuild\dist\OmniRadar --output C:\OmniRadarBuild\setup --iscc 'C:\path\to\ISCC.exe' --public-release
 ```
+
+The example assumes the vendor-free runtime described below. Use an empty output folder for every build. `--runtime-dir` points to the base runtime; `--xng-runtime-dir` points to the independently verified decoder bundle. `--desktop-libs` and `--build-libs` override the local staging directories for the pinned Qt and build distributions. Do not mix different PySide and Shiboken versions. Use the licences and source references for the actual Qt components in the package. Verify the resulting package before installation, including the AIS and serial dependencies, the web and help assets and the absence of the proprietary feeder.
+
+For an upgrade, back up the existing program and the closed profile first. Keep the installer identity and installed directory; never run both launchers against one profile. Verify the original preferences, the optional feeder and reception afterwards. A previous `FlightRadarWindows` profile is deliberately reused, not renamed or copied. See [architecture and lifecycle](docs/ARCHITECTURE.md).
 
 For a public receiver package, prepare the runtime without `runtime/feeder/fr24feed` and pass `--public-release` to `installer/build_setup.py`. That option refuses a package containing the proprietary executable and enables the optional vendor-download task. Keep the compatibility runtime, offline driver helper and all notices. Pair the installer with the matching app source, dependency source archive and SHA256SUMS file on the same release page. `docs/RELEASE-SOURCES.json` records the exact dependency source versions and digests for the base dependencies. The corresponding-source download also includes the newer receiver components.
 
-For 1.0.0 use a **fresh** output directory, the complete staged runtime and `--full-windows-release`. `work/xng_package.py` contains the shared Windows release version lists. The Inno fallback version and full-runtime checks must match. Check them with `python -m unittest discover -s tests -p test_windows_build_guards.py`. Before distributing a binary, verify the exact packaged source, third-party notices, corresponding source and checksums. A source push is not a binary release.
+For a full Windows build use a **fresh** output directory, the complete staged runtime and `--full-windows-release`. `work/xng_package.py` contains the shared Windows release version lists. The Inno fallback version and full-runtime checks must match. Check them with `python -m unittest discover -s tests -p test_windows_build_guards.py`. Before distributing a binary, verify the exact packaged source, third-party notices, corresponding source and checksums. A source push is not a binary release.
 
 Test the optional download only in disposable folders with `FRW_TEST_VENDOR_DOWNLOAD=1 python -m unittest discover -s tests -p test_feeder_download.py -v`. Without that variable, the official-network integration test is skipped while rejection/preservation tests still run. These checks do not register an account, run a feeder, change a USB driver or read a receiver profile.
 
-Use Inno Setup 6 for the installer. The windowed one-folder package contains `FlightRadar24.exe`, `_internal`, `runtime`, licences and help. Keep them together. Qt shared libraries/plugins remain replaceable, and Qt WebEngine is excluded. For network source checkouts, keep build output/temp files on the build machine.
+Use Inno Setup 6 for the installer. The windowed one-folder package contains `OmniRadar.exe`, `_internal`, `runtime`, licences and help. Keep them together. Qt shared libraries/plugins remain replaceable, and Qt WebEngine is excluded. For network source checkouts, keep build output/temp files on the build machine.
 
 The builder narrows DLL discovery to the interpreter/Windows paths and cleans its analysis cache to avoid importing incompatible toolkit ICU DLLs. It requires Cygwin's matching console companion to prevent a visible fallback terminal during helper startup. Neither the build nor portable app installs a service, startup task or firewall rule. The complete installer checks only supported USB IDs/interfaces using its hash-pinned helper; Windows elevation and signature checks still apply.
 

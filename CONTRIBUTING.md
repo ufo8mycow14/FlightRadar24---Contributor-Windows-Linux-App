@@ -1,4 +1,4 @@
-# Contributing to FlightRadar24
+# Contributing to OmniRadar
 
 Start with the [README](README.md), [user guide](docs/USER-GUIDE.md) and [build instructions](BUILDING.md). Keep the application native: Qt Widgets, Qt Network and QPainter; no browser engine or webview in the desktop flow.
 

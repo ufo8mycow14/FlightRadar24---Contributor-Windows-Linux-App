@@ -34,7 +34,7 @@ def _remove_owned_session(path):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description='FlightRadar24 — native ADS-B receiver and feeder controller')
+    parser = argparse.ArgumentParser(description='OmniRadar — Combining Land Air & Sea · ADS-B and AIS receiver')
     parser.add_argument('--port', type=int, default=8754, help='Loopback port for explicit headless mode')
     parser.add_argument('--headless', '--no-browser', dest='headless', action='store_true',
                         help='Run the authenticated loopback control API without a desktop window')
@@ -46,8 +46,8 @@ def main(argv=None):
                         help='Open isolated dummy-data practice without a receiver or profile')
     parser.add_argument('--session-file', type=Path, help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
-    if os.name == 'nt':
-        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID('FlightRadar24')
+    if sys.platform == 'win32':
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID('OmniRadar')
     source = Path(__file__).resolve().parent
     if not getattr(sys, 'frozen', False):
         sys.path[:0] = [str(source.parent / 'work/desktoplibs'), str(source.parent / 'work/applibs')]
@@ -59,6 +59,8 @@ def main(argv=None):
         from frw.desktop import apply_desktop_style
         from frw.native_support import PracticeDialog
         app = QApplication.instance() or QApplication([])
+        if not isinstance(app, QApplication):
+            raise RuntimeError('Practice requires a graphical application.')
         apply_desktop_style(app)
         dialog = PracticeDialog()
         dialog.setWindowIcon(app.windowIcon())
@@ -70,7 +72,7 @@ def main(argv=None):
 
     # Preserve the established profile name. Acquire ownership before any profile
     # files, Settings or Receiver objects are opened or created.
-    directory = args.data_dir or data_directory('FlightRadarWindows')
+    directory = args.data_dir or data_directory()
     instance = ProfileInstance(directory)
     receiver = None
     server = None
@@ -135,9 +137,9 @@ def main(argv=None):
             except Exception as error:
                 cleanup_errors.append(error)
         if receiver is not None:
-            for error in cleanup_errors:
+            for cleanup_error in cleanup_errors:
                 try:
-                    receiver.log.add('app', 'Shutdown cleanup failed: ' + str(error))
+                    receiver.log.add('app', 'Shutdown cleanup failed: ' + str(cleanup_error))
                 except Exception:
                     pass
             try:
@@ -152,15 +154,16 @@ def main(argv=None):
             cleanup_errors.append(error)
         if cleanup_errors and sys.exc_info()[0] is None:
             raise RuntimeError('Application shutdown could not finish: ' + str(cleanup_errors[0]))
-        if not cleanup_errors and sys.exc_info()[0] is None and receiver is not None and getattr(receiver, 'pending_update', None):
+        pending_update = getattr(receiver, 'pending_update', None)
+        if not cleanup_errors and sys.exc_info()[0] is None and pending_update:
             from frw.updates import launch_update
-            launch_update(receiver.pending_update)
+            launch_update(pending_update)
 
 
 def report_startup_error(error, *, headless=False):
-    message = 'FlightRadar24 could not start.\n\n' + str(error)
-    if os.name == 'nt' and not headless:
-        ctypes.windll.user32.MessageBoxW(None, message, 'FlightRadar24', 0x10)
+    message = 'OmniRadar could not start.\n\n' + str(error)
+    if sys.platform == 'win32' and not headless:
+        ctypes.windll.user32.MessageBoxW(None, message, 'OmniRadar', 0x10)
     else:
         print(message, file=sys.stderr)
 

@@ -9,12 +9,12 @@ import unittest
 from unittest.mock import patch
 
 from frw.updates import (CHECK_INTERVAL, REPOSITORY, UpdatePreferences, check_release,
-                         download_release, parse_release, version_tuple, _Redirects)
+                         download_release, installation_supported, parse_release, version_tuple, _Redirects)
 from urllib.request import Request
 
 
 def release_fixture(version='0.8.0', payload=b'fictional installer'):
-    name = f'FlightRadar24-{version}-Windows-x64-Setup.exe'
+    name = f'OmniRadar-{version}-Windows-x64-Setup.exe'
     return {'tag_name':'v'+version,'draft':False,'prerelease':False,
             'html_url':f'https://github.com/{REPOSITORY}/releases/tag/v{version}',
             'assets':[{'name':name,'browser_download_url':f'https://github.com/{REPOSITORY}/releases/download/v{version}/{name}',
@@ -22,6 +22,22 @@ def release_fixture(version='0.8.0', payload=b'fictional installer'):
 
 
 class UpdateTests(unittest.TestCase):
+    def test_installation_requires_frozen_windows_omniradar(self):
+        with patch('frw.updates.sys') as runtime:
+            runtime.platform = 'win32'
+            runtime.frozen = True
+            runtime.executable = 'OmniRadar.EXE'
+            self.assertTrue(installation_supported())
+            for executable in ('other.exe', 'FlightRadar24.exe', 'not-OmniRadar.exe'):
+                runtime.executable = executable
+                self.assertFalse(installation_supported())
+            runtime.executable = 'OmniRadar.exe'
+            runtime.frozen = False
+            self.assertFalse(installation_supported())
+            runtime.frozen = True
+            runtime.platform = 'linux'
+            self.assertFalse(installation_supported())
+
     def test_version_order_avoids_downgrades_and_prereleases(self):
         self.assertGreater(version_tuple('0.10.0'),version_tuple('0.9.9'))
         for version in ('0.8.0','1.0.0'):
@@ -84,11 +100,11 @@ class UpdateTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix='frw update ') as temporary:
             folder=Path(temporary)
             payload=b'fictional installer, never executed'
-            installer=folder/'FlightRadar24-0.8.0-Windows-x64-Setup.exe'
+            installer=folder/'OmniRadar-0.8.0-Windows-x64-Setup.exe'
             installer.write_bytes(payload)
             request=folder/'request.json'
             request.write_text(json.dumps({'version':'0.8.0','installer':str(installer),
-                'executable':str(folder/'FlightRadar24.exe'),'profile':str(folder/'profile with spaces'),
+                'executable':str(folder/'OmniRadar.exe'),'profile':str(folder/'profile with spaces'),
                 'sha256':hashlib.sha256(payload).hexdigest(),'size':len(payload),'resume_receiver':False}),encoding='utf-8')
             command=['powershell.exe','-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass',
                      '-File',str(root/'src/frw/data/Apply-Update.ps1'),'-Request',str(request),

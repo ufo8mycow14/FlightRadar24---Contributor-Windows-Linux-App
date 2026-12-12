@@ -34,6 +34,7 @@ class Element {
 }
 
 const ids = [
+  'api-data-positions-route', 'api-data-flights-route', 'opensky-gap', 'planefinder-gap', 'flightaware-gap',
   'api-data-notice', 'api-data-save', 'api-data-bounds', 'api-data-automatic', 'api-data-interval', 'api-data-flight-ident',
   'api-data-positions-refresh', 'api-data-flights-refresh', 'api-data-positions-rows', 'api-data-flights-rows',
   'api-data-positions-result-status', 'api-data-flights-result-status', 'api-data-positions-empty', 'api-data-flights-empty',

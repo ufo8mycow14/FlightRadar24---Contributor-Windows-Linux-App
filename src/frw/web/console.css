@@ -1,0 +1,153 @@
+:root {
+  --deep: #081421;
+  --surface: #142637;
+  --horizon: #2b465d;
+  --foam: #8af3dd;
+  --ice: #d5e6f4;
+  --sun: #ffda78;
+  --muted: #344d5d;
+  --accent: #00534f;
+  --accent-dark: #063b3a;
+  --line: #a1b3bf;
+  --paper: #edf3f6;
+  --ink: #102638;
+}
+html { scroll-padding-top: 7rem; }
+body { line-height: 1.5; }
+.sidebar .brand { align-items: center; font-size: 1.35rem; gap: 9px; }
+.sidebar .brand small { font-size: .70rem; color: var(--ice); letter-spacing: 0; text-transform: none; font-weight: 500; }
+.sidebar .nav { color: #e4eff9; min-height: 44px; }
+.sidebar .nav.active { color: var(--foam); background: #153b42; box-shadow: inset 3px 0 var(--foam); }
+.shell .topbar .actions { flex-wrap: wrap; gap: 8px; }
+#page-api-data th { color: #253d4b; background: #eaf1f5; }
+.shell .page .reception-grid:empty, .shell .page .aircraft-detail-grid:empty { display: none; }
+.shell #traffic-mode { width: auto; min-width: 108px; padding: 6px 10px; margin: 0; font-size: .94rem; }
+.shell label[for="traffic-mode"] { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+.shell .map-panel .panel-heading .actions { align-items: center; }
+body:has(#page-overview:not([hidden])) .workspace-grid .map-panel .map-wrap {
+  height: clamp(400px, 56dvh, 880px); min-height: 400px; flex: none;
+}
+body:has(#page-overview:not([hidden])) .workspace-grid .map-panel { align-self: start; grid-row: auto; }
+body:has(#page-overview:not([hidden])) .workspace-grid .shipping { align-self: start; }
+.shell .page .shipping .ship-controls { margin: 8px 0; padding: 0; }
+.shell .page .shipping .ship-controls label { margin: 0; }
+.shell .page .shipping .ship-controls input { margin: 0; }
+.shell .page .shipping .shipping-list { margin: 0; max-height: 216px; }
+.shell .page .shipping pre { margin: 4px 0; max-height: 150px; }
+.shell .page .shipping p { margin: 0; }
+.shell #marine-credit:not([hidden]) { display: inline-flex; align-items: center; min-height: 44px; }
+.sidebar #quit, #page-overview .workspace-grid .workspace-widget th button[data-sort-aircraft],
+body:has(#page-overview:not([hidden])) .workspace-widget #search,
+body:has(#page-overview:not([hidden])) #acars-widget :is(#acars-protocol-filter,#acars-clear,#acars-filter) {
+  min-height: 44px;
+}
+.shell #page-overview .reception-grid, .shell #page-overview .aircraft-detail-grid { margin-block: 0; gap: 0; }
+.shell #page-overview .workspace-grid { margin-top: 0; }
+body:has(#page-overview:not([hidden])) .workspace-grid .map-panel > footer { font-size: .79rem; flex-wrap: wrap; gap: 5px; }
+body:has(#page-overview:not([hidden])) #acars-widget > .panel-heading .workspace-widget-tools button { min-height: 44px; }
+.map-wrap .leaflet-bar a { min-height: 44px; min-width: 44px; line-height: 44px; }
+.map-wrap .airspace-view { left: 68px; }
+body:has(#page-overview:not([hidden])) .workspace-grid .map-panel .aircraft-map-key { max-width: calc(100% - 20px); }
+.shell .topbar .eyebrow, .shell .intro p, .shell .card .muted, .shell .card .field-hint,
+.shell .receiver-view-heading .muted, .shell .app-footer p, .shell .savebar p { color: var(--muted); }
+.shell .app-footer { color: var(--ink); background: var(--paper); }
+.shell .card a, .shell .card .text-button { color: #004541; text-decoration: underline; }
+.shell .topbar .pill { background: #d7f5ee; color: #003b38; }
+.shell .topbar .pill.error { background: #ffe4e5; color: #62001e; }
+.shell .page button.primary, .shell .savebar .primary, .shell .topbar button.primary {
+  background: #004742; border-color: #004742; color: white;
+}
+.shell .page input::placeholder, .shell .page textarea::placeholder { color: #445462; opacity: 1; }
+body:not(:has(#page-overview:not([hidden]))) :is(.intro,.savebar,.card) { border-radius: 12px; }
+body:not(:has(#page-overview:not([hidden]))) .intro { border-left: 4px solid #00736a; padding-left: 1rem; }
+.shell .page .card, .shell .page fieldset { min-width: 0; overflow-wrap: anywhere; }
+.shell button:not(.leaflet-marker-icon), .shell input:not([type="checkbox"],[type="radio"]),
+.shell select, .shell summary, .console-dialog button, .console-dialog input:not([type="checkbox"]) {
+  min-height: 44px; min-width: 44px;
+}
+.shell :is(label,.check):has(input:is([type="checkbox"],[type="radio"])), .console-dialog label:has([type="checkbox"]) {
+  display: flex; align-items: center; gap: .5rem; min-height: 44px; cursor: pointer;
+}
+body :is(input[type="checkbox"],input[type="radio"]) { width: 22px; height: 22px; flex: none; }
+body :is(a,button,input,textarea,select,summary,[tabindex]):focus-visible {
+  outline: 3px solid var(--sun) !important; outline-offset: 2px; box-shadow: 0 0 0 6px #082537 !important;
+}
+body:has(#page-overview:not([hidden])) .topbar #find-tools,
+body:has(#page-overview:not([hidden])) .workspace-widget :is(.secondary,select),
+.console-dialog .secondary, #journal-open {
+  background: #20384c; color: #f2f9ff; border: 1px solid #839db0;
+  min-height: 44px; min-width: 44px; border-radius: 7px; line-height: 1.35;
+}
+body:has(#page-overview:not([hidden])) .workspace-widget .secondary:hover,
+#journal-open:hover, .console-dialog button.secondary:hover { background: #294a61; }
+body:has(#page-overview:not([hidden])) .workspace-widget .workspace-widget-tools button { min-height: 44px; }
+body:has(#page-overview:not([hidden])) .shell .workspace-grid .panel-heading { flex-wrap: wrap; gap: 8px; }
+body:has(#page-overview:not([hidden])) .shell .workspace-grid .panel-heading .actions { flex-wrap: wrap; min-width: 0; }
+.shell .shipping .ship-controls { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; align-items: center; }
+.shell .shipping .ship-controls > :is(input,select,button) { flex: 1 1 auto; min-width: 0; }
+.shell .shipping .ship-controls > input { flex: 1 1 100%; }
+.shell .shipping .ship-controls label, .shell .map-panel label.compact { color: var(--ice); }
+.shell .shipping .ship-controls input, .console-dialog :is(input, select) {
+  background: var(--deep); color: #f6fbff; border: 1px solid #839db0; accent-color: var(--foam);
+}
+.shell .shipping .ship-controls input::placeholder, .console-dialog input::placeholder { color: #bdd1e2; }
+.shell .shipping p, .shell .shipping a { color: var(--ice); padding-block: 4px; }
+.shell .shipping a { color: var(--foam); }
+.shell .shipping-list { max-height: 38vh; overflow: auto; padding: 6px; margin-bottom: 8px; }
+.shell .shipping-list button, .console-dialog #tool-options button {
+  display: block; width: 100%; text-align: left; background: #1b3347; color: #f0f7ff;
+  border: 0; border-bottom: 1px solid #476277; border-radius: 0; white-space: pre-line;
+  font-variant-numeric: tabular-nums; line-height: 1.5; padding: .6rem; font-size: .94rem;
+}
+.shell .shipping-list button:hover, .console-dialog #tool-options button:hover { background: #294a61; }
+.shell .shipping-list button[aria-pressed="true"] { color: #081421; background: var(--foam); font-weight: 650; }
+.shell .shipping pre, .console-dialog pre {
+  overflow: auto; max-height: 23vh; color: var(--ice); background: var(--deep); padding: .8rem; white-space: pre-wrap;
+  font: .925rem/1.55 ui-monospace, monospace; overflow-wrap: anywhere; border-radius: 8px;
+}
+.console-dialog {
+  background: var(--surface); color: #f3f9ff; color-scheme: dark; border: 1px solid #7595ae;
+  box-shadow: 0 20px 80px #050e1cb3; border-radius: 14px; padding: clamp(12px, 3vw, 26px);
+  max-height: 90dvh; width: min(96vw, 600px); overflow: auto; overflow-wrap: anywhere;
+}
+.console-dialog::backdrop { background: #030f1bba; }
+.console-dialog :is(h2,legend,label) { color: white; }
+.console-dialog p { color: var(--ice); margin: 10px 0; }
+.console-dialog fieldset { border: 1px solid #7895ab; border-radius: 9px; min-inline-size: 0; margin: 12px 0; }
+.console-dialog legend { padding: 4px; color: var(--foam); }
+.console-dialog input:not([type="checkbox"]), .console-dialog select { display: block; width: 100%; margin: 4px 0 10px; min-height: 44px; }
+.console-dialog .primary { background: var(--foam); color: #082537; }
+#journal-reading { max-height: 50dvh; }
+#tool-options { max-height: 48dvh; overflow: auto; margin-bottom: 1rem; padding: 6px; }
+.marine-marker { --hull: #64e4ff; position: relative; width: 44px; height: 44px; display: grid; place-items: center; }
+.marine-marker.partner { --hull: #d7baff; }
+.marine-marker.chosen { --hull: #ffda78; }
+.marine-marker.beacon { --hull: #ff667b; }
+.marine-marker > span { background: var(--hull); width: 14px; height: 14px; border: 2px solid #081421; }
+.marine-marker > .bow { height: 24px; border: none; background: #081421; clip-path: polygon(50% 0,100% 40%,90% 100%,10% 100%,0 40%); }
+.marine-marker > .bow::after { position: absolute; content: ''; inset: 3px 2px 2px; background: var(--hull); clip-path: inherit; }
+.marine-marker strong { position: absolute; left: 39px; color: var(--hull); background: var(--deep); padding: 5px; white-space: nowrap; }
+@media (max-width: 960px) {
+  body .shell .topbar { position: static !important; height: auto; flex-wrap: wrap; }
+  body .shell .topbar .actions { justify-content: flex-start; }
+  html { scroll-padding-top: 14px; }
+}
+@media (max-width: 520px) {
+  body .shell .airspace-view { left: 62px; padding: 2px; }
+  body:not(.workspace-detached) #page-overview { display: flex; flex-direction: column; }
+  body:not(.workspace-detached) #page-overview[hidden] { display: none; }
+  body:not(.workspace-detached) #page-overview .pulse { order: 1; margin-top: 12px; }
+  .shell .map-panel .panel-heading .actions { width: 100%; }
+  .shell .map-panel .panel-heading .actions > * { flex: 1 1 auto; }
+  body .shell .airspace-view button { padding-inline: 7px; font-size: .85rem; }
+  body .shell .workspace-grid .workspace-widget .panel-heading { flex-direction: column; align-items: flex-start; }
+  body .shell .workspace-grid .workspace-widget .workspace-widget-tools { margin-left: 0; }
+  body .shell .topbar .actions { width: 100%; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::after, *::before { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+}
+@media (forced-colors: active) {
+  body button[aria-pressed="true"], body .nav.active { outline: 3px solid Highlight; }
+  .marine-marker > span, .altitude-stem { background: CanvasText; }
+}

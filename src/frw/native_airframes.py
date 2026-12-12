@@ -106,7 +106,8 @@ class RadioProfileDialog(QDialog):
         self.gain.setRange(-10, 60)
         self.gain.setDecimals(1)
         self.gain.setSuffix(" dB")
-        self.gain.setValue(float(original.get("gain") if original.get("gain") is not None else 0))
+        gain = original.get("gain")
+        self.gain.setValue(float(gain) if gain is not None else 0.0)
         self.gain.setEnabled(original.get("gain") is not None)
         self.use_gain.setChecked(original.get("gain") is not None)
         self.use_gain.toggled.connect(self.gain.setEnabled)
@@ -150,10 +151,14 @@ class RadioProfileDialog(QDialog):
         for rate in (1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200,
                      230400, 460800, 921600):
             self.baud_rate.addItem(str(rate), rate)
-        baud_index = self.baud_rate.findData(int(original.get("baud_rate") or 115200))
+        default_speed = 38400 if current_protocol == 'ais' else 115200
+        baud_index = self.baud_rate.findData(int(original.get("baud_rate") or default_speed))
         self.baud_rate.setCurrentIndex(max(0, baud_index))
         self.baud_rate.setAccessibleName("USB serial baud rate")
         form.addRow("Serial speed", self.baud_rate)
+        self.ais_gps = QCheckBox('Read local GPS fixes (GGA / RMC)')
+        self.ais_gps.setChecked(bool(original.get('ais_gps')))
+        form.addRow(self.ais_gps)
         self.station = QLineEdit(str(original.get("station_id") or ""))
         self.station.setMaxLength(128)
         self.station.setAccessibleName("Airframes station identifier")
@@ -204,6 +209,7 @@ class RadioProfileDialog(QDialog):
         return self.serial_port.currentText().strip()
 
     def _protocol_changed(self, *_):
+        self.baud_rate.setCurrentIndex(self.baud_rate.findData(38400 if self.protocol.currentData() == 'ais' else 115200))
         self._preferred_template_id = None
         self._fill_decoders()
         self._apply_selected_template()
@@ -352,6 +358,7 @@ class RadioProfileDialog(QDialog):
         self.port.setEnabled(source in ("tcp", "tcp-listen", "udp"))
         self.serial_port.setEnabled(source == "serial")
         self.baud_rate.setEnabled(source == "serial")
+        self.ais_gps.setVisible(source == 'serial' and self.protocol.currentData() == 'ais')
         if source == "tcp-listen":
             self.host.setToolTip("Local address to accept the receiver connection on. Use 0.0.0.0 only when other devices must reach this computer.")
         elif source == "serial":
@@ -397,7 +404,7 @@ class RadioProfileDialog(QDialog):
         if self.source.currentData() == "serial":
             serial_port = self._serial_port_path()
             if not (re.fullmatch(r"(?i)COM[1-9][0-9]{0,2}", serial_port)
-                    or re.fullmatch(r"/dev/tty[A-Za-z0-9_.-]{1,80}", serial_port)
+                    or re.fullmatch(r"/dev/(?:tty|cu\.)[A-Za-z0-9_.-]{1,80}", serial_port)
                     or re.fullmatch(r"/dev/serial/by-(?:id|path)/[A-Za-z0-9_.:+-]{1,200}", serial_port)):
                 QMessageBox.warning(self, "Invalid serial port", "Use a port such as COM3 or /dev/ttyUSB0.")
                 self.serial_port.setFocus()
@@ -461,7 +468,7 @@ class RadioProfileDialog(QDialog):
                     result["device_index"] = f"serial:{serial}"
                 else:
                     index = device.get("index")
-                    result["device_index"] = int(index) if str(index).isdigit() else None
+                    result["device_index"] = int(str(index)) if str(index).isdecimal() else None
             else:
                 value = self.device.currentData()
                 if value is None:
@@ -476,6 +483,8 @@ class RadioProfileDialog(QDialog):
         elif result["source"] == "serial":
             result["serial_port"] = self._serial_port_path()
             result["baud_rate"] = int(self.baud_rate.currentData())
+            if result['protocol'] == 'ais' and self.ais_gps.isChecked():
+                result['ais_gps'] = True
             result["decoder_id"] = None
             result["device_key"] = None
             result["device_index"] = None
@@ -642,8 +651,8 @@ class AirframesDialog(QDialog):
     def _status_loaded(self, result, error=None):
         if not self._visible or error or not isinstance(result, dict):
             return
-        status = result.get("status") if isinstance(result.get("status"), dict) else {}
-        sharing = result.get("sharing") if isinstance(result.get("sharing"), dict) else {}
+        status = result["status"] if isinstance(result.get("status"), dict) else {}
+        sharing = result["sharing"] if isinstance(result.get("sharing"), dict) else {}
         self._render_profiles(status.get("profiles") or [])
         self._render_reports(status.get("messages"))
         self.status.setText(self._status_text(status, sharing))
@@ -658,7 +667,7 @@ class AirframesDialog(QDialog):
             self.status.setText("Airframes returned unreadable settings.")
             return
         self._state = result
-        settings = result.get("settings") if isinstance(result.get("settings"), dict) else {}
+        settings = result["settings"] if isinstance(result.get("settings"), dict) else {}
         self._profiles = copy.deepcopy(result.get("profiles") or [])
         self._catalog = copy.deepcopy(result.get("catalog") or [])
         self.share_enabled.setChecked(bool(settings.get("share_enabled")))
@@ -671,11 +680,11 @@ class AirframesDialog(QDialog):
         self.key_state.setText("An Airframes API key is saved securely." if settings.get("has_api_key")
                                else "No API key saved. Public lookups may work anonymously; account-specific data or entitlements may require a key.")
         self.remove_key.setEnabled(bool(settings.get("has_api_key")))
-        status = result.get("status") if isinstance(result.get("status"), dict) else {}
+        status = result["status"] if isinstance(result.get("status"), dict) else {}
         profiles = status.get("profiles") if isinstance(status.get("profiles"), list) else []
         self._render_profiles(profiles)
         self._render_reports(status.get("messages"))
-        sharing = result.get("sharing") if isinstance(result.get("sharing"), dict) else {}
+        sharing = result["sharing"] if isinstance(result.get("sharing"), dict) else {}
         self.status.setText(self._status_text(status, sharing))
         self.stateChanged.emit(copy.deepcopy(result))
 
@@ -886,8 +895,8 @@ class AirframesDialog(QDialog):
         dialog.deleteLater()
 
     def _save_airframes(self):
-        data = {"share_enabled": self.share_enabled.isChecked(),
-                "lookup_enabled": self.lookup_enabled.isChecked()}
+        data: dict[str, bool | str] = {"share_enabled": self.share_enabled.isChecked(),
+                                      "lookup_enabled": self.lookup_enabled.isChecked()}
         if self.api_key.text():
             data["api_key"] = self.api_key.text()
         self._action("/api/airframes", data, clear_key=bool(data.get("api_key")))

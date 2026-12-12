@@ -22,7 +22,7 @@ def input_label(receiver: str) -> str:
     return _INPUT_LABELS.get(receiver, 'Receiver input')
 
 
-def status_for_input(receiver: str) -> dict:
+def status_for_input(receiver: str) -> dict[str, str | dict[str, str]]:
     """Describe health fields the selected input cannot report.
 
     A saved antenna location and a timestamped sample stream do not establish

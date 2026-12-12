@@ -1,10 +1,12 @@
 """Typed local settings and per-user sharing-key storage."""
 from __future__ import annotations
-import base64, copy, ctypes, json, math, os, platform, re
+import copy, ctypes, json, math, os, platform, re
+import sys
 from pathlib import Path
+from typing import Any
 from .platform_support import key_storage_description
 
-DEFAULT = {
+DEFAULT: dict[str, Any] = {
     'receiver': 'usb', 'device': '0', 'host': '127.0.0.1', 'input_port': 30005,
     'serial_port': 'COM3', 'baudrate': 115200, 'iq_file': '', 'sample_rate': 2400000,
     'gain': -10.0, 'ppm': 0, 'agc': False, 'bias_tee': False,
@@ -149,7 +151,7 @@ def parse_pi24_ini(text):
                'windowmode', 'mpx', 'mlat', 'mlat-without-gps'}
     unknown = set(parsed) - allowed
     if unknown: raise ConfigError('Unsupported Flightradar24 settings: ' + ', '.join(sorted(unknown)))
-    values = copy.deepcopy(DEFAULT['pi24'])
+    values: dict[str, str | bool | int] = copy.deepcopy(DEFAULT['pi24'])
     result = {'pi24': values}
     for key in ('bs', 'raw', 'mpx'):
         if key in parsed:
@@ -182,7 +184,7 @@ def pi24_profile_values(config):
     }
 
 def protect(data: bytes, decrypt=False):
-    if os.name!='nt': raise ConfigError('Sharing-key storage requires Windows DPAPI.')
+    if sys.platform != 'win32': raise ConfigError('Sharing-key storage requires Windows DPAPI.')
     class Blob(ctypes.Structure): _fields_=[('size',ctypes.c_uint32),('data',ctypes.POINTER(ctypes.c_ubyte))]
     buf=ctypes.create_string_buffer(data);src=Blob(len(data),ctypes.cast(buf,ctypes.POINTER(ctypes.c_ubyte)));dst=Blob()
     fn=ctypes.windll.crypt32.CryptUnprotectData if decrypt else ctypes.windll.crypt32.CryptProtectData

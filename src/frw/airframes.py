@@ -7,10 +7,11 @@ from pathlib import Path
 
 from .airframes_lookup import AirframesLookup
 from .config import ConfigError, protect
+from .marine_exchange import MarineExchange
 
 
 class AirframesService:
-    def __init__(self, directory, bundle, *, reserved_devices, device_inventory, receiver_lock):
+    def __init__(self, directory, bundle, *, reserved_devices, device_inventory, receiver_lock, live_allowed=lambda: True):
         from .airframes_catalog import AirframesCatalogClient
         from .airframes_upload import AirframesUpload
         from .radio_decoders import decoder_catalog, resolve_decoder, stable_backend_available
@@ -47,11 +48,50 @@ class AirframesService:
         self.lookup = AirframesLookup(self._key, enabled=self.lookup_enabled)
         self.catalog_client = AirframesCatalogClient()
         self.uploader = AirframesUpload()
+        self.marine = MarineExchange(Path(directory))
+        self.live_allowed = live_allowed
         self.sources = RadioSources(directory, bundle=bundle, reserved_devices=reserved_devices,
                                     device_inventory=device_inventory,
                                     device_key_supported=lambda: stable_backend_available(bundle),
                                     decoder_catalog=decoder_catalog, decoder_resolver=resolve_decoder,
+                                    marine_output=self._marine_output,
                                     share=self.uploader.submit, sharing_enabled=lambda: self.share_enabled)
+
+    def _marine_output(self, source, lines):
+        if self.live_allowed():
+            self.marine.submit(source, lines)
+
+    def marine_status(self):
+        if not self.live_allowed():
+            return {'tracks': [], 'messages': [], 'fixes': [], 'profiles': [], 'active': 0,
+                    'provider': 'Shipping is paused during playback and practice.', 'remote': 0}
+        return self.marine.overlay(self.sources.shipping())
+
+    def configure_marine(self, changes):
+        with self._lock:
+            if self.sources.running:
+                raise ConfigError('Stop radio sources before changing partner feeds.')
+            profiles = self.sources.settings()['profiles']
+            allowed = {row['id'] for row in profiles if row['enabled'] and row['protocol'] == 'ais'
+                       and row['source'] == 'serial'}
+            return self.marine.configure(changes, allowed)
+
+    def _check_shared_sources(self, previous, proposed) -> None:
+        assigned = {target['source'] for target in self.marine.settings()['destinations'].values()
+                    if target['enabled']}
+        if not assigned:
+            return
+
+        def ports(profiles):
+            if not isinstance(profiles, list):
+                raise ConfigError('Provide a list of radio sources.')
+            return {item['id']: item.get('serial_port') for item in profiles
+                    if isinstance(item, dict) and item.get('id') in assigned and item.get('enabled')
+                    and item.get('protocol') == 'ais' and item.get('source') == 'serial'}
+
+        before = ports(previous)
+        if before.keys() != assigned or before != ports(proposed):
+            raise ConfigError('Disable partner sharing in Shipping before changing or removing an assigned AIS source.')
 
     def preferences(self):
         with self._lock:
@@ -100,6 +140,7 @@ class AirframesService:
             settings_changed = (sharing, lookup, sealed) != (self.share_enabled, self.lookup_enabled, self._sealed_key)
             previous_profiles = self.sources.settings()['profiles'] if 'profiles' in changes else None
             if previous_profiles is not None and previous_profiles != changes['profiles']:
+                self._check_shared_sources(previous_profiles, changes['profiles'])
                 self.sources.configure(changes['profiles'])
             if settings_changed or self.settings_error:
                 saved = {'share_enabled': sharing, 'lookup_enabled': lookup, 'protected_key': sealed}
@@ -135,9 +176,12 @@ class AirframesService:
             if self.share_enabled:
                 self.uploader.start()
             try:
+                if self.live_allowed():
+                    self.marine.start()
                 self.sources.start()
             except Exception:
                 if not self.sources.running:
+                    self.marine.stop()
                     self.uploader.stop()
                 raise
         return self.snapshot()
@@ -147,5 +191,8 @@ class AirframesService:
             try:
                 self.sources.stop()
             finally:
-                self.uploader.stop()
+                try:
+                    self.marine.stop()
+                finally:
+                    self.uploader.stop()
         return self.snapshot()

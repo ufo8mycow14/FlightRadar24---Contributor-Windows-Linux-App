@@ -1,2 +1,2 @@
-PySide6-Essentials==6.11.3
-shiboken6==6.11.3
+PySide6-Essentials==6.12.1
+shiboken6==6.12.1

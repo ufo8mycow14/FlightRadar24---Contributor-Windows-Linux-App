@@ -1,2 +1,4 @@
 pyModeS==3.7.0
 pyserial==3.5
+pyais==3.3.1
+attrs==26.1.0

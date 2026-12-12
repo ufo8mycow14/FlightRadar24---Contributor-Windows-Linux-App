@@ -168,8 +168,9 @@ def normalize_layout(layout, catalog=None):
                     "order": field.get("order") if isinstance(field.get("order"), int) else order,
                     "label": field.get("label", "")[:160] if isinstance(field.get("label", ""), str) else "",
                 })
+            title = saved.get("title")
             result["custom_groups"][group_id] = {
-                "title": saved.get("title", group_id)[:160] if isinstance(saved.get("title", group_id), str) else group_id,
+                "title": title[:160] if isinstance(title, str) else group_id,
                 "visible": saved.get("visible") if isinstance(saved.get("visible"), bool) else True,
                 "order": saved.get("order") if isinstance(saved.get("order"), int) else len(result["custom_groups"]),
                 "fields": fields,
@@ -492,6 +493,8 @@ class AircraftDetailLayoutDialog(QDialog):
         custom_groups = {}
         for section_index in range(self.tree.topLevelItemCount()):
             item = self.tree.topLevelItem(section_index)
+            if item is None:
+                continue
             role = item.data(0, Qt.ItemDataRole.UserRole)
             if not role:
                 continue
@@ -500,6 +503,8 @@ class AircraftDetailLayoutDialog(QDialog):
             custom_fields = []
             for field_index in range(item.childCount()):
                 child = item.child(field_index)
+                if child is None:
+                    continue
                 field_role = child.data(0, Qt.ItemDataRole.UserRole)
                 if not field_role:
                     continue

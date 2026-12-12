@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 
 from PySide6.QtCore import QObject, QRunnable, Qt, QThreadPool, Signal
-from PySide6.QtGui import QKeySequence, QShortcut, QTextDocument
+from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (QComboBox, QDialog, QFormLayout, QHBoxLayout, QLabel,
     QLineEdit, QPlainTextEdit, QPushButton, QScrollArea, QSizePolicy, QVBoxLayout, QWidget)
 
@@ -115,6 +115,7 @@ class Fr24CatalogDialog(QDialog):
         spec = BY_KEY[self.endpoint.currentData()]
         self.description.setText(f"{spec.description}\nCost: {spec.credits}")
         for key, label, required in spec.fields:
+            edit: QComboBox | QLineEdit
             if key == "period":
                 edit = QComboBox()
                 edit.addItems(("24h", "7d", "30d", "1y"))
@@ -148,13 +149,13 @@ class Fr24CatalogDialog(QDialog):
         if not isinstance(settings, dict):
             settings = {}
         for key, edit in self.fields.items():
-            if key == "limit":
+            if key == "limit" and isinstance(edit, QLineEdit):
                 value = settings.get("limit", 20)
                 edit.setText(str(value if type(value) is int and 1 <= value <= 5000 else 20))
                 edit.setPlaceholderText("Uses API settings result cap")
-            elif key == "bounds" and settings.get("bounds"):
+            elif key == "bounds" and isinstance(edit, QLineEdit) and settings.get("bounds"):
                 edit.setText(str(settings["bounds"]))
-            elif key == "period":
+            elif key == "period" and isinstance(edit, QComboBox):
                 edit.setCurrentText("24h")
 
     def run_query(self):

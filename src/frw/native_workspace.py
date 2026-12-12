@@ -41,7 +41,7 @@ def add_workspace_dock(
     area: Qt.DockWidgetArea,
     *,
     minimum_width: int = 240,
-) -> QDockWidget:
+) -> WorkspaceDock:
     """Put a named, movable, closable panel in a Qt workspace."""
     dock = WorkspaceDock(title, window)
     dock.setObjectName(name)

@@ -1,5 +1,6 @@
 """Offline tests for checksum-verified AIS NMEA and AIS-catcher JSON."""
 from pathlib import Path
+import json
 import sys
 import tempfile
 import unittest
@@ -7,8 +8,10 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from frw.ais_reports import AISReceiver, _ASCII6
-from frw.radio_sources import RadioSources, _ProfileWorker, validate_profile
+from frw.ais_reports import AISReceiver
+from frw.radio_sources import RadioSources, _ProfileWorker, _LineFramer, validate_profile
+
+_ASCII6 = "@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^- !\"#$%&'()*+,-./0123456789:;<=>?"
 
 
 def _checksum(body):
@@ -68,7 +71,102 @@ def _type5(mmsi=366967102, name="PACIFIC STAR", callsign="WDA1234", ship_type=70
     return _sentence(payload, fill=fill)
 
 
+def _frame(message_type, body, identity=123456789, **options):
+    payload, fill = _payload(_bits(6, message_type) + '00' + _bits(30, identity) + body)
+    return _sentence(payload, fill=fill, **options)
+
+
 class AISReportTests(unittest.TestCase):
+    def test_all_27_message_types_are_json_and_retain_wire_identity(self):
+        sizes = [168, 168, 168, 168, 424, 104, 72, 72, 168, 72, 168, 78, 72, 46,
+                 88, 96, 80, 168, 312, 72, 272, 168, 160, 160, 56, 80, 96]
+        for kind, size in enumerate(sizes, start=1):
+            with self.subTest(kind=kind):
+                sentence = _frame(kind, '0' * (size - 38), channel='B')
+                event, = AISReceiver().feed_nmea(sentence, received_at=1000)
+                self.assertEqual(event['message_type'], kind)
+                self.assertEqual(event['fields']['msg_type'], kind)
+                self.assertEqual(event['mmsi'], '123456789')
+                self.assertEqual(event['utc'], '1970-01-01T00:16:40+00:00')
+                self.assertEqual(event['channel'], 'B')
+                self.assertEqual(event['raw_nmea'], sentence)
+                self.assertNotRegex(json.dumps(event, allow_nan=False), 'rssi|ppm|icao')
+        for kind in (0, 1, 5, 8, 21, 24, 25, 26, 28, 63):
+            self.assertFalse(AISReceiver().feed_nmea(_frame(kind, '0')))
+
+    def test_safety_text_does_not_create_position_or_appear_on_the_next_track(self):
+        receiver = AISReceiver()
+        for kind, prefix in ((12, '00' + _bits(30, 998877665) + '00'), (14, '00')):
+            single = _frame(kind, prefix + _sixbit('TEST MESSAGE', 80))
+            payload = single.split(',')[5]
+            first = _sentence(payload[:50], total=2, number=1, sequence='7')
+            last = _sentence(payload[50:], total=2, number=2, sequence='7', fill=int(single[-4]))
+            self.assertEqual(receiver.feed_nmea(first), [])
+            event, = receiver.feed_nmea(last)
+            self.assertEqual(event['text'], 'TEST MESSAGE')
+            self.assertEqual(event['raw_nmea'], first + '\r\n' + last)
+            self.assertEqual(event.get('addressed_to'), '998877665' if kind == 12 else None)
+        self.assertFalse(receiver.snapshot())
+        self.assertNotIn('text', receiver.feed_nmea(_class_a(123456789))[0])
+
+    def test_weather_tide_notices_and_binary_fallback(self):
+        for function, offset in ((31, 50), (11, 49)):
+            data = '0' * (offset + 16) + _bits(7, 21) + _bits(7, 35) + _bits(9, 123)
+            body = '00' + _bits(10, 1) + _bits(6, function) + data.ljust(304, '0')
+            event, = AISReceiver().feed_nmea(_frame(8, body))
+            self.assertEqual(event['category'], 'Weather')
+            self.assertEqual(event['weather']['wind_knots'], 21)
+            self.assertEqual(event['weather']['wind_deg'], 123)
+            self.assertIn('wave_metres', event['weather'])
+            self.assertIn('current_knots', event['weather'])
+        for function, offset, width in ((14, 55, 7), (32, 49, 8)):
+            data = '0' * (9 + offset + 22) + _bits(9, 245) + _bits(width, 38)
+            body = '0' * 34 + _bits(10, 1) + _bits(6, function) + data
+            event, = AISReceiver().feed_nmea(_frame(6, body))
+            self.assertEqual(event['tide']['windows'][0]['speed_knots'], 3.8)
+            self.assertEqual(event['tide']['windows'][0]['direction_deg'], 245)
+        notice = '00' + _bits(10, 1) + _bits(6, 13) + _sixbit('TEST CLOSURE', 60) + '0' * 56
+        event, = AISReceiver().feed_nmea(_frame(8, notice))
+        self.assertEqual(event['closure']['reason'], 'TEST CLOSURE')
+        for kind in (6, 8, 25, 26):
+            body = {6: '0' * 34, 8: '00', 25: '01', 26: '01'}[kind]
+            body += _bits(10, 512) + _bits(6, 12) + '10111101' + ('0' * 20 if kind == 26 else '')
+            event, = AISReceiver().feed_nmea(_frame(kind, body))
+            self.assertEqual((event['dac'], event['fi'], event['binary_hex']), (512, 12, 'bd'))
+
+    def test_static_parts_beacons_and_age(self):
+        receiver = AISReceiver()
+        receiver.feed_nmea(_frame(24, '00' + _sixbit('TEST SHIP', 20)), received_at=10)
+        part = '01' + _bits(8, 70) + '0' * 42 + _sixbit('TEST123', 7) + _bits(9, 24) + '0' * 27
+        row, = receiver.feed_nmea(_frame(24, part), received_at=12)
+        self.assertEqual((row['name'], row['callsign'], row['to_bow']), ('TEST SHIP', 'TEST123', 24))
+        for prefix, label in ((970, 'AIS-SART'), (972, 'MOB'), (974, 'EPIRB-AIS')):
+            row, = receiver.feed_nmea(_class_a(prefix * 1000000 + 123456), received_at=20)
+            self.assertEqual(row['emergency'], label)
+        self.assertTrue(receiver.tracks(620)[0]['position_current'])
+        self.assertNotIn('latitude', receiver.tracks(621)[0])
+
+    def test_split_serial_lines_gps_checksum_and_forwarding_boundary(self):
+        profile = validate_profile({'protocol': 'ais', 'source': 'serial', 'serial_port': 'COM5', 'ais_gps': True})
+        self.assertEqual(profile['baud_rate'], 38400)
+        for port, speed in (('/dev/ttyACM0', 4800), ('/dev/ttyUSB0', 115200), ('/dev/cu.usbserial', 38400)):
+            self.assertEqual(validate_profile(dict(profile, serial_port=port, baud_rate=speed))['baud_rate'], speed)
+        forwarded = []
+        with tempfile.TemporaryDirectory() as directory:
+            owner = RadioSources(directory, marine_output=lambda source, lines: forwarded.extend(lines))
+            worker = _ProfileWorker(owner, profile)
+            framer = _LineFramer(worker._consume_line, worker._rejected)
+            fix = 'GPRMC,084204,A,3456.0,S,13830.0,E,0.0,0.0,121226,,,'
+            lines = [f'${fix}*{_checksum(fix)}', _class_a(), _frame(1, '0' * 130, kind='VDO'), _class_a()[:-2] + 'ZZ']
+            packet = ('\r\n'.join(lines) + '\r\n').encode('ascii')
+            for index in range(0, len(packet), 7):
+                framer.feed(packet[index:index + 7])
+            self.assertEqual((worker.accepted, worker.rejected), (3, 1))
+            self.assertAlmostEqual(owner.gps_fixes[profile['id']]['longitude'], 138.5)
+            self.assertEqual(forwarded, [_class_a()])
+            self.assertEqual(len(owner.shipping()['messages']), 2)
+            self.assertFalse(owner.snapshot()['messages'])
+
     def test_real_ais_sentence_decodes_identity_position_and_units(self):
         receiver = AISReceiver()
         # Established AIS sample payload with checksum recalculated for this test.
@@ -208,6 +306,26 @@ class AISReportTests(unittest.TestCase):
 
         spoofed_identity = {**message, "body": {**message["body"], "mmsi": 123456789}}
         self.assertEqual(receiver.feed_json(spoofed_identity, received_at=111.0), [])
+        spoofed_type = {**message, 'body': {**message['body'], 'msg_type': 5}}
+        self.assertEqual(receiver.feed_json(spoofed_type, received_at=111.0), [])
+        self.assertEqual(receiver.snapshot(now=111)[0]['last_seen'], 110)
+        receiver.reset_source('xng-ais')
+        self.assertFalse(receiver.tracks(now=111)[0]['position_current'])
+
+    def test_vdo_and_receiver_gps_never_reach_airframes(self):
+        sent = []
+        with tempfile.TemporaryDirectory() as directory:
+            owner = RadioSources(directory, share=sent.append, sharing_enabled=lambda: True)
+            profile = validate_profile(dict(protocol='ais', source='serial', serial_port='COM5', share=True, station_id='TEST'))
+            worker = _ProfileWorker(owner, profile)
+            own = _frame(1, '0' * 130, kind='VDO')
+            self.assertTrue(worker._accept_nmea(own, None))
+            envelope = dict(device='AIS-catcher', nmea=[own], gps='sensitive', **{'class':'AIS'})
+            self.assertTrue(owner._accept(profile, envelope))
+            self.assertFalse(sent)
+            self.assertTrue(owner._accept(profile, dict(envelope, nmea=[_class_a()])))
+            self.assertEqual(len(sent), 1)
+            self.assertNotIn('gps', sent[0]['payload'])
 
     def test_expiry_and_capacity_bound_fragment_and_vessel_state(self):
         receiver = AISReceiver(fragment_ttl=4, vessel_ttl=5, max_assemblies=1, max_vessels=1)

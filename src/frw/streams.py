@@ -98,11 +98,12 @@ class Broadcast:
             try:client,_=self.socket.accept()
             except socket.timeout:continue
             except OSError:break
-            client.settimeout(2);q=queue.Queue(256)
+            client.settimeout(2)
+            outgoing: queue.Queue[bytes] = queue.Queue(256)
             with self.lock:
                 if len(self.clients)>=32:client.close();continue
-                self.clients[client]=q
-            threading.Thread(target=self._send,args=(client,q),daemon=True).start()
+                self.clients[client]=outgoing
+            threading.Thread(target=self._send,args=(client,outgoing),daemon=True).start()
     def _send(self,client,q):
         try:
             while not self.stop.is_set():

@@ -16,9 +16,9 @@ from unittest.mock import Mock, patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / 'src'), str(ROOT / 'work/desktoplibs'), str(ROOT / 'work/applibs')]
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
-try:
-    import PySide6
-except ImportError:
+from importlib.util import find_spec
+
+if find_spec('PySide6') is None:
     QT_AVAILABLE = False
 else:
     from PySide6.QtCore import QCoreApplication, QEvent, QTimer, Qt, QSettings
@@ -531,6 +531,7 @@ class DesktopIntegrationTests(unittest.TestCase):
         self.assertFalse(panel.isVisible())
 
     def test_delayed_status_is_not_shown_as_current_or_polled_twice(self):
+        previous = self.window.last_status
         with patch.object(self.window.dispatcher, 'invoke') as invoke:
             self.window.poll()
             self.window._poll_started -= 9
@@ -539,8 +540,27 @@ class DesktopIntegrationTests(unittest.TestCase):
             self.assertIsNone(self.window._current_pulse)
             callbacks = [call.args[2] for call in invoke.call_args_list if call.args[0] == '/api/status']
             self.assertEqual(len(callbacks), 1)
-            callbacks[0](self.window.last_status)
+            self.assertFalse(self.window.map.canvas.rows)
+            callbacks[0](previous)
         self.assertIsNotNone(self.window._current_pulse)
+
+    def test_receiver_failure_removes_stale_returns_until_recovery(self):
+        self.receiver.status.update(aircraft=[self.receiver.details['A00001']])
+        self.refresh()
+        self.assertEqual(self.window.table.rowCount(), 1)
+        self.assertTrue(self.window.map.canvas.rows)
+        self.receiver.status_error = True
+        self.refresh()
+        self.assertFalse(self.window.map.canvas.rows)
+        self.assertFalse(self.window.map.canvas.flarm_tracks)
+        self.assertFalse(self.window.conflicts['alerts'])
+        self.assertEqual(self.window.table.rowCount(), 0)
+        self.assertIn('unavailable', self.window.map.summary.text())
+        self.receiver.status_error = False
+        self.refresh()
+        self.assertEqual(self.window.table.rowCount(), 1)
+        self.assertTrue(self.window.map.canvas.rows)
+        self.assertNotIn('unavailable', self.window.map.summary.text())
 
     def test_status_recovery_clears_only_its_notice_and_reads_actual_upload(self):
         self.receiver.status_error = True
@@ -594,8 +614,97 @@ class DesktopIntegrationTests(unittest.TestCase):
         self.assertLess(sorted_type_cells.index('A320 · FIREBIRD'),
                         sorted_type_cells.index('B738 · HELITAK'))
 
+    def test_shipping_docks_and_map_keep_aircraft_selection_separate(self):
+        window = self.window
+        self.assertIn('OmniRadar', window.windowTitle())
+        self.assertEqual(window.traffic.currentData(), 'air')
+        self.assertTrue(window.ships_dock.isHidden())
+        vessel = dict(mmsi='123456789', latitude=-34.7, longitude=138.5, position_current=True,
+                      data_source='AIS', name='Synthetic vessel', heading_deg=33)
+        message = dict(mmsi=vessel['mmsi'], category='Weather', title='Wind', channel='B',
+                       weather={'wind_knots': 9}, utc='2026-01-01T05:06:07Z')
+        feed = dict(tracks=[vessel], messages=[message], profiles=[], active=1)
+        service = Mock()
+        service.marine_status.return_value = feed
+        self.receiver.airframes_service = lambda: service
+        window.traffic.setCurrentIndex(window.traffic.findData('both'))
+        self.wait_for(lambda: bool(window.map.canvas.ships))
+        self.assertTrue(window.ships_dock.isVisible())
+        window.ships.messagesRequested.emit()
+        self.assertTrue(window.messages_dock.isVisible())
+        self.assertIn('9 kt', window.messages.model.data(window.messages.model.index(0, 3)))
+        window.messages_dock.setFloating(True)
+        self.assertTrue(window.messages_dock.isFloating())
+        window.ships.table.selectRow(0)
+        self.assertTrue(window.ships.show_on_map.isEnabled())
+        aircraft = window.selected
+        window.ships.show_on_map.click()
+        window.map.canvas.grab()
+        self.assertEqual(window.map.canvas._ship_markers[0][0], vessel['mmsi'])
+        self.assertEqual(window.map.canvas.selected_ship, vessel['mmsi'])
+        self.assertEqual(window.selected, aircraft)
+        window.ships.search.setText('absent')
+        self.assertEqual(window.ships.model.rowCount(), 0)
+        window.map.canvas.vesselSelected.emit(vessel['mmsi'])
+        self.assertEqual(window.ships._current()['name'], vessel['name'])
+        window.ships.pause.setChecked(True)
+        self.wait_for(lambda: window._marine_started is None)
+        service.marine_status.side_effect = OSError('offline')
+        window._refresh_marine()
+        self.wait_for(lambda: not window.map.canvas.ships)
+        self.assertEqual(window.ships.model.rowCount(), 1)
+        self.assertFalse(window.ships.show_on_map.isEnabled())
+        window.ships.pause.setChecked(False)
+        self.assertEqual(window.ships.model.rowCount(), 0)
+
+    def test_tool_finder_and_static_station_reading(self):
+        from frw.native_console import ToolFinder, JournalDialog
+        finder = ToolFinder(self.window._station_tools(), self.window)
+        finder.show()
+        finder.query.setText('3D MAP')
+        self.assertEqual(len(finder.matches), 1)
+        finder.activate_tool()
+        self.assertFalse(self.window.map.canvas.atc_radar)
+        self.window._open_journal()
+        journal = self.window.findChild(JournalDialog)
+        self.assertTrue(journal.report.isReadOnly())
+        original = journal.report.toPlainText()
+        self.window._status_unavailable('Synthetic failure')
+        self.assertEqual(journal.report.toPlainText(), original)
+        journal.reject()
+
+    def test_legacy_flat_map_opens_in_atc_radar(self):
+        self.ui_settings.setValue('airspace/view', 'map')
+        self.window.map.map_button.click()
+        self.window._restore_ui_state()
+        self.assertTrue(self.window.map.canvas.atc_radar)
+        self.assertTrue(self.window.map.radar_button.isChecked())
+        self.assertFalse(self.window.map.map_button.isChecked())
+
+    def test_atc_radar_choice_is_local_to_the_workspace(self):
+        window = self.window
+        self.assertTrue(window._atc_action.isChecked())
+        window._map3d_action.trigger()
+        self.assertTrue(window.map.map_button.isChecked())
+        window.map.radar_button.click()
+        self.assertTrue(window._atc_action.isChecked())
+        self.refresh()
+        window._save_ui_state()
+        self.assertEqual(self.ui_settings.value('airspace/view'), 'atc')
+        window._atc_action.trigger()
+        self.assertTrue(window.map.map_button.isChecked())
+        window._restore_ui_state()
+        self.assertTrue(window.map.canvas.atc_radar)
+        self.assertTrue(window._atc_action.isChecked())
+        window.map.map_button.click()
+        window._save_ui_state()
+        self.assertEqual(self.ui_settings.value('airspace/view'), 'map3d')
+        window.map.radar_button.click()
+        window._restore_ui_state()
+        self.assertTrue(window._map3d_action.isChecked())
+
     def test_aircraft_key_control_opens_guide_from_docked_or_detached_map(self):
-        with patch('frw.desktop.AircraftSymbolGuide.exec', return_value=0) as show_guide:
+        with patch('frw.desktop.AircraftSymbolGuide.open') as show_guide:
             self.window.map.key_button.click()
             self.assertEqual(show_guide.call_count, 1)
 
@@ -758,7 +867,7 @@ class DesktopIntegrationTests(unittest.TestCase):
         self.assertTrue(self.window.isFullScreen())
         QTest.keyClick(detached, Qt.Key.Key_F11)
         self.assertTrue(detached.isFullScreen())
-        self.app.setActiveWindow(self.window)  # main fixture is WA_DontShowOnScreen
+        self.app.setActiveWindow(self.window)
         self.app.processEvents()
         self.assertIs(self.app.activeWindow(), self.window)
         self.assertTrue(self.window._fullscreen_action.isChecked())

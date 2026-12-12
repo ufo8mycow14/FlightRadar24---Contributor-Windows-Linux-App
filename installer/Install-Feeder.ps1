@@ -39,12 +39,12 @@ function Write-Result([string]$Message) {
 
 try {
     $InstallRoot = (Resolve-Path -LiteralPath $InstallDirectory).ProviderPath
-    if (-not (Test-Path -LiteralPath (Join-Path $InstallRoot 'FlightRadar24.exe') -PathType Leaf)) {
-        throw 'Choose the installed FlightRadar24 application folder.'
+    if (-not (Test-Path -LiteralPath (Join-Path $InstallRoot 'OmniRadar.exe') -PathType Leaf)) {
+        throw 'Choose the installed OmniRadar application folder.'
     }
     $FeederDirectory = Join-Path $InstallRoot 'runtime\feeder'
     if (-not (Test-Path -LiteralPath $FeederDirectory -PathType Container)) {
-        throw 'The FlightRadar24 compatibility runtime is missing. Reinstall the application.'
+        throw 'The OmniRadar compatibility runtime is missing. Reinstall the application.'
     }
     $Destination = Join-Path $FeederDirectory 'fr24feed'
     if (Test-Path -LiteralPath $Destination) {

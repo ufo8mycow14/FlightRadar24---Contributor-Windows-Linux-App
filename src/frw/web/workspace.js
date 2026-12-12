@@ -18,7 +18,9 @@
   overview.append(grid);
 
   const definitions = [
-    ['map', '.map-panel', 'Local airspace map', 'map'],
+    ['map', '.map-panel', 'Traffic map', 'map'],
+    ['ships', '#ships-widget', 'Shipping', 'side', false],
+    ['marine-messages', '#marine-messages-widget', 'Shipping messages and weather', 'lower', false],
     ['acars', '#acars-widget', 'ACARS messages', 'side'],
     ['aircraft', '.aircraft-card', 'Aircraft traffic', 'map'],
     ['radar', '.radar-panel', 'Range radar', 'side'],
@@ -80,7 +82,7 @@
     heading.append(tools);
   }
 
-  for (const [id, selector, label, defaultGroup] of definitions) {
+  for (const [id, selector, label, defaultGroup, initial=true] of definitions) {
     const node = overview.querySelector(selector);
     if (!node) continue;
     const previous = Array.isArray(saved.widgets) ? saved.widgets.find(item => item.id === id) : null;
@@ -88,7 +90,7 @@
       id,
       node,
       label,
-      visible: previous?.visible !== false,
+      visible: detached===id || (previous ? previous.visible !== false : initial),
       group: previous?.group || defaultGroup,
       order: Number.isFinite(previous?.order) ? previous.order : widgets.size,
     };
@@ -145,7 +147,7 @@
       group: item.group,
       order,
     }));
-    localStorage.setItem(storageKey, JSON.stringify({ widgets: layout }));
+    try { localStorage.setItem(storageKey, JSON.stringify({ widgets: layout })); } catch {}
     apply();
     renderManager();
     if (focus) {
@@ -174,7 +176,7 @@
     }
     document.body.classList.toggle('workspace-detached', Boolean(detached));
     if (detached && widgets.has(detached)) {
-      document.title = `${widgets.get(detached).label} · FlightRadar24`;
+      document.title = `${widgets.get(detached).label} · OmniRadar`;
     }
   }
 
@@ -184,6 +186,13 @@
     Object.assign(widget, changes);
     save();
   }
+
+  window.showWorkspaceWidget = id => {
+    const widget=widgets.get(id);
+    if (!widget) return;
+    if (widget.node.classList.contains('workspace-is-detached')) openWidget(id);
+    else if (!widget.visible) updateWidget(id, {visible:true});
+  };
 
   function moveWidget(id, delta, action) {
     const list = ordered();

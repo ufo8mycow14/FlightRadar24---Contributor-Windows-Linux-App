@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import math
 import time
+from typing import Any, TypeGuard
 
 from PySide6.QtCore import QPointF, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QPainter, QPen, QPolygonF
@@ -22,7 +23,7 @@ def _valid_position(latitude, longitude):
             and -90 <= latitude <= 90 and -180 <= longitude <= 180)
 
 
-def _number(value):
+def _number(value: object) -> TypeGuard[float | int]:
     return (isinstance(value, (int, float)) and not isinstance(value, bool)
             and math.isfinite(value))
 
@@ -364,7 +365,7 @@ class _CoverageCanvas(QWidget):
         self.empty_message = 'Waiting for observed aircraft positions.'
         self._markers = []
         self.history_points = None
-        self.history_by_sector = [[] for _ in range(HISTORY_BEARING_SECTORS)]
+        self.history_by_sector: list[list[dict[str, Any]]] = [[] for _ in range(HISTORY_BEARING_SECTORS)]
         self.history_hours = 24
 
     def set_data(self, rows, config, selected='', now=None):
@@ -451,7 +452,7 @@ class _CoverageCanvas(QWidget):
     def _envelope(self):
         if self.history_points is not None:
             sector_count = HISTORY_BEARING_SECTORS
-            bins = [None] * sector_count
+            bins: list[dict[str, Any] | None] = [None] * sector_count
             for point in self.history_points:
                 index = point['bearing_sector'] % sector_count
                 current = bins[index]
@@ -509,7 +510,7 @@ class _CoverageCanvas(QWidget):
             painter.setPen(QPen(QColor('#315466'), 1))
 
         bins = self._envelope()
-        envelope_points = []
+        envelope_points: list[QPointF | None] = []
         for index, item in enumerate(bins):
             if item is None:
                 envelope_points.append(None)

@@ -48,7 +48,7 @@ def _heading_from_ident(ident: str) -> float | None:
 
 def main() -> int:
     airports = {entry['code'].upper() for entry in json.loads(AIRPORTS_PATH.read_text('utf-8'))}
-    req = urllib.request.Request(SOURCE_URL, headers={'User-Agent': 'FlightRadar24-RunwayPrep'})
+    req = urllib.request.Request(SOURCE_URL, headers={'User-Agent': 'OmniRadar-RunwayPrep'})
     with urllib.request.urlopen(req, timeout=30) as resp:
         raw = resp.read()
     source_sha = hashlib.sha256(raw).hexdigest()

@@ -1,7 +1,11 @@
 'use strict';
 const $=id=>document.getElementById(id);
-let token=location.hash.slice(1)||sessionStorage.getItem('frw-token')||'';
-if(token){sessionStorage.setItem('frw-token',token);history.replaceState(null,'',location.pathname+location.search);}
+let token=location.hash.slice(1);
+try {
+  if (token) sessionStorage.setItem('frw-token',token);
+  else token=sessionStorage.getItem('frw-token')||'';
+} catch {}
+if(location.hash)history.replaceState(null,'',location.pathname+location.search);
 const workspaceQuery=new URLSearchParams(location.search);
 const detachedWorkspace=workspaceQuery.get('workspace')||'';
 const detachedPopup=Boolean(detachedWorkspace&&workspaceQuery.has('owner')&&window.opener&&!window.opener.closed);
@@ -128,9 +132,9 @@ function navigate(next) {
   airframesViews.setActive(page === 'airframes');
   apiData.setActive(page === 'api-data');
   if (page === 'api-data') apiData.load().catch(error => showNotice(error.message, true));
-  if (page === 'receiver-views' && status) receiverViews.update(status, config);
+  if (page === 'receiver-views') receiverViews.update(status, config);
   if (page === 'overview') { renderAircraft(); FrwMap.resize(); }
-  if (page === 'logs') refreshLogs();
+  if (page === 'logs') refreshPanel('logs', refreshLogs);
 }
 function elapsed(seconds){if(seconds==null)return '—';seconds=Math.max(0,Math.floor(seconds));return seconds>=3600?`${Math.floor(seconds/3600)}h ${Math.floor(seconds%3600/60)}m`:`${Math.floor(seconds/60)}m ${seconds%60}s`;}
 function renderContributorStream() {
@@ -249,14 +253,22 @@ function setAircraftSort(key){
  renderAircraft();
 }
 function renderAircraft(){
- if(!status)return;
  const rows=filteredAircraft(),body=$('aircraft-body');
+ const focusId=body.contains(document.activeElement)?document.activeElement.dataset.aircraft:null;
  body.replaceChildren();
+ if(!status){
+  if(focusId)$('search').focus({preventScroll:true});
+  $('table-empty').hidden=false;
+  $('table-empty').textContent='Receiver unavailable · waiting for an update';
+  FrwMap.update([],config,selected,[],true);
+  drawRadar();
+  return;
+ }
  for(const row of rows){
   const metadata=aircraftMetadata(row),tr=document.createElement('tr');
   if(row.icao===selected)tr.className='selected';
   const first=document.createElement('td'),button=document.createElement('button');
-  button.className='icao';button.textContent=row.icao;
+  button.className='icao';button.textContent=row.icao;button.dataset.aircraft=row.icao;
   button.setAttribute('aria-label','Highlight aircraft '+row.icao);
   button.addEventListener('click',()=>selectAircraft(row.icao,true,true));
   first.append(button);tr.append(first);
@@ -276,6 +288,12 @@ function renderAircraft(){
  $('table-empty').hidden=rows.length>0;
  if(status.aircraft.length&&rows.length===0)$('table-empty').textContent='No aircraft match this filter.';
  else $('table-empty').textContent='No aircraft received yet. Reception depends on your antenna, location and nearby traffic.';
+ appendFlarmRows(body);
+ window.AircraftColumns?.applyRows();
+ if(focusId){
+  const target=Array.from(body.querySelectorAll('button.icao')).find(button=>button.dataset.aircraft===focusId);
+  (target||$('search')).focus({preventScroll:true});
+ }
  drawRadar();FrwMap.update(rows,config,selected,status.flarm?.tracks||[]);
 }
 async function loadAircraftKey(){
@@ -289,6 +307,12 @@ async function loadAircraftKey(){
  }finally{aircraftKeyLoading=false;}
 }
 function selectAircraft(icao,focus=false,userInitiated=false){
+ if(!status)return;
+ if(icao.startsWith('FLARM:')){
+  const track=(status.flarm?.tracks||[]).find(item=>'FLARM:'+String(item.id||'')===icao);
+  if(!track)return;
+  selected=icao;AircraftDetails.selectFlarm(track);renderAircraft();if(focus)FrwMap.focus(icao);return;
+ }
  if(detachedPopup){
   if(/^[0-9A-F]{6}$/i.test(String(icao)))window.WorkspaceWindows?.publishSelection(icao);
   selected=icao;renderAircraft();if(focus)FrwMap.focus(icao);return;
@@ -302,29 +326,26 @@ window.addEventListener('frw-workspace-selection',event=>{
  if(detachedPopup){selected=icao;renderAircraft();return;}
  selectAircraft(icao,false,false);
 });
-const renderAircraftBase=renderAircraft;
-renderAircraft=function(){
- renderAircraftBase();if(!status)return;
+function appendFlarmRows(body){
  const tracks=(status.flarm?.tracks||[]).filter(track=>Number.isFinite(track.expires_at)&&track.expires_at>Date.now()/1000);
- const body=$('aircraft-body');
  for(const track of tracks){
   const id='FLARM:'+String(track.id||''),tr=document.createElement('tr');if(id===selected)tr.className='selected';
-  const first=document.createElement('td'),button=document.createElement('button');button.className='icao';button.textContent='FLARM';button.setAttribute('aria-label','Show nearby FLARM traffic');button.addEventListener('click',()=>selectAircraft(id,true));first.append(button);tr.append(first);
+  const first=document.createElement('td'),button=document.createElement('button');button.className='icao';button.textContent='FLARM';button.dataset.aircraft=id;button.setAttribute('aria-label','Show nearby FLARM traffic '+(track.callsign||track.registration||track.id));button.addEventListener('click',()=>selectAircraft(id,true));first.append(button);tr.append(first);
   const values=[track.callsign||track.registration||'Nearby aircraft','—','—',Number.isFinite(track.altitude_m)?`${Math.round(track.altitude_m)} m`:'—',Number.isFinite(track.ground_speed_kts)?`${track.ground_speed_kts.toFixed(1)} kt`:'—',Number.isFinite(track.heading_deg)?`${Math.round(track.heading_deg)}°`:'—','—','—','—',Number.isFinite(track.observed_at)?elapsed(Math.max(0,Date.now()/1000-track.observed_at))+' ago':'—'];
   for(const value of values){const td=document.createElement('td');td.textContent=String(value);tr.append(td);}body.append(tr);
  }
  if(tracks.length){$('table-empty').hidden=true;if(!status.aircraft.length)$('table-empty').textContent='Nearby FLARM traffic is shown below.';}
- window.AircraftColumns?.applyRows();
-};
-const selectAircraftBase=selectAircraft;
-selectAircraft=function(id,focus=false,userInitiated=false){
- if(id.startsWith('FLARM:')){selected=id;const track=(status?.flarm?.tracks||[]).find(item=>'FLARM:'+String(item.id||'')===id);if(track)AircraftDetails.selectFlarm(track);renderAircraft();if(focus)FrwMap.focus(id);return;}
- selectAircraftBase(id,focus,userInitiated);
-};
+}
 window.FrwSelectAircraft=(icao,focus=false,userInitiated=false)=>selectAircraft(icao,focus,userInitiated);
 function drawRadar(){
  const canvas=$('radar'),rect=canvas.getBoundingClientRect();
- if(!rect.width||!status)return;
+ if(!status){
+  canvas.getContext('2d').clearRect(0,0,canvas.width,canvas.height);
+  $('radar-centre').textContent='Receiver unavailable · waiting for an update';
+  $('radar-empty').hidden=false;
+  return;
+ }
+ if(!rect.width)return;
  const scale=window.devicePixelRatio||1;
  canvas.width=rect.width*scale;canvas.height=rect.height*scale;
  const ctx=canvas.getContext('2d');ctx.scale(scale,scale);
@@ -334,9 +355,10 @@ function drawRadar(){
  for(let i=1;i<=4;i++){ctx.beginPath();ctx.arc(cx,cy,r*i/4,0,Math.PI*2);ctx.stroke();ctx.fillText(String(max*i/4),cx+5,cy-r*i/4+12);}
  for(let a=0;a<8;a++){const angle=a*Math.PI/4;ctx.beginPath();ctx.moveTo(cx,cy);ctx.lineTo(cx+Math.sin(angle)*r,cy-Math.cos(angle)*r);ctx.stroke();}
  ctx.fillText('N',cx-3,cy-r-9);ctx.fillText('E',cx+r+8,cy+3);ctx.fillText('S',cx-3,cy+r+16);ctx.fillText('W',cx-r-16,cy+3);
- const positions=status.aircraft.filter(row=>Number.isFinite(row.latitude)&&Number.isFinite(row.longitude));
- const centre=config&&config.latitude!=null?[config.latitude,config.longitude]:positions.length?[positions[0].latitude,positions[0].longitude]:null;
- $('radar-centre').textContent=centre?centre[0].toFixed(4)+'°, '+centre[1].toFixed(4)+'° · '+(config.latitude!=null?'antenna':'first aircraft'):'Set your antenna location in Receiver';
+ const positions=displayAircraft().filter(row=>Number.isFinite(row.latitude)&&Number.isFinite(row.longitude));
+ const antenna=Number.isFinite(config?.latitude)&&Number.isFinite(config?.longitude);
+ const centre=antenna?[config.latitude,config.longitude]:positions.length?[positions[0].latitude,positions[0].longitude]:null;
+ $('radar-centre').textContent=centre?centre[0].toFixed(4)+'°, '+centre[1].toFixed(4)+'° · '+(antenna?'antenna':'first aircraft'):'Set your antenna location in Receiver';
  $('radar-empty').hidden=positions.length>0;
  ctx.fillStyle='#b1cedc';ctx.beginPath();ctx.arc(cx,cy,3,0,Math.PI*2);ctx.fill();
  if(!centre)return;
@@ -380,28 +402,29 @@ async function poll() {
     if (statusPollError !== null && $('error').textContent === statusPollError) $('error').hidden = true;
     statusPollError = null;
     renderStatus();
-    await refreshAcars();
+    if (!config) refreshPanel('settings', loadSettings);
+    refreshPanel('acars', refreshAcars);
     if (page === 'receiver-views') receiverViews.update(status, config);
-    if (page === 'api-data') await apiData.load();
-    await AircraftDetails.refresh();
-    if (page === 'logs') await refreshLogs();
+    if (page === 'api-data') refreshPanel('api-data', () => apiData.load());
+    refreshPanel('details', () => AircraftDetails.refresh());
+    if (page === 'logs') refreshPanel('logs', refreshLogs);
     if (page === 'sharing' && !$('signup-panel').hidden) {
-      const value = await api('signup');
-      $('signup-text').textContent = value.text || 'Starting the official wizard…';
-      $('signup-text').scrollTop = $('signup-text').scrollHeight;
-      $('signup-answer').disabled = !value.running;
-      if (signupRunning && !value.running) await loadSettings();
-      signupRunning = value.running;
+      refreshPanel('signup', refreshSignup);
     }
   } catch (e) {
     if (!statusReceived) {
+      status = null;
+      $('start').disabled = $('stop').disabled = true;
+      $('planefinder-delivery-warning').hidden = true;
       $('connection').textContent = 'Disconnected';
       $('connection').className = 'pill problem';
       for (const id of ['metric-aircraft','metric-rate','metric-messages','metric-uptime','last-message',
-                         'receiver-state','upload-state','mlat-state','feeder-state','transmission-state']) {
+                         'receiver-state','upload-state','mlat-state','feeder-state','transmission-state',
+                         'feeder-monitor','input-label','contributor-status']) {
         $(id).textContent = '—';
       }
       renderPulse(null);
+      renderAircraft();
       AircraftDetails.connectionError();
       if (page === 'receiver-views') receiverViews.update(null, config);
     }
@@ -410,6 +433,29 @@ async function poll() {
   } finally {
     if (!stopped) setTimeout(poll, 1500);
   }
+}
+
+const refreshing = new Set();
+async function refreshPanel(name, load) {
+  if (refreshing.has(name)) return;
+  refreshing.add(name);
+  try {
+    await load();
+  } catch (error) {
+    if (status && !stopped) showNotice(error.message, true);
+  } finally {
+    refreshing.delete(name);
+  }
+}
+
+async function refreshSignup() {
+  const value = await api('signup');
+  if ($('signup-panel').hidden || !status) return;
+  $('signup-text').textContent = value.text || 'Starting the official wizard…';
+  $('signup-text').scrollTop = $('signup-text').scrollHeight;
+  $('signup-answer').disabled = !value.running;
+  if (signupRunning && !value.running) await loadSettings();
+  signupRunning = value.running;
 }
 
 async function refreshAcars() {
@@ -599,13 +645,18 @@ $('ini-text').oninput=()=>{$('apply-ini').disabled=true;importPreview='';};
 $('preview-ini').onclick=()=>action(async()=>{const text=$('ini-text').value,value=await api('import',{text});importPreview=text;$('import-result').hidden=false;$('import-result').textContent=`Input: ${value.settings.receiver}\nSharing key in file: ${value.has_imported_key?'yes — will be stored securely':'no'}\n\n${value.warnings.length?value.warnings.join('\n'):'All imported options mapped.'}`;$('apply-ini').disabled=false;},$('preview-ini'));
 $('apply-ini').onclick=()=>action(async()=>{if(importPreview!==$('ini-text').value)throw new Error('Preview the changed INI again.');const value=await api('import/apply',{text:importPreview});$('ini-text').value='';importPreview='';$('apply-ini').disabled=true;await loadSettings();showNotice('Imported settings saved. '+value.warnings.join(' '));});
 $('export-ini').onclick=()=>action(()=>download('export','fr24feed.ini'),$('export-ini'));
-$('diagnostics').onclick=()=>action(()=>download('diagnostics','flight-radar-diagnostics.zip'),$('diagnostics'));
+$('diagnostics').onclick=()=>action(()=>download('diagnostics','omniradar-diagnostics.zip'),$('diagnostics'));
 $('search').oninput=renderAircraft;
 document.querySelectorAll('[data-sort-aircraft]').forEach(button=>{
  button.addEventListener('click',()=>setAircraftSort(button.dataset.sortAircraft));
 });
 $('radar-range').onchange=drawRadar;window.addEventListener('resize',drawRadar);
 $('csv').onclick=()=>{if(!status)return;const keys=['icao','callsign','latitude','longitude','distance_nm','altitude','altitude_source','altitude_baro','altitude_gnss','groundspeed','indicated_airspeed','true_airspeed','mach','track','heading','vertical_rate','vr_source','roll','squawk','on_ground','wake_vortex','category','emergency_state','selected_altitude','baro_pressure_setting','signal_dbfs','corrected_bits','supported_bds','wind_speed','wind_direction','static_air_temperature','data_source','df','typecode','bds','receiver_clock_ticks','last_raw_frame','messages','seen'];const cell=value=>{const raw=Array.isArray(value)?value.join(', '):value;return '"'+String(raw??'').replace(/^[=+@-]/,"'$&").replaceAll('"','""')+'"';};const text='\uFEFF'+[keys.join(','),...filteredAircraft().map(row=>keys.map(key=>cell(row[key])).join(','))].join('\r\n');downloadBlob(new Blob([text],{type:'text/csv;charset=utf-8'}),'aircraft.csv');};
+OmniConsole.mount({api,navigate,map:FrwMap,reading:()=>status,stopped:()=>stopped});
 if(detachedWorkspace.startsWith('page:'))navigate(detachedWorkspace.slice('page:'.length));
- action(async()=>{await loadSettings();await loadPlaneFinder();await loadFlarm();await poll();});
+loadSettings().catch(error=>showNotice(error.message,true)).finally(()=>{
+ poll();
+ action(loadPlaneFinder);
+ action(loadFlarm);
+});
 $('quit-footer').onclick=$('quit').onclick;

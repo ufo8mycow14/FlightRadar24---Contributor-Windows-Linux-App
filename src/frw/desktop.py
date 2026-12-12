@@ -6,23 +6,30 @@ import math
 import re
 import time
 from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 from pathlib import Path
+from typing import Any
 from PySide6.QtCore import Qt, QTimer, QObject, Signal, QSettings, QRect
-from PySide6.QtGui import QAction, QIcon, QPixmap, QPainter, QColor, QFont, QBrush, QShortcut, QKeySequence, QPolygonF
+from PySide6.QtGui import QAction, QIcon, QPixmap, QPainter, QColor, QBrush, QShortcut, QKeySequence, QPolygonF
 from PySide6.QtCore import QPointF
 from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout,
-    QHBoxLayout, QLabel, QPushButton, QSplitter, QTableWidget, QTableWidgetItem, QLineEdit, QFrame, QSizePolicy,
+    QHBoxLayout, QLabel, QPushButton, QTableWidget, QTableWidgetItem, QLineEdit, QFrame, QSizePolicy,
     QAbstractItemView, QHeaderView, QDockWidget, QTabWidget, QFileDialog, QToolBar, QComboBox, QCheckBox, QDialog, QSystemTrayIcon, QMenu)
+from . import PRODUCT, TAGLINE
 from .control import Controller
-from .native_map import NativeMap, NativeAircraftDetails
+from .native_map import NativeMap
+from .native_details import NativeAircraftDetails
 from .native_workspace import add_workspace_dock
 from .native_workspace_pages import NativeWorkspacePages
 from .native_panel_menu import install_panel_arrangement
 from .native_acars import AcarsFeedPanel
+from .native_marine import MarinePanel
+from .native_marine_settings import MarineSettings
 from .native_aircraft_columns import install_aircraft_columns
 from .native_pages import NativePages
 from .native_receiver_tools import ReceiverViewsDialog
 from .native_reception import PulseChart, PulseDialog, ToolbarLabel, pulse_colour
+from .native_console import JournalDialog, Tool, ToolFinder
 from .features import FEATURE_DEFAULT, matches
 from .conflicts import evaluate_conflicts
 from .aircraft_symbols import FIREFIGHTING_ROLES, firefighting_role
@@ -142,7 +149,7 @@ class AircraftWindow(QMainWindow):
 
     def __init__(self, parent):
         super().__init__(parent, Qt.WindowType.Window)
-        self.setWindowTitle('Aircraft — FlightRadar24')
+        self.setWindowTitle('Aircraft — OmniRadar')
         icon = parent.windowIcon() if parent is not None and not parent.windowIcon().isNull() else create_app_icon()
         self.setWindowIcon(icon)
         self.setMinimumSize(720, 320)
@@ -173,7 +180,7 @@ class AircraftDetailsWindow(QMainWindow):
 
     def __init__(self, parent):
         super().__init__(parent, Qt.WindowType.Window)
-        self.setWindowTitle('Aircraft details — FlightRadar24')
+        self.setWindowTitle('Aircraft details — OmniRadar')
         self.setWindowIcon(parent.windowIcon())
         self.setMinimumSize(600, 440)
         self.resize(760, 760)
@@ -184,18 +191,22 @@ class AircraftDetailsWindow(QMainWindow):
         self.dockRequested.emit()
 
 
-class FlightRadarWindow(QMainWindow):
+class OmniRadarWindow(QMainWindow):
     def __init__(self, receiver, instance=None):
         super().__init__()
         self.receiver, self.instance = receiver, instance
         self.config = receiver.settings.public()
-        self.selected, self.rows, self.last_status = '', [], {}
+        self.selected = ''
+        self.rows: list[dict[str, Any]] = []
+        self.last_status: dict[str, Any] = {}
         self.fr24_overlay = Fr24Overlay(receiver.settings.directory)
         self._browsing_api = False
         self._merged_rows = None
         self._radarcape_rows = []
-        self.conflicts = {'alerts': {}, 'assessed': 0, 'unassessed': 0, 'pairs': 0}
+        self.conflicts: dict[str, Any] = {'alerts': {}, 'assessed': 0, 'unassessed': 0, 'pairs': 0}
         self._poll_pending = self._detail_pending = self._action_pending = False
+        self._poll_started = 0.0
+        self._status_missing = False
         self._enrichment_pending = False
         self._api_details_active = False
         self._enrichment_generation = 0
@@ -212,9 +223,6 @@ class FlightRadarWindow(QMainWindow):
         self._sort_reverse = False
         self.aircraft_window = None
         self.aircraft_details_window = None
-        self.aircraft_dock = None
-        self.details_dock = None
-        self.acars_dock = None
         self._details_detached_preference = False
         self.receiver_views = None
         self.airframes_dialog = None
@@ -230,17 +238,19 @@ class FlightRadarWindow(QMainWindow):
         self._seen_alerts = set()
         self._notification_events = {}
         self.tray = None
-        self.updater = None
         self.controller = Controller(receiver, lambda: None)
         self.dispatcher = Dispatcher(self.controller, self)
         self.feature_model = FeatureModel(self.dispatcher.invoke,self) if hasattr(receiver,'activity') else None
-        self.setWindowTitle('FlightRadar24')
+        self.setWindowTitle(f'{PRODUCT} — {TAGLINE}')
         app = QApplication.instance()
-        app_icon = app.windowIcon() if app is not None and not app.windowIcon().isNull() else create_app_icon()
+        if not isinstance(app, QApplication):
+            raise RuntimeError('The desktop requires a running Qt application.')
+        app_icon = app.windowIcon() if not app.windowIcon().isNull() else create_app_icon()
         self.setWindowIcon(app_icon)
         self.resize(1440, 960)
         self.setMinimumSize(920, 650)
         self._build()
+        app.screenRemoved.connect(self._screen_removed)
         self._sync_airports_context()
         self._sync_display_controls()
         self._build_notifications()
@@ -253,7 +263,7 @@ class FlightRadarWindow(QMainWindow):
             self.feature_model.load()
         self.updater = UpdateManager(receiver.settings.directory, self)
         self.updater.can_install = lambda: self._update_safe() and self.map_dock.isVisible() and QApplication.activeModalWidget() is None
-        self.updater.resume_receiver = lambda: self.last_status.get('state') in ('starting','receiving','reconnecting')
+        self.updater.resume_receiver = lambda: self.last_status.get('state', '') in ('starting','receiving','reconnecting')
         self.updater.installReady.connect(self._apply_update)
         self.updater.changed.connect(self._update_status)
         self.timer = QTimer(self)
@@ -289,6 +299,18 @@ class FlightRadarWindow(QMainWindow):
         self.receiver_toolbar = QToolBar('Receiver controls', self)
         self.receiver_toolbar.setObjectName('receiverControlsToolbar')
         self.receiver_toolbar.setMovable(True)
+        self.tools_button = QPushButton('Find a tool')
+        self.tools_button.setObjectName('findTool')
+        self.tools_button.setToolTip('Search tools and settings (Ctrl+K)')
+        self.tools_button.clicked.connect(self._find_tool)
+        self.traffic = QComboBox()
+        self.traffic.setObjectName('trafficMode')
+        self.traffic.setAccessibleName('Traffic on the map')
+        self.traffic.setToolTip('Display aircraft, vessels or both. Receiver settings do not change.')
+        for title, mode in (('Air', 'air'), ('Air + sea', 'both'), ('Sea', 'sea')):
+            self.traffic.addItem(title, mode)
+        self.receiver_toolbar.addWidget(self.traffic)
+        self.receiver_toolbar.addWidget(self.tools_button)
         self.receiver_toolbar.addWidget(self.start_button)
         self.receiver_toolbar.addWidget(self.stop_button)
         self.pulse_dialog = None
@@ -334,7 +356,7 @@ class FlightRadarWindow(QMainWindow):
         # The live map has its own workspace dock.
         self.map = NativeMap(cache_dir=self.receiver.directory / 'map-cache')
         self.map.aircraftSelected.connect(self.select_aircraft)
-        self.map.aircraftKeyRequested.connect(lambda: AircraftSymbolGuide(self).exec())
+        self.map.aircraftKeyRequested.connect(self._open_symbol_guide)
         self.map_dock = add_workspace_dock(
             self, 'Airspace map', 'workspace.map', self.map,
             Qt.DockWidgetArea.LeftDockWidgetArea, minimum_width=480)
@@ -342,7 +364,6 @@ class FlightRadarWindow(QMainWindow):
         # length; two compact control rows leave the rest for the table.
         self.list_panel = QFrame()
         self.list_panel.setObjectName('overlayPanel')
-        self.list_panel._overlay_height = 280
         panel_layout = QVBoxLayout(self.list_panel)
         panel_layout.setContentsMargins(8, 6, 8, 8)
         panel_layout.setSpacing(6)
@@ -492,13 +513,29 @@ class FlightRadarWindow(QMainWindow):
             self, 'ACARS messages', 'workspace.acars', self.acars_panel,
             Qt.DockWidgetArea.RightDockWidgetArea, minimum_width=340)
         self.acars_dock.visibilityChanged.connect(self._acars_dock_visibility_changed)
+        self._marine_feed = {}
+        self._marine_started = None
+        self.ships = MarinePanel(self._ui_settings)
+        self.messages = MarinePanel(self._ui_settings, messages=True)
+        self.ships_dock = add_workspace_dock(self, 'Shipping', 'workspace.ships', self.ships,
+                                             Qt.DockWidgetArea.RightDockWidgetArea, minimum_width=340)
+        self.messages_dock = add_workspace_dock(self, 'Shipping messages & weather', 'workspace.marineMessages',
+                                                self.messages, Qt.DockWidgetArea.RightDockWidgetArea, minimum_width=340)
+        for panel in (self.ships_dock, self.messages_dock):
+            panel.hide()
+            panel.visibilityChanged.connect(self._marine_visibility)
+        self.ships.sourcesRequested.connect(self.open_airframes_settings)
+        self.ships.settingsRequested.connect(self._marine_settings)
+        self.ships.messagesRequested.connect(lambda: self._show_marine(self.messages_dock))
+        self.ships.locate.connect(self._locate_ship)
+        self.map.canvas.vesselSelected.connect(self._select_ship)
+        self.traffic.currentIndexChanged.connect(self._change_traffic)
         self.details = NativeAircraftDetails()
         self.details.set_layout_settings(self._ui_settings)
         self.details.airframesLookupRequested.connect(self._request_aircraft_enrichment)
         self.details_panel = QFrame()
         self.details_panel.setObjectName('overlayPanel')
         self.details_panel.setMinimumWidth(0)
-        self.details_panel._overlay_height = 540
         details_layout = QVBoxLayout(self.details_panel)
         details_layout.setContentsMargins(4, 4, 4, 4)
         self.conflict_detail = QLabel()
@@ -517,7 +554,7 @@ class FlightRadarWindow(QMainWindow):
         self._workspace_menu.addSeparator()
         for dock in (self.map_dock, self.aircraft_dock, self.details_dock,
                      self.acars_dock, self.information_dock, self.paths_dock,
-                     self.weather_dock):
+                     self.weather_dock, self.ships_dock, self.messages_dock):
             self._workspace_menu.addAction(dock.toggleViewAction())
         for manager in (self.workspace_pages, self.settings_workspace_pages):
             for dock in manager.docks():
@@ -545,10 +582,12 @@ class FlightRadarWindow(QMainWindow):
             if title.startswith('Export'):
                 self._export_action = action
         menu = self.menuBar().addMenu('&View')
+        menu.addAction('Find a tool…', self._find_tool).setShortcut(QKeySequence('Ctrl+K'))
+        menu.addAction('Station journal…', self._open_journal).setShortcut(QKeySequence('Ctrl+Shift+J'))
         pulse_action = menu.addAction('Station pulse…', self._open_pulse)
         pulse_action.setShortcut(QKeySequence('Ctrl+Shift+H'))
         for index, title in enumerate(ReceiverViewsDialog.TITLES):
-            menu.addAction(title, lambda checked=False, i=index: self._open_receiver_view(i))
+            menu.addAction(title, partial(self._open_receiver_view, index))
         menu.addSeparator()
         for title, name in [('Receiver', 'receiver'), ('Data settings', 'settings'), ('Flightradar24 sharing', 'sharing'),
                             ('Plane Finder sharing', 'planefinder')]:
@@ -564,12 +603,24 @@ class FlightRadarWindow(QMainWindow):
             action.triggered.connect(lambda: self.show_page('features'))
             menu.addAction(action)
         action = QAction('Aircraft symbol guide…', self)
-        action.triggered.connect(lambda: AircraftSymbolGuide(self).exec())
+        action.triggered.connect(self._open_symbol_guide)
         menu.addAction(action)
         self._map_style_action = QAction('Aerial (Satellite) map layer', self, checkable=True)
         self._map_style_action.triggered.connect(lambda checked: self._set_map_style('aerial' if checked else 'road'))
         menu.addAction(self._map_style_action)
         self.map.mapStyleToggled.connect(self._set_map_style)
+        self._atc_action = QAction('ATC Radar', self, checkable=True, checked=True)
+        self._atc_action.triggered.connect(self.map.set_atc_radar)
+        self.map.radar_button.toggled.connect(self._atc_action.setChecked)
+        menu.addAction(self._atc_action)
+        self._map3d_action = QAction('Map 3D', self, checkable=True)
+        self._map3d_action.triggered.connect(lambda checked: self.map.set_atc_radar(not checked))
+        self.map.map_button.toggled.connect(self._map3d_action.setChecked)
+        menu.addAction(self._map3d_action)
+        traffic_menu = menu.addMenu('Map traffic')
+        for index in range(self.traffic.count()):
+            traffic_menu.addAction(self.traffic.itemText(index), partial(self.traffic.setCurrentIndex, index))
+        menu.addAction('Shipping connections…', self._marine_settings)
         self._paths_action = QAction('Airport flight paths', self, checkable=True)
         self._paths_action.triggered.connect(self._toggle_airport_paths)
         menu.addAction(self._paths_action)
@@ -633,14 +684,13 @@ class FlightRadarWindow(QMainWindow):
             ('Copy support report template', lambda: self.copy_support(support_summary()), ''),
             ('Copy GitHub project address', lambda: self.copy_support(PROJECT_URL), ''),
             ('Copy issue tracker address', lambda: self.copy_support(PROJECT_URL + '/issues'), ''),
-            ('About FlightRadar24…', lambda: AboutDialog(self).exec(), '')]:
+            ('About OmniRadar…', lambda: AboutDialog(self).exec(), '')]:
             action = QAction(title, self)
             if shortcut:
                 action.setShortcut(shortcut)
             action.triggered.connect(callback)
             support_menu.addAction(action)
         self._restore_ui_state()
-        QApplication.instance().screenRemoved.connect(self._screen_removed)
         for screen in QApplication.screens():
             screen.availableGeometryChanged.connect(self._details_screen_geometry_changed)
 
@@ -671,7 +721,7 @@ class FlightRadarWindow(QMainWindow):
 
     def _handle_escape(self):
         for dock in (self.map_dock, self.aircraft_dock, self.acars_dock, self.details_dock,
-                     self.information_dock, self.paths_dock, self.weather_dock):
+                     self.information_dock, self.paths_dock, self.weather_dock, self.ships_dock, self.messages_dock):
             if dock.isFloating() and dock.isFullScreen():
                 dock.showNormal()
                 dock.fullscreenChanged.emit(False)
@@ -851,15 +901,15 @@ class FlightRadarWindow(QMainWindow):
     def _fit_details_window(window, screen, *, screens=None):
         connected = list(screens if screens is not None else QApplication.screens())
         preferred_name = screen.name() if screen is not None else ''
-        frame, target = FlightRadarWindow._normalise_dock_frame(
+        frame, target = OmniRadarWindow._normalise_dock_frame(
             window.frameGeometry(), connected, preferred_name)
-        FlightRadarWindow._set_dock_screen(window, target)
-        FlightRadarWindow._set_dock_frame_geometry(window, frame)
+        OmniRadarWindow._set_dock_screen(window, target)
+        OmniRadarWindow._set_dock_frame_geometry(window, frame)
 
     def _workspace_docks(self):
         docks = (self.map_dock, self.aircraft_dock, self.details_dock,
                  self.acars_dock, self.information_dock, self.paths_dock,
-                 self.weather_dock, *self.workspace_pages.docks(),
+                 self.weather_dock, self.ships_dock, self.messages_dock, *self.workspace_pages.docks(),
                  *self.settings_workspace_pages.docks())
         return list(dict.fromkeys(dock for dock in docks if dock is not None))
 
@@ -936,6 +986,83 @@ class FlightRadarWindow(QMainWindow):
         if visible:
             self._refresh_acars_feed()
 
+    def _show_marine(self, panel: QDockWidget) -> None:
+        panel.show()
+        panel.raise_()
+        panel.widget().setFocus()
+
+    def _marine_visibility(self, visible: bool) -> None:
+        if visible:
+            self._refresh_marine()
+
+    def _change_traffic(self) -> None:
+        mode = self.traffic.currentData()
+        self.map.set_shipping(mode, self._marine_feed.get('tracks', []))
+        if mode != 'air' and self.isVisible():
+            self._show_marine(self.ships_dock)
+        self._refresh_marine()
+
+    def _select_ship(self, identity: str) -> None:
+        self.map.canvas.selected_ship = identity
+        self.map.canvas.update()
+        self._show_marine(self.ships_dock)
+        self.ships.highlight(identity)
+
+    def _locate_ship(self, identity: str) -> None:
+        if self.traffic.currentData() == 'air':
+            self.traffic.setCurrentIndex(self.traffic.findData('both'))
+        for row in self.map.canvas.ships:
+            if row['mmsi'] == identity:
+                self._show_airspace()
+                self.map.canvas.selected_ship = identity
+                self.map.canvas.set_center(row['latitude'], row['longitude'])
+                return
+
+    def _marine_settings(self) -> None:
+        def ready(feed, error):
+            if self._closing:
+                return
+            if error:
+                self.notice(str(error))
+                return
+            dialog = MarineSettings(self.dispatcher.invoke, self.map.visible_bounds, feed['profiles'], self)
+            dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+            dialog.open()
+        self.dispatcher.invoke('/api/marine', callback=ready)
+
+    def _refresh_marine(self) -> None:
+        if self._closing:
+            return
+        if self.traffic.currentData() == 'air' and not (self.ships_dock.isVisible() or self.messages_dock.isVisible()):
+            if self._marine_feed:
+                self._render_marine({})
+            return
+        if self._marine_started is not None:
+            if time.monotonic() - self._marine_started >= 8 and 'error' not in self._marine_feed:
+                self._render_marine({'error': 'Shipping unavailable. Waiting for a new report.'})
+            return
+        started = time.monotonic()
+        self._marine_started = started
+
+        def received(feed, error):
+            if self._marine_started != started:
+                return
+            self._marine_started = None
+            if self._closing:
+                return
+            if error or time.monotonic() - started >= 8:
+                self._render_marine({'error': 'Shipping unavailable. Waiting for a new report.'})
+            else:
+                self._render_marine(feed)
+
+        self.dispatcher.invoke('/api/marine', callback=received)
+
+    def _render_marine(self, feed: dict) -> None:
+        self._marine_feed = feed
+        self.map.set_shipping(self.traffic.currentData(), feed.get('tracks', []))
+        self.ships.set_feed(feed)
+        self.messages.set_feed(feed)
+
     def _details_dock_visibility_changed(self, visible):
         if not visible and self.details_dock.isFloating():
             self.details_dock.setFloating(False)
@@ -992,7 +1119,7 @@ class FlightRadarWindow(QMainWindow):
     def _layout_top_status(self):
         if not hasattr(self, 'top_status'):
             return
-        controls = sum(button.sizeHint().width() for button in (self.start_button, self.stop_button, self.pulse_button))
+        controls = sum(button.sizeHint().width() for button in (self.traffic, self.tools_button, self.start_button, self.stop_button, self.pulse_button))
         available = max(120, self.width() - controls - 76)
         self.top_status.setMaximumWidth(available)
         self.pulse_chart.setVisible(available >= 390)
@@ -1069,6 +1196,8 @@ class FlightRadarWindow(QMainWindow):
 
     def _restore_ui_state(self):
         try:
+            self.map.set_atc_radar(self._ui_settings.value('airspace/view') != 'map3d')
+            self.traffic.setCurrentIndex(max(0, self.traffic.findData(self._ui_settings.value('airspace/traffic', 'air'))))
             geometry = self._ui_settings.value('window/geometry')
             if geometry:
                 self.restoreGeometry(geometry)
@@ -1136,6 +1265,8 @@ class FlightRadarWindow(QMainWindow):
             self._ui_settings.setValue('window/geometry', self.saveGeometry())
             self._ui_settings.setValue('window/state', self.saveState())
             self._ui_settings.setValue('workspace/version', 1)
+            self._ui_settings.setValue('airspace/view', 'atc' if self.map.radar_button.isChecked() else 'map3d')
+            self._ui_settings.setValue('airspace/traffic', self.traffic.currentData())
             self._save_dock_placements()
             self._ui_settings.setValue('airspace/listCollapsed', bool(self._list_collapsed))
             self._ui_settings.setValue('airspace/listDetached', self.aircraft_dock.isFloating())
@@ -1756,10 +1887,77 @@ class FlightRadarWindow(QMainWindow):
         self.map.set_display(self._display())
         self._waypoints_action.setChecked(self._display()['aviation_waypoints'])
 
+    def _open_journal(self) -> None:
+        journal = self.last_status.get('station_journal')
+        dialog = JournalDialog(self._current_pulse, journal, self)
+        dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        destination = journal['destination'] if journal else 'logs'
+        dialog.accepted.connect(partial(self._journal_destination, destination))
+        dialog.open()
+
+    def _journal_destination(self, destination: str) -> None:
+        if destination == 'performance':
+            self._open_receiver_view(2)
+        else:
+            self.show_page('receiver' if destination == 'receiver' else 'logs')
+
+    def _show_map_mode(self, radar: bool) -> None:
+        self._show_airspace()
+        self.map.set_atc_radar(radar)
+        self.map.canvas.setFocus()
+
+    def _open_symbol_guide(self) -> None:
+        dialog = AircraftSymbolGuide(self)
+        dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        dialog.open()
+
+    def _station_tools(self) -> list[Tool]:
+        tools = [
+            Tool('Station journal', 'history changes pause reading diagnostics', self._open_journal),
+            Tool('Station pulse', 'signal reception health summary', self._open_pulse),
+            Tool('ATC Radar', 'air traffic control overlay default', partial(self._show_map_mode, True)),
+            Tool('Map 3D', 'airspace altitude perspective tilt', partial(self._show_map_mode, False)),
+            Tool('Find aircraft', 'callsign registration squawk icao table', self._find_aircraft),
+            Tool('Aircraft symbol guide', 'key legend colour', self._open_symbol_guide),
+            Tool('Aviation waypoints', 'reference navigation', self.open_waypoint_data),
+            Tool('Airframes and radio sources', 'acars decoder', self.open_airframes_settings),
+            Tool('Shipping', 'vessels ais mmsi boats sea', partial(self._show_marine, self.ships_dock)),
+            Tool('Shipping messages and weather', 'safety notices ais', partial(self._show_marine, self.messages_dock)),
+            Tool('Shipping connections', 'aishub udp sharing feeds api', self._marine_settings),
+            Tool('Flightradar24 API settings', 'fr24 token', self.open_api_settings),
+            Tool('Browse Flightradar24 API', 'fr24 catalog', self.open_api_catalog),
+            Tool('API Data', 'provider feeds', self.open_api_data),
+            Tool('Search help', 'support guide', self.open_help),
+            Tool('Software updates', 'version release', self.open_updates),
+        ]
+        for index, title in enumerate(ReceiverViewsDialog.TITLES):
+            tools.append(Tool(title, 'receiver', partial(self._open_receiver_view, index)))
+        for key, title, terms in (
+            ('receiver', 'Receiver settings', 'input usb antenna tuner'),
+            ('settings', 'Data settings', 'network ports files'),
+            ('sharing', 'Flightradar24 sharing', 'fr24 upload'),
+            ('planefinder', 'Plane Finder sharing', 'upload'),
+            ('logs', 'Logs and diagnostics', 'troubleshoot errors'),
+        ):
+            tools.append(Tool(title, terms, partial(self.show_page, key)))
+        if self.feature_model:
+            tools.extend((Tool('Aircraft filters', 'search presets', self.edit_filters),
+                          Tool('Reception statistics', 'history', partial(self.show_page, 'Statistics')),
+                          Tool('Alerts', 'notifications watches', partial(self.show_page, 'Alerts')),
+                          Tool('Display, storage and alerts', 'settings flash units labels', partial(self.show_page, 'features'))))
+        return tools
+
+    def _find_tool(self) -> None:
+        dialog = ToolFinder(self._station_tools(), self)
+        dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        dialog.open()
+        dialog.query.setFocus()
+
     def _open_pulse(self):
         if self.pulse_dialog is None:
             self.pulse_dialog = PulseDialog(self)
             self.pulse_dialog.performanceRequested.connect(lambda: self._open_receiver_view(2))
+            self.pulse_dialog.journalRequested.connect(self._open_journal)
         self.pulse_dialog.update_pulse(self._current_pulse)
         self.pulse_dialog.show()
         self.pulse_dialog.raise_()
@@ -1901,6 +2099,8 @@ class FlightRadarWindow(QMainWindow):
             self.poll()
 
     def choose_preset(self,index):
+        if not self.feature_model:
+            return
         criteria=self.preset_combo.itemData(index)
         self.feature_model.save({'filter_enabled':criteria is not None,**({'filter':criteria} if criteria is not None else {})})
 
@@ -1930,8 +2130,8 @@ class FlightRadarWindow(QMainWindow):
             icon = create_app_icon()
             self.setWindowIcon(icon)
         menu = QMenu(self)
-        menu.addAction('Show FlightRadar24', self._restore_window)
-        menu.addAction('Airspace', lambda: (self._restore_window(), self.map_dock.show()))
+        menu.addAction('Show OmniRadar', self._restore_window)
+        menu.addAction('Airspace', self._show_airspace)
         if self.feature_model:
             menu.addAction('Alerts', self._open_alerts)
         menu.addSeparator()
@@ -1939,11 +2139,11 @@ class FlightRadarWindow(QMainWindow):
         self._tray_stop_action = menu.addAction('Stop receiver', lambda: self.operation('stop'))
         self._tray_stop_action.setEnabled(False)
         menu.addSeparator()
-        menu.addAction('Quit FlightRadar24', self.close)
+        menu.addAction('Quit OmniRadar', self.close)
         self._tray_menu = menu
         if QSystemTrayIcon.isSystemTrayAvailable():
             self.tray = QSystemTrayIcon(icon, self)
-            self.tray.setToolTip('FlightRadar24')
+            self.tray.setToolTip('OmniRadar')
             self.tray.setContextMenu(menu)
             self.tray.messageClicked.connect(self._open_alerts)
             self.tray.activated.connect(
@@ -1953,6 +2153,11 @@ class FlightRadarWindow(QMainWindow):
             )
             self.tray.show()
 
+    def _show_airspace(self) -> None:
+        self._restore_window()
+        self.map_dock.show()
+        self.map_dock.raise_()
+
     def _open_alerts(self):
         if not self._closing:
             self._restore_window()
@@ -1960,7 +2165,7 @@ class FlightRadarWindow(QMainWindow):
                 self.tabs.setCurrentWidget(self.alerts_page)
 
     def _test_notification(self):
-        self._notify({'id':'local-test','title':'FlightRadar24 · TEST notification',
+        self._notify({'id':'local-test','title':'OmniRadar · TEST notification',
             'body':'Local test only. Aircraft alerts can include received identity, position, altitude, speed, squawk and time.',
             'channels':['sound','desktop'],'quiet':False})
         self.notice('Local test requested. Sound uses the system chime; desktop visibility depends on OS notification settings.',False)
@@ -2056,14 +2261,18 @@ class FlightRadarWindow(QMainWindow):
         self.dispatcher.invoke('/api/' + name, {}, done)
 
     def _status_unavailable(self, reason):
+        self._status_missing = True
+        self.last_status = {}
+        self.rows = []
+        self.planefinder_warning.hide()
         self._status_notice('Receiver status unavailable: ' + str(reason))
         self._update_pulse(None)
-        self.metrics.setText('Last view only · status unavailable')
+        self.metrics.setText('Receiver status unavailable')
         self.metrics.setToolTip(self.metrics.text())
         self.feed_status.setText('Upload status unavailable')
         self.feed_status.setToolTip(self.feed_status.text())
         if self.tray:
-            self.tray.setToolTip('FlightRadar24 · Status unavailable')
+            self.tray.setToolTip('OmniRadar · Status unavailable')
         self.health.setText('Receiver status unavailable')
         if self.receiver_views is not None and self.receiver_views.isVisible():
             self.receiver_views.update_receiver({}, self.config, self.selected)
@@ -2073,6 +2282,7 @@ class FlightRadarWindow(QMainWindow):
     def poll(self):
         if self._closing:
             return
+        self._refresh_marine()
         if self.config.get('receiver') != 'iq-file' and not self._browsing_api:
             self.fr24_overlay.tick()
             tick_api_data = getattr(self.receiver, 'tick_api_data', None)
@@ -2080,7 +2290,7 @@ class FlightRadarWindow(QMainWindow):
                 tick_api_data()
         if self._poll_pending:
             if self._current_pulse is not None and time.monotonic() - self._poll_started >= 8:
-                self._status_unavailable('No update in eight seconds. The map may be out of date.')
+                self._status_unavailable('No update in eight seconds. Waiting for a fresh report.')
             self._refresh_airspace()
             return
         self._poll_pending = True
@@ -2098,6 +2308,7 @@ class FlightRadarWindow(QMainWindow):
                 self._refresh_airspace()
                 return
             self._clear_status_notice()
+            self._status_missing = False
             self.last_status = status
             sharing = status.get('planefinder') or {}
             self.planefinder_warning.setVisible(bool(sharing.get('enabled') and
@@ -2121,7 +2332,7 @@ class FlightRadarWindow(QMainWindow):
                 self._tray_start_action.setEnabled(not running and not self._action_pending)
                 self._tray_stop_action.setEnabled(running and not self._action_pending)
             if self.tray:
-                self.tray.setToolTip('FlightRadar24 · ' + (pulse['summary'] if pulse else state.capitalize()))
+                self.tray.setToolTip('OmniRadar · ' + (pulse['summary'] if pulse else state.capitalize()))
             positioned = sum(r.get('latitude') is not None and r.get('longitude') is not None for r in self.rows)
             station = self._station()
             ranges = [result[0] for row in self.rows if (result := distance_bearing(station, row))] if station else []
@@ -2136,7 +2347,7 @@ class FlightRadarWindow(QMainWindow):
             feeder = status.get('feeder') or {}
             monitor = feeder.get('monitor') or {}
             mlat = (monitor.get('mlat_status') or monitor.get('mlat-status') or
-                    {'YES': 'Active', 'NO': 'Not active', 'NOT-PERMITTED': 'Not permitted by service'}.get(monitor.get('mlat-ok')) or
+                    {'YES': 'Active', 'NO': 'Not active', 'NOT-PERMITTED': 'Not permitted by service'}.get(monitor.get('mlat-ok', '')) or
                     monitor.get('mlat_problem') or ('Awaiting service status' if self.config.get('mlat') else 'Off'))
             upload = ('Disabled (recorded playback)' if playback else 'Disabled' if not self.config.get('feed_enabled') else
                       monitor.get('feed_status') or monitor.get('feed-status') or 'Not confirmed')
@@ -2196,6 +2407,8 @@ class FlightRadarWindow(QMainWindow):
             self.conflicts = evaluate_conflicts(self.rows, enabled=conflict_enabled)
         rows=self.visible_rows()
         self.map.update_aircraft(rows, self.config, self.selected, self.conflicts)
+        if self._status_missing:
+            self.map._air_summary = 'Receiver unavailable · ' + ('API positions only' if rows else 'Waiting for an update')
         flarm = (self.last_status or {}).get('flarm') or {}
         self.map.set_flarm_tracks(flarm.get('tracks', []), self.selected)
         alert = self.conflicts['alerts'].get(self.selected)
@@ -2205,7 +2418,7 @@ class FlightRadarWindow(QMainWindow):
             self.conflict_detail.setStyleSheet('QLabel { padding: 6px; border-radius: 4px; background: '
                 + ('#5a1620; color: #ffd7db' if alert['level'] == 'red' else '#514500; color: #fff2a0') + '; }')
         self.conflict_detail.setVisible(bool(alert))
-        if self._display()['follow_selected'] and self.selected:
+        if self._display()['follow_selected'] and self.selected and not self.map.canvas.selected_ship:
             self.map.focus_aircraft(self.selected)
         if self.feature_model:
             total_rows = self.rows if self._merged_rows is None else self._merged_rows
@@ -2230,7 +2443,7 @@ class FlightRadarWindow(QMainWindow):
             {'icao': 'FLARM:' + str(track.get('id') or ''), 'source': 'flarm', '_flarm': True,
              'callsign': track.get('callsign') or track.get('registration') or 'Nearby aircraft',
              'latitude': track.get('latitude'), 'longitude': track.get('longitude'),
-             'altitude': track.get('altitude_m') * 3.280839895 if isinstance(track.get('altitude_m'), (int, float)) else None,
+             'altitude': track['altitude_m'] * 3.280839895 if isinstance(track.get('altitude_m'), (int, float)) else None,
              'groundspeed': track.get('ground_speed_kts'), 'track': track.get('heading_deg'),
              'seen': max(0, now - track.get('observed_at', now)) if isinstance(track.get('observed_at'), (int, float)) else None}
             for track in flarm.get('tracks', []) if isinstance(track, dict)
@@ -2279,7 +2492,7 @@ class FlightRadarWindow(QMainWindow):
                     position += ' + FR24 info'
                 metadata = row.get('planefinder')
                 metadata = metadata if isinstance(metadata, dict) else {}
-                role = firefighting_role(row)
+                role = firefighting_role(row) or ''
                 role_spec = FIREFIGHTING_ROLES.get(role)
                 aircraft_type = str(metadata.get('type') or '—')
                 if role_spec:
@@ -2375,6 +2588,7 @@ class FlightRadarWindow(QMainWindow):
             self.select_aircraft(items[0].data(Qt.ItemDataRole.UserRole))
 
     def select_aircraft(self, icao):
+        self.map.canvas.selected_ship = ''
         if self._closing:
             return
         if self._api_details_active:
@@ -2409,6 +2623,8 @@ class FlightRadarWindow(QMainWindow):
     def _poll_detail(self):
         if not self.selected or self._closing or self._api_details_active:
             return
+        if self._status_missing and self._selected_display_row().get('source') != 'fr24-api':
+            return
         if self.selected.startswith('FLARM:'):
             flarm = (self.last_status or {}).get('flarm') or {}
             now = time.time()
@@ -2437,7 +2653,7 @@ class FlightRadarWindow(QMainWindow):
         self._detail_pending = True
         def done(detail, error=None):
             self._detail_pending = False
-            if self._closing:
+            if self._closing or self._status_missing:
                 return
             if selected != self.selected:
                 if self._enrichment_requested_icao == selected:
@@ -2695,32 +2911,42 @@ class FlightRadarWindow(QMainWindow):
         self.dispatcher.invoke('/api/shutdown', {}, done)
 
 
+FlightRadarWindow = OmniRadarWindow
+
+
 def apply_desktop_style(app):
-    app.setApplicationName('FlightRadar24')
+    app.setApplicationName('OmniRadar')
     app.setWindowIcon(create_app_icon())
     app.setApplicationVersion(__version__)
-    app.setOrganizationName('FlightRadar24 Community')
+    app.setOrganizationName('OmniRadar Community')
     app.setStyle('Fusion')
     app.setStyleSheet('''
-        QMainWindow, QWidget { background: #0f1a26; color: #e8edf4; font-size: 10pt; selection-background-color: #2f6db3; }
-        QToolBar, QMenuBar, QStatusBar { background: #162635; padding: 5px; border: none; }
-        QMenuBar::item:selected, QMenu::item:selected { background: #2f6db3; }
+        QMainWindow, QWidget { background: #101e2d; color: #f1f7ff; font-size: 10pt; selection-background-color: #1f4562; selection-color: white; }
+        QToolBar, QMenuBar, QStatusBar { background: #081421; padding: 5px; border: none; spacing: 6px; }
+        QMainWindow::separator { background: #385068; width: 5px; height: 5px; }
+        QMainWindow::separator:hover { background: #70efd1; }
+        QMenuBar::item:selected, QMenu::item:selected { background: #205066; }
+        QToolBar#receiverControlsToolbar QPushButton, QComboBox#trafficMode { min-height: 30px; padding: 6px 10px; font-weight: 600; }
+        QComboBox#trafficMode { border: 2px solid #74dfd0; color: #8af3dd; background: #102f3b; min-width: 88px; }
+        QLabel#consoleTitle { font-weight: 700; font-size: 16pt; color: #8af3dd; }
+        QListWidget#toolResults::item { min-height: 44px; padding-left: 12px; }
+        QListWidget#toolResults::item:selected { background: #8af3dd; color: #081421; }
         QMenu { background: #162635; border: 1px solid #45647a; padding: 4px; }
-        QPushButton { background: #21394f; border: 1px solid #45647a; border-radius: 6px; padding: 6px 12px; }
-        QPushButton:hover { background: #2c506e; } QPushButton:pressed { background: #2f6db3; }
+        QPushButton { background: #1c374d; border: 1px solid #809cb3; border-radius: 7px; padding: 7px 12px; }
+        QPushButton:hover { background: #26475e; } QPushButton:pressed { background: #122e45; }
         QPushButton:disabled { color: #718293; background: #162635; }
         QPushButton#primaryButton { background: #70efd1; color: #092822; border-color: #70efd1; font-weight: 600; }
         QPushButton#primaryButton:hover { background: #a1f7e2; color: #092822; }
         QPushButton#primaryButton:disabled { background: #233d48; color: #b6cdda; border-color: #527688; }
-        QPushButton#primaryButton:focus { border: 3px solid #ffffff; }
-        QPushButton:focus, QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus { border: 2px solid #79dbc8; }
-        QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox, QPlainTextEdit { background: #0b141f; border: 1px solid #45647a; border-radius: 5px; padding: 5px; }
+        QPushButton#primaryButton:focus { border: 3px solid #ffffff; background: #153f4d; color: #ffffff; }
+        QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox, QPlainTextEdit { background: #081421; border: 1px solid #7895ab; border-radius: 6px; padding: 6px; }
+        QPushButton:focus, QLineEdit:focus, QComboBox:focus, QComboBox#trafficMode:focus, QSpinBox:focus, QDoubleSpinBox:focus, QPlainTextEdit:focus, QAbstractItemView:focus { border: 3px solid #ffda78; }
         QTabWidget::pane { border: 1px solid #30485d; border-radius: 6px; }
         QTabBar::tab { background: #162635; padding: 9px 18px; border-top-left-radius: 6px; border-top-right-radius: 6px; }
-        QTabBar::tab:selected { background: #285775; color: #ffffff; } QTabBar::tab:hover { background: #21394f; }
+        QTabBar::tab:selected { background: #1c394f; color: #ffffff; border-bottom: 3px solid #70efd1; } QTabBar::tab:hover { background: #21394f; }
         QHeaderView::section { background: #21394f; padding: 6px; border: none; font-weight: 600; }
         QHeaderView::section:hover { background: #2c506e; }
-        QTableWidget, QListWidget { background: #0d1826; alternate-background-color: #142636; gridline-color: #24384c; selection-background-color: #285775; selection-color: #ffffff; border-radius: 6px; }
+        QTableView, QListWidget { background: #0b1826; alternate-background-color: #152b3d; gridline-color: #324b62; selection-background-color: #1c435b; selection-color: #ffffff; border-radius: 6px; }
         QGroupBox { border: 1px solid #3b5367; border-radius: 8px; margin-top: 14px; padding-top: 12px; font-weight: 600; }
         QGroupBox::title { subcontrol-origin: margin; left: 10px; } QLabel#helpText { color: #a8b9cb; }
         QLabel#metrics { font-size: 10pt; font-weight: 600; padding: 1px 2px; background: transparent; }
@@ -2738,9 +2964,9 @@ def apply_desktop_style(app):
         QWidget#mapControls { background: transparent; }
         QWidget#mapControls QPushButton { background: rgba(22, 38, 53, 235); font-size: 14pt; border-radius: 8px; padding: 0px; }
         QSplitter::handle { background: #30485d; } QSplitter::handle:horizontal { width: 5px; } QSplitter::handle:vertical { height: 5px; }
-        QDockWidget::title { padding: 8px; background: #21394f; }
+        QDockWidget::title { padding: 9px 12px; color: #cffbf1; background: #142c40; border-bottom: 1px solid #48637a; }
         QScrollBar:vertical, QScrollBar:horizontal { background: #0b141f; border: none; width: 12px; height: 12px; }
-        QScrollBar::handle { background: #30485d; border-radius: 6px; min-height: 24px; min-width: 24px; }
+        QScrollBar::handle { background: #7895ab; border-radius: 6px; min-height: 32px; min-width: 32px; }
         QScrollBar::handle:hover { background: #45647a; } QScrollBar::add-line, QScrollBar::sub-line { height: 0; width: 0; }
         QCheckBox::indicator, QRadioButton::indicator { width: 16px; height: 16px; background: #0b141f; border: 1.5px solid #86a2bd; border-radius: 4px; }
         QRadioButton::indicator { border-radius: 9px; }
@@ -2752,7 +2978,7 @@ def apply_desktop_style(app):
 def run_desktop(receiver, instance=None, on_ready=None, *, start_receiver=False):
     app = QApplication.instance() or QApplication([])
     apply_desktop_style(app)
-    window = FlightRadarWindow(receiver, instance)
+    window = OmniRadarWindow(receiver, instance)
     window.show()
     if start_receiver and not receiver.settings.value.get('autostart_receiver'):
         QTimer.singleShot(100, lambda: window.operation('start'))

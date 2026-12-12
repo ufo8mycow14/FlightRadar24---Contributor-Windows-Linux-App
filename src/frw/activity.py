@@ -20,6 +20,7 @@ import time
 import urllib.request
 import uuid
 from pathlib import Path
+from typing import Any
 from . import __version__
 from .aircraft import distance_nm
 from .features import FeatureSettings, matches, validate_endpoint
@@ -97,7 +98,7 @@ def alert_content(rule, row, timestamp, mode):
 class AlertEngine:
     def __init__(self):
         self.states = collections.OrderedDict()
-        self.last_global = collections.deque()
+        self.last_global: collections.deque[float] = collections.deque()
         self.suppressed = 0
 
     def restore(self,events,now):
@@ -162,7 +163,7 @@ CREATE TABLE IF NOT EXISTS samples(
  on_ground INTEGER,category TEXT,emergency_state INTEGER,signal_dbfs REAL,corrected_bits INTEGER,
  ias REAL,tas REAL,mach REAL,heading REAL,roll REAL,selected_alt REAL,pressure_hpa REAL,
  data_source TEXT,extra_json TEXT);
-CREATE INDEX IF NOT EXISTS sample_time ON samples(t);
+CREATE INDEX IF NOT EXISTS sample_time ON samples(t,mode);
 CREATE INDEX IF NOT EXISTS sample_aircraft ON samples(icao,mode,t);
 CREATE TABLE IF NOT EXISTS coverage(bucket INTEGER,mode TEXT,sector INTEGER,distance REAL,
  PRIMARY KEY(bucket,mode,sector));
@@ -215,6 +216,7 @@ class HistoryStore:
         self.lock = threading.RLock()
         self._last_prune = 0.0
         self._last_pages = None
+        self._report_cache: tuple[tuple[object, ...], float, dict[str, Any]] | None = None
 
     @staticmethod
     def _ensure_columns(connection):
@@ -260,6 +262,7 @@ class HistoryStore:
         # Each transaction is bounded and no disk-based VACUUM copy is created.
         pages = max(256, (config['storage_mb'] * 1024 * 1024 // 2 - 524288) // 4096)
         if prune:
+            self._report_cache = None
             now = time.time()
             self.prune(connection, config, now, target_pages=pages)
             self._last_prune = now
@@ -301,6 +304,7 @@ class HistoryStore:
         if not config['history_enabled'] and not events:
             return
         with self.lock:
+            self._report_cache = None
             pages = max(256, (config['storage_mb'] * 1024 * 1024 // 2 - 524288) // 4096)
             need_prune = (
                 self._last_pages is None
@@ -390,23 +394,23 @@ class HistoryStore:
 
     @staticmethod
     def _observations(connection, observations, config, station, station_altitude_ft=None):
-        grouped = {}
+        grouped: dict[tuple[str, str], list[tuple[float, dict[str, Any]]]] = {}
         for timestamp, mode, row in observations:
             grouped.setdefault((mode, row['icao']), []).append((timestamp, row))
         segments=[]
         for key, entries in grouped.items():
-            current=[]
+            current: list[tuple[float, dict[str, Any]]] = []
             for entry in sorted(entries,key=lambda pair:pair[0]):
                 if current and entry[0]-current[-1][0]>=1200:
                     segments.append((key,current));current=[]
                 current.append(entry)
             if current:
                 segments.append((key,current))
-        sightings_agg = {}
-        sources_agg = {}
-        coverage_agg = {}
-        volume_agg = {}
-        airport_agg = {}
+        sightings_agg: dict[tuple[int, str, str], list[Any]] = {}
+        sources_agg: dict[tuple[int, str, str], int] = {}
+        coverage_agg: dict[tuple[int, str, int], float] = {}
+        volume_agg: dict[tuple[int, str, str, int, int, str], float] = {}
+        airport_agg: dict[tuple[str, str], list[Any]] = {}
         sample_rows = []
         airports = config['airports']
         sample_seconds = config['sample_seconds']
@@ -421,7 +425,7 @@ class HistoryStore:
             latest = entries[-1][1]
             callsign = next((row['callsign'].strip().upper() for _, row in reversed(entries)
                              if (row.get('callsign') or '').strip()), '')
-            receptions = {}
+            receptions: dict[str, float] = {}
             for _, row in entries:
                 name = (row.get('callsign') or '').strip().upper()
                 if name and row.get('callsign_received') is not None:
@@ -524,7 +528,7 @@ class HistoryStore:
                         row.get('data_source'), extra_text,
                     ))
                     last_sample = timestamp
-                if distance is not None:
+                if distance is not None and rlat is not None and site_key is not None:
                     lat2 = math.radians(rlat)
                     delta = math.radians(rlon - st_lon)
                     cos_lat2 = math.cos(lat2)
@@ -615,6 +619,7 @@ class HistoryStore:
         if not self.path.exists():
             return
         with self.lock:
+            self._report_cache = None
             connection = self.connect(config, prune=False)
             try:
                 connection.execute('UPDATE alerts SET event=? WHERE id=?', (json.dumps(event), event['id']))
@@ -622,8 +627,22 @@ class HistoryStore:
             finally:
                 connection.close()
 
-    def report(self, config, hours=24, mode='live', now=None):
-        now = time.time() if now is None else now
+    def report(self, config: dict[str, Any], hours: int = 24, mode: str = 'live',
+               now: float | None = None) -> dict[str, Any]:
+        """Coalesce overlapping reads only; explicit historical queries always read SQLite."""
+        with self.lock:
+            if now is not None:
+                return self._read_report(config, hours, mode, now)
+            key = (hours, mode, config['history_enabled'], config['retention_days'], config['storage_mb'],
+                   self.path.stat().st_mtime_ns if self.path.exists() else None)
+            cached = self._report_cache
+            if cached and cached[0] == key and time.monotonic() < cached[1]:
+                return copy.deepcopy(cached[2])
+            report = self._read_report(config, hours, mode, time.time())
+            self._report_cache = (key, time.monotonic() + 1, copy.deepcopy(report))
+            return report
+
+    def _read_report(self, config: dict[str, Any], hours: int, mode: str, now: float) -> dict[str, Any]:
         cutoff = now-hours*3600
         with self.lock:
             connection = self.connect(config, prune=False)
@@ -677,6 +696,10 @@ class HistoryStore:
                 summary['samples'] = connection.execute('SELECT COUNT(*) FROM samples WHERE t>=? AND mode=?', (cutoff, mode)).fetchone()[0]
                 summary['upload_aircraft_reports'] = connection.execute('SELECT COALESCE(SUM(aircraft),0) FROM uploads WHERE t>=?', (cutoff,)).fetchone()[0] if mode == 'live' else 0
                 chart_width = 60 if hours <= 1 else 3600 if hours <= 48 else 86400
+                oldest = connection.execute('SELECT MIN(bucket) FROM sightings WHERE mode=?', (mode,)).fetchone()[0]
+                chart_start = max(cutoff, oldest) if hours == 87600 and oldest is not None else cutoff
+                if hours == 87600 and now - chart_start > 120 * 86400:
+                    chart_width = math.ceil((now - chart_start) / (120 * 86400)) * 86400
                 traffic = rows('''SELECT CAST(bucket / ? AS INTEGER)*? t,SUM(messages) messages,COUNT(DISTINCT icao) aircraft
                     FROM sightings WHERE bucket>=? AND mode=? GROUP BY t ORDER BY t''', (chart_width, chart_width, *args))
                 quality_rows = rows('''SELECT CAST(bucket / ? AS INTEGER)*? t,
@@ -716,16 +739,9 @@ class HistoryStore:
                 airports = rows('''SELECT code,name,radius,COUNT(*) encounters,MIN(distance) closest_nm FROM airport_hits
                     WHERE last>=? AND encounter IN (SELECT id FROM encounters WHERE mode=?) GROUP BY code,name,radius ORDER BY encounters DESC LIMIT 100''', (cutoff, mode))
                 alerts = [json.loads(r[0]) for r in connection.execute("SELECT event FROM alerts WHERE t>=? AND (mode=? OR mode='test') ORDER BY t DESC LIMIT 200", (cutoff, mode))]
-                oldest = connection.execute('SELECT MIN(bucket) FROM sightings WHERE mode=?', (mode,)).fetchone()[0]
                 if traffic:
-                    start=int((max(cutoff,oldest) if hours==87600 and oldest else cutoff)//chart_width)*chart_width
+                    start=int(chart_start//chart_width)*chart_width
                     end=int(now//chart_width)*chart_width
-                    if (end-start)//chart_width>120:
-                        chart_width=math.ceil((end-start)/120/86400)*86400
-                        traffic=rows('''SELECT CAST(bucket / ? AS INTEGER)*? t,SUM(messages) messages,COUNT(DISTINCT icao) aircraft
-                            FROM sightings WHERE bucket>=? AND mode=? GROUP BY t ORDER BY t''',(chart_width,chart_width,*args))
-                        start=int(start//chart_width)*chart_width
-                        end=int(now//chart_width)*chart_width
                     indexed={point['t']:point for point in traffic}
                     traffic=[indexed.get(stamp,{'t':stamp,'messages':0,'aircraft':0}) for stamp in range(start,end+1,chart_width)]
                 return dict(summary=summary, traffic=traffic, sources=sources, coverage=coverage,
@@ -767,6 +783,7 @@ def deliver_event(event, config, secrets):
                 message['From'], message['To'] = delivery['smtp_from'], delivery['email_to']
                 message.set_content(event['body'])
                 context = ssl.create_default_context()
+                client: smtplib.SMTP
                 if delivery['smtp_tls'] == 'ssl':
                     client = smtplib.SMTP_SSL(delivery['smtp_host'], delivery['smtp_port'], timeout=8, context=context)
                 else:
@@ -787,7 +804,7 @@ def deliver_event(event, config, secrets):
         else:
             try:
                 url = validate_endpoint(secrets.get('webhook_url', ''))
-                headers = {'User-Agent': f'FlightRadar24-Community/{__version__}'}
+                headers = {'User-Agent': f'OmniRadar-Community/{__version__}'}
                 if secrets.get('webhook_token'):
                     headers['Authorization'] = 'Bearer ' + secrets['webhook_token']
                 kind = delivery['webhook_kind']
@@ -813,10 +830,10 @@ class ActivityService:
         self.settings = FeatureSettings(directory)
         self.store = HistoryStore(directory)
         self.engine = AlertEngine()
-        self.queue = queue.Queue(maxsize=10000)
-        self.deliveries = queue.Queue(maxsize=50)
+        self.queue: queue.Queue[tuple[float, str, dict[str, Any]]] = queue.Queue(maxsize=10000)
+        self.deliveries: queue.Queue[tuple[dict[str, Any], dict[str, Any]]] = queue.Queue(maxsize=50)
         self.lock = threading.RLock()
-        self.events = collections.deque(maxlen=200)
+        self.events: collections.deque[dict[str, Any]] = collections.deque(maxlen=200)
         self.dropped = self.delivery_dropped = 0
         self.error = ''
         self.stop_event = threading.Event()
@@ -881,7 +898,7 @@ class ActivityService:
 
     def _run(self):
         while not self.stop_event.is_set() or not self.queue.empty():
-            batch = []
+            batch: list[tuple[float, str, dict[str, Any]]] = []
             deadline = time.monotonic()+.5
             while len(batch) < 500 and time.monotonic()<deadline:
                 try:
@@ -913,11 +930,11 @@ class ActivityService:
                 delta = {}
                 for k in q_keys:
                     cval = cur.get(k, 0)
-                    pval = prev.get(k, 0) if same_q else 0
+                    pval = prev.get(k, 0) if same_q and prev is not None else 0
                     delta[k] = max(0, cval - pval) if cval >= pval else max(0, cval)
                 for k in a_keys:
                     cval = cur.get(k, 0)
-                    pval = prev.get(k, 0) if same_a else 0
+                    pval = prev.get(k, 0) if same_a and prev is not None else 0
                     delta[k] = max(0, cval - pval) if cval >= pval else max(0, cval)
                 delta['input_bytes'] = delta['input_bytes'] if cur.get('input_byte_source') else None
                 delta['byte_source'] = cur.get('input_byte_source') or None
@@ -1068,7 +1085,7 @@ class ActivityService:
         if not channels:
             return {'delivery':'No external delivery channel is enabled. Configure and save email or webhook settings first.'}
         event={'id':uuid.uuid4().hex,'time':time.time(),'rule':'TEST','icao':'000000','callsign':'TEST',
-            'mode':'test','title':'FlightRadar24 · TEST notification',
+            'mode':'test','title':'OmniRadar · TEST notification',
             'body':'TEST ONLY. Synthetic aircraft TEST (ICAO 000000). This checks your configured alert delivery; it is not live aircraft data.',
             'channels':channels,'quiet':False,'delivery':'Test requested'}
         result=deliver_event(event,config,self.settings.secrets())

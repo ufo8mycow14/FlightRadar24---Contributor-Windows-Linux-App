@@ -75,6 +75,7 @@ def _text(value: str = '', name: str = '') -> QLabel:
 
 class PulseDialog(QDialog):
     performanceRequested = Signal()
+    journalRequested = Signal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -134,20 +135,23 @@ class PulseDialog(QDialog):
         self.copy_button.clicked.connect(self._copy)
         self.performance = QPushButton('Performance')
         self.performance.clicked.connect(self.performanceRequested)
+        self.journal = QPushButton('Journal')
+        self.journal.setToolTip('Pause a station reading and review changes (Ctrl+Shift+J)')
+        self.journal.clicked.connect(self.journalRequested)
         self.close_button = QPushButton('Close')
         self.close_button.clicked.connect(self.close)
-        for button in (self.copy_button, self.performance, self.close_button):
+        self.action_buttons = (self.copy_button, self.performance, self.journal, self.close_button)
+        for button in self.action_buttons:
             button.setAutoDefault(False)
             actions.addWidget(button)
         content.addLayout(actions)
-        self.actions = actions
+        self.action_row = actions
         self.update_pulse(None)
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        vertical = self.width() < sum(self.actions.itemAt(index).widget().sizeHint().width()
-                                      for index in range(self.actions.count())) + 95
-        self.actions.setDirection(QHBoxLayout.Direction.TopToBottom if vertical else QHBoxLayout.Direction.LeftToRight)
+        vertical = self.width() < sum(button.sizeHint().width() for button in self.action_buttons) + 95
+        self.action_row.setDirection(QHBoxLayout.Direction.TopToBottom if vertical else QHBoxLayout.Direction.LeftToRight)
 
     def _copy(self) -> None:
         if self.pulse:

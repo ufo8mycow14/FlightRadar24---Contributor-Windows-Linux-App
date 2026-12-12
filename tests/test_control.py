@@ -6,7 +6,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT/'src'), str(ROOT/'work/applibs')]
 from frw.config import Settings, validate
-from frw.control import Controller
+from frw.control import Controller, ControlResult
 from frw.runtime import Receiver
 from frw.server import ControlServer
 
@@ -44,6 +44,54 @@ class ControllerTests(unittest.TestCase):
         self.assertEqual(sample.call_count, 1)
         self.assertEqual(result.data['reception']['state'], 'stopped')
         self.assertNotIn('message_intervals', result.data)
+
+    def test_read_and_command_contracts_with_isolated_services(self):
+        response = self.controller.execute('/api/responsewatch/sa-feed')
+        self.assertEqual(response.status, 200)
+        self.assertEqual(response.data['schemaVersion'], 1)
+        self.assertEqual(response.data['aircraft'], [])
+        with patch.object(self.receiver.activity, 'test_external', return_value={'sent': False}) as send:
+            test = self.controller.execute('/api/alerts/test', 'POST', {})
+            self.assertEqual((test.status, test.data), (200, {'sent': False}))
+            send.assert_called_once_with()
+        steps = []
+        with patch.object(self.receiver, 'stop', side_effect=lambda: steps.append('stop')), \
+                patch.object(self.receiver, 'start', side_effect=lambda: steps.append('start')):
+            restart = self.controller.execute('/api/restart', 'POST', {})
+            self.assertEqual((restart.status, restart.data), (200, {'ok': True}))
+            self.assertEqual(steps, ['stop', 'start'])
+
+    def test_private_loopback_responses_and_safe_serialisation_failure(self):
+        with ControlServer(('127.0.0.1', 0), self.receiver, ROOT/'src/frw/web') as server:
+            worker = threading.Thread(target=server.serve_forever, daemon=True)
+            worker.start()
+            try:
+                endpoint = server.url + 'api/status'
+                headers = {'Authorization': 'Bearer ' + server.token}
+                for additions, code in (({'Authorization': ''}, 401), ({'Host': 'other.invalid'}, 403),
+                                        ({'Origin': 'https://example.invalid'}, 403)):
+                    with self.subTest(code=code), self.assertRaises(urllib.error.HTTPError) as caught:
+                        urllib.request.urlopen(urllib.request.Request(endpoint, headers=headers | additions), timeout=3)
+                    with caught.exception as response:
+                        self.assertEqual(response.code, code)
+                        self.assertEqual(response.headers['Cache-Control'], 'no-store')
+                        self.assertEqual(response.headers['Referrer-Policy'], 'no-referrer')
+                        self.assertIn("frame-ancestors 'none'", response.headers['Content-Security-Policy'])
+                        self.assertNotIn(server.token, response.read().decode())
+                request = urllib.request.Request(endpoint, headers=headers)
+                for value in (float('nan'), object()):
+                    result = ControlResult(200, {'private': value})
+                    with patch.object(server.controller, 'execute', return_value=result), \
+                            self.assertRaises(urllib.error.HTTPError) as failed:
+                        urllib.request.urlopen(request, timeout=3)
+                    with failed.exception as response:
+                        self.assertEqual(response.code, 500)
+                        self.assertNotIn('private', json.load(response)['error'])
+                with urllib.request.urlopen(request, timeout=3) as response:
+                    self.assertIn('reception', json.load(response))
+            finally:
+                server.shutdown()
+                worker.join(3)
 
     def test_loopback_status_reports_real_synthetic_input_then_quiet(self):
         self.receiver.state = 'receiving'

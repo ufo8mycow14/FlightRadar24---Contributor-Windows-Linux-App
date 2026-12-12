@@ -2,7 +2,10 @@
 from __future__ import annotations
 
 import math
-from typing import Literal, TypedDict
+from collections import deque
+from datetime import datetime, timezone
+from threading import Lock
+from typing import Any, Literal, TypedDict
 
 from .receiver_hardware import input_label
 
@@ -18,6 +21,46 @@ class Reception(TypedDict):
     tracked: int
     positioned: int
     summary: str
+
+
+class StationChange(TypedDict):
+    utc: str
+    label: str
+    source: str
+
+
+class Reading(TypedDict):
+    utc: str
+    changes: list[StationChange]
+    destination: Literal['logs', 'receiver', 'performance']
+    action: str
+
+
+class StationJournal:
+    """Record changes seen by this controller, not unobserved time between polls."""
+
+    def __init__(self) -> None:
+        self._changes: deque[StationChange] = deque(maxlen=24)
+        self._last_sample = -1
+        self._lock = Lock()
+
+    def observe(self, pulse: Reception, sample: int, now: float) -> Reading:
+        stamp = datetime.fromtimestamp(now, timezone.utc).strftime('%Y-%m-%d %H:%M:%S')
+        destination: Literal['logs', 'receiver', 'performance']
+        if pulse['state'] in ('error', 'reconnecting', 'unknown'):
+            destination, action = 'logs', 'Review diagnostics'
+        elif pulse['state'] in ('stopped', 'complete', 'delayed', 'waiting', 'starting') or pulse['mode'] != 'receiver':
+            destination, action = 'receiver', 'Check receiver settings'
+        else:
+            destination, action = 'performance', 'Inspect receiver performance'
+        with self._lock:
+            if sample > self._last_sample:
+                self._last_sample = sample
+                previous = self._changes[0] if self._changes else None
+                if not previous or previous['label'] != pulse['label'] or previous['source'] != pulse['source']:
+                    self._changes.appendleft(StationChange(utc=stamp, label=pulse['label'], source=pulse['source']))
+            changes = [event.copy() for event in self._changes]
+        return Reading(utc=stamp, changes=changes, destination=destination, action=action)
 
 
 _STATES = {
@@ -42,7 +85,7 @@ def _number(value: object) -> float | None:
     return None
 
 
-def station_pulse(status: dict, now: float) -> Reception:
+def station_pulse(status: dict[str, Any], now: float) -> Reception:
     source = status.get('input') or ''
     mode: Literal['receiver', 'playback', 'snapshot'] = (
         'snapshot' if source == 'radarcape-http' else 'playback' if source == 'iq-file' else 'receiver')

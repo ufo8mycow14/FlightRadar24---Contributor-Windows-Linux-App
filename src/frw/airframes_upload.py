@@ -369,6 +369,8 @@ class AirframesUploader:
                 connection = socket.create_connection((self.host, self.port), timeout=self.send_timeout)
                 connection.settimeout(self.send_timeout)
                 self._connection = connection
+            if isinstance(connection, http.client.HTTPConnection):
+                raise OSError('Expected a TCP radio feed connection.')
             connection.sendall(payload + b"\n")
             return
         if self.route.transport == "http-json":
@@ -376,6 +378,8 @@ class AirframesUploader:
             if connection is None:
                 connection = http.client.HTTPConnection(self.host, self.port, timeout=self.send_timeout)
                 self._connection = connection
+            if isinstance(connection, socket.socket):
+                raise OSError('Expected an HTTP radio feed connection.')
             connection.request("POST", "/", body=payload, headers={
                 "Content-Type": "application/json",
                 "Content-Length": str(len(payload)),

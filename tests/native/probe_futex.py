@@ -1,6 +1,6 @@
 """Build small static Linux ELF syscall probes using the supplied Cygwin assembler."""
 from pathlib import Path
-import argparse, json, os, struct, subprocess, sys, tempfile, time
+import argparse, json, os, struct, subprocess, sys, tempfile
 
 PROJECT = Path(__file__).resolve().parents[2]
 parser=argparse.ArgumentParser(description=__doc__)

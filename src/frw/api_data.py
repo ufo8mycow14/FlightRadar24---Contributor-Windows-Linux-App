@@ -9,6 +9,7 @@ import re
 import threading
 import time
 from pathlib import Path
+from typing import Any
 
 from .config import ConfigError, protect
 from .fr24_api import validate_api_settings
@@ -21,8 +22,9 @@ DEFAULT_PROVIDER = {
     "flights": True,
     "daily_limit": 25,
     "monthly_limit": 250,
+    "min_interval_seconds": 0,
 }
-DEFAULT_SETTINGS = {"bounds": "", "interval_seconds": 60, "automatic": False,
+DEFAULT_SETTINGS: dict[str, Any] = {"bounds": "", "interval_seconds": 60, "automatic": False,
                     "providers": {name: {**DEFAULT_PROVIDER, "flights": name in ("flightaware", "planefinder")}
                                   for name in PROVIDERS}}
 DEFAULT_SETTINGS["providers"]["flightaware"].update(daily_limit=1, monthly_limit=1)
@@ -82,7 +84,7 @@ class ApiDataService:
         self._next_due = 0.0
         self._worker = None
         self._last = {"positions": self._empty("positions"), "flights": self._empty("flights")}
-        self._by_provider = {kind: {} for kind in ("positions", "flights")}
+        self._by_provider: dict[str, dict[str, dict[str, Any]]] = {kind: {} for kind in ("positions", "flights")}
         self._settings_error = ""
         self._credentials_error = ""
         self._usage_error = ""
@@ -115,7 +117,11 @@ class ApiDataService:
             result = {"bounds": bounds, "interval_seconds": interval, "automatic": automatic, "providers": {}}
             for name in PROVIDERS:
                 entry = configs[name]
+                if isinstance(entry, dict):
+                    entry.setdefault('min_interval_seconds', 0)
                 if not isinstance(entry, dict) or set(entry) != set(DEFAULT_PROVIDER):
+                    raise ValueError
+                if type(entry['min_interval_seconds']) is not int or not 0 <= entry['min_interval_seconds'] <= 86400:
                     raise ValueError
                 for key in ("enabled", "positions", "flights"):
                     if type(entry[key]) is not bool:
@@ -150,7 +156,7 @@ class ApiDataService:
             saved = json.loads(self._usage_path.read_text(encoding="utf-8"))
             if (not isinstance(saved, dict) or set(saved) != set(PROVIDERS)):
                 raise ValueError
-            usage = {}
+            usage: dict[str, dict[str, dict[str, str | int]]] = {}
             for name in PROVIDERS:
                 entry = saved[name]
                 if not isinstance(entry, dict) or set(entry) != {"day", "month"}:
@@ -264,6 +270,10 @@ class ApiDataService:
                             credentials[name] = _validate_credentials(name, value)
                             credentials_supplied.add(name)
                             credential_update = credentials[name]
+                    elif key == 'min_interval_seconds':
+                        if type(value) is not int or not 0 <= value <= 86400:
+                            raise ConfigError('Provider spacing must be between 0 and 86,400 seconds.')
+                        entry[key] = value
                     elif key in ("enabled", "positions", "flights"):
                         if type(value) is not bool:
                             raise ConfigError("Select valid provider options.")
@@ -338,6 +348,8 @@ class ApiDataService:
                     if (name in credentials_reset or not candidate["providers"][name]["enabled"]
                             or not candidate["providers"][name][kind]):
                         self._by_provider[kind].pop(name, None)
+                        if self._last[kind].get('provider') == name:
+                            self._last[kind] = self._empty(kind)
             for kind in ("positions", "flights"):
                 if not any(entry["enabled"] and entry[kind] for entry in candidate["providers"].values()):
                     self._last[kind] = self._empty(kind)
@@ -408,9 +420,13 @@ class ApiDataService:
             return False, "Local request budget is exhausted."
         return True, ""
 
-    def refresh(self, kind="positions", ident=""):
+    def refresh(self, kind="positions", ident="", provider: str = ''):
         if kind not in ("positions", "flights"):
             raise ConfigError("Choose aircraft positions or one flight lookup.")
+        if not isinstance(provider, str) or (provider and provider not in PROVIDERS):
+            raise ConfigError('Choose a known provider or balanced routing.')
+        if provider == 'opensky' and kind == 'flights':
+            raise ConfigError('OpenSky supports regional positions, not named flight requests.')
         if kind == "flights":
             if not isinstance(ident, str) or not _IDENT.fullmatch(ident.strip().upper()):
                 raise ConfigError("Enter a flight number, callsign or registration of up to 16 letters, digits or hyphens.")
@@ -431,7 +447,7 @@ class ApiDataService:
             generation = self._generation
             all_names = [name for name in PROVIDERS if kind != "flights" or name != "opensky"]
             cursor = self._cursor[kind] % len(all_names)
-            order = all_names[cursor:] + all_names[:cursor]
+            order = [provider] if provider else all_names[cursor:] + all_names[:cursor]
         failures = []
         try:
             for name in order:
@@ -445,6 +461,11 @@ class ApiDataService:
                     if not self._charge(name):
                         failures.append(f"{name}: local request budget is exhausted.")
                         continue
+                    spacing = self._settings['providers'][name]['min_interval_seconds']
+                    if spacing:
+                        self._retry_at[name] = self._clock() + spacing
+                        self._messages[name] = 'Waiting for the configured provider interval.'
+                        self._save_provider_state()
                     credentials = dict(self._credentials[name])
                     if name == "opensky":
                         credentials["_credential_revision"] = self._credential_revisions[name]
@@ -466,7 +487,7 @@ class ApiDataService:
                         if retry is None:
                             retry = 86400 if error.status in (401, 402, 403) else 300 if error.status == 429 else 60
                         retry = min(MAX_RETRY_SECONDS, max(15, retry))
-                        self._retry_at[name] = self._clock() + retry
+                        self._retry_at[name] = max(self._retry_at[name], self._clock() + retry)
                         self._messages[name] = f"{str(error)[:160]} Retry in {int(self._retry_at[name] - self._clock())} seconds."
                         self._cursor[kind] = (all_names.index(name) + 1) % len(all_names)
                         self._save_provider_state()
@@ -476,8 +497,8 @@ class ApiDataService:
                     with self._lock:
                         if generation != self._generation or self._closed:
                             return copy.deepcopy(self._last[kind])
-                        self._retry_at[name] = self._clock() + 60
-                        self._messages[name] = "Provider request failed. Retry in 60 seconds."
+                        self._retry_at[name] = max(self._retry_at[name], self._clock() + 60)
+                        self._messages[name] = f'Provider request failed. Retry in {int(self._retry_at[name] - self._clock())} seconds.'
                         self._cursor[kind] = (all_names.index(name) + 1) % len(all_names)
                         self._save_provider_state()
                         failures.append(f"{name}: {self._messages[name]}")
@@ -487,9 +508,11 @@ class ApiDataService:
                     if generation != self._generation or self._closed:
                         return copy.deepcopy(self._last[kind])
                     self._cursor[kind] = (all_names.index(name) + 1) % len(all_names)
-                    self._retry_at[name] = 0.0
+                    self._retry_at[name] = received + spacing if spacing else 0.0
                     self._messages[name] = (f"{remaining} provider credits remaining."
                                              if isinstance(remaining, int) else "Request completed.")
+                    if spacing:
+                        self._messages[name] += f' Provider interval: {spacing} seconds.'
                     if remaining == 0:
                         self._retry_at[name] = received + 86400
                         self._messages[name] = "Provider credits are at zero. Paused for 24 hours before rechecking."

@@ -23,7 +23,7 @@ _IMAGE_LIMIT = 600_000
 _MAX_WIDTH = 4096
 _MAX_HEIGHT = 3072
 _MAX_PIXELS = 8_000_000
-_USER_AGENT = f"FlightRadar24/{__version__} ({PROJECT_URL}; user-triggered aircraft photo lookup)"
+_USER_AGENT = f"OmniRadar/{__version__} ({PROJECT_URL}; user-triggered aircraft photo lookup)"
 _CACHE: OrderedDict[str, tuple[float, dict]] = OrderedDict()
 _CACHE_LOCK = threading.Lock()
 
@@ -174,7 +174,7 @@ def _response_data(data: bytes, registration: str, opener) -> dict:
     except (UnicodeError, ValueError, TypeError, AttributeError):
         return _error("invalid_response", "Wikimedia Commons returned an unreadable photo response.")
 
-    photos = []
+    photos: list[dict[str, str]] = []
     thumbnail_failures = False
     candidates = [item for item in pages.values() if isinstance(item, dict)]
     candidates.sort(key=lambda item: item.get("index", 10_000) if isinstance(item.get("index", 10_000), int) else 10_000)
@@ -192,8 +192,8 @@ def _response_data(data: bytes, registration: str, opener) -> dict:
         if not isinstance(metadata, dict):
             continue
 
-        def meta_value(key):
-            item = metadata.get(key)
+        def meta_value(key, fields=metadata):
+            item = fields.get(key)
             return item.get("value") if isinstance(item, dict) else ""
 
         title = _clean(page["title"], 240)

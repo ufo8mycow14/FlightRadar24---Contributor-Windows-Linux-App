@@ -250,9 +250,10 @@ def _local_xng_summary(protocol: str, record: Mapping[str, Any]) -> str | None:
                 return
             shown = f"{value:.6g}"
         elif isinstance(value, str):
-            shown = _clean_text(value, 160)
-            if shown is None:
+            cleaned = _clean_text(value, 160)
+            if cleaned is None:
                 return
+            shown = cleaned
         else:
             return
         label = _summary_label(key)

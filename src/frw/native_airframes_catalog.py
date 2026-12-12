@@ -6,7 +6,7 @@ import json
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QKeySequence, QShortcut, QTextCursor
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFormLayout, QHBoxLayout,
-    QLabel, QLineEdit, QPlainTextEdit, QPushButton, QScrollArea, QSizePolicy, QVBoxLayout, QWidget)
+    QLabel, QLineEdit, QPlainTextEdit, QPushButton, QScrollArea, QVBoxLayout, QWidget)
 
 from .airframes_catalog import BY_KEY
 
@@ -133,6 +133,7 @@ class AirframesCatalogDialog(QDialog):
         self.description.setText(spec['summary'] + (('\n' + spec['note']) if spec.get('note') else ''))
         for parameter in spec['parameters']:
             name = parameter['name']
+            field: QComboBox | QCheckBox | QPlainTextEdit | QLineEdit
             if parameter.get('choices'):
                 field = QComboBox()
                 field.addItems([str(choice) for choice in parameter['choices']])
@@ -166,7 +167,7 @@ class AirframesCatalogDialog(QDialog):
             self.form.addRow(parameter['label'] + (' *' if parameter.get('required') else ''), field)
 
     def _read_params(self):
-        params = {}
+        params: dict[str, str | bool] = {}
         for parameter in BY_KEY[self.endpoint.currentData()]['parameters']:
             field = self.fields[parameter['name']]
             if isinstance(field, QCheckBox):

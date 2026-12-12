@@ -96,9 +96,9 @@ class Fr24CatalogTests(unittest.TestCase):
             make_query("usage", {"period": "2y"})
 
 
-try:
-    import PySide6
-except ImportError:
+from importlib.util import find_spec
+
+if find_spec('PySide6') is None:
     QT_AVAILABLE = False
 else:
     import os

@@ -17,8 +17,8 @@ function Quote-Argument([string]$value) {
 }
 try {
     if ($plan.version -notmatch '^\d{1,6}\.\d{1,6}\.\d{1,6}$' -or
-        [IO.Path]::GetFileName($installer) -cne "FlightRadar24-$($plan.version)-Windows-x64-Setup.exe" -or
-        [IO.Path]::GetFileName($executable) -ine 'FlightRadar24.exe' -or
+        [IO.Path]::GetFileName($installer) -cne "OmniRadar-$($plan.version)-Windows-x64-Setup.exe" -or
+        [IO.Path]::GetFileName($executable) -ine 'OmniRadar.exe' -or
         $plan.sha256 -notmatch '^[a-fA-F0-9]{64}$') { throw 'Invalid update request.' }
     if (-not $ValidateOnly) {
         $parent = Get-Process -Id $ParentPid -ErrorAction SilentlyContinue

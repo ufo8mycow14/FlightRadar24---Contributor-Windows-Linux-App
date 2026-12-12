@@ -42,7 +42,7 @@
 
   function validSerialPort(value) {
     return /^COM[1-9][0-9]{0,2}$/i.test(value) ||
-      /^\/dev\/tty[A-Za-z0-9_.-]{1,80}$/.test(value) ||
+      /^\/dev\/(?:tty|cu\.)[A-Za-z0-9_.-]{1,80}$/.test(value) ||
       /^\/dev\/serial\/by-(?:id|path)\/[A-Za-z0-9_.:+-]{1,200}$/.test(value);
   }
 
@@ -71,7 +71,8 @@
     };
     if (profile.source === 'serial') {
       profile.serial_port = typeof value.serial_port === 'string' ? value.serial_port : 'COM3';
-      profile.baud_rate = Number.isInteger(value.baud_rate) ? value.baud_rate : 115200;
+      profile.baud_rate = Number.isInteger(value.baud_rate) ? value.baud_rate : profile.protocol === 'ais' ? 38400 : 115200;
+      if (profile.protocol === 'ais' && value.ais_gps === true) profile.ais_gps = true;
     }
     return profile;
   }
@@ -376,13 +377,20 @@
         const share = element(doc, 'input'); share.type = 'checkbox'; share.checked = profile.share;
         shareLabel.append(share, doc.createTextNode(' Share messages from this source'));
         const controls = element(doc, 'div', undefined, 'airframes-profile-controls');
+        const gps = element(doc, 'input');
+        gps.type = 'checkbox'; gps.checked = !!profile.ais_gps;
+        if (profile.protocol === 'ais' && profile.source === 'serial') {
+          const gpsLabel = element(doc, 'label', undefined, 'check');
+          gpsLabel.append(gps, doc.createTextNode(' Read local GPS fixes (GGA / RMC)'));
+          controls.append(gpsLabel);
+        }
         const remove = element(doc, 'button', 'Remove', 'text-button'); remove.type = 'button';
         controls.append(enabledLabel, shareLabel, remove);
         const status = element(doc, 'p', statusFor(profile.id), 'airframes-profile-state');
         status.setAttribute('role', 'status');
         card.append(grid, serialPortList, controls, status);
         const values = {name, protocol, source, decoder, device, host, port, serialPort, baudRate, stationId,
-          frequency, sampleRate, gain, channels, enabled, share};
+          frequency, sampleRate, gain, channels, enabled, share, gps};
         for (const [key, control] of Object.entries(values)) control.dataset.profileField = key;
         card._airframesValues = values;
         protocol.addEventListener('change', () => {
@@ -390,6 +398,7 @@
           const draft = drafts.find(item => item.id === profile.id);
           if (!draft) return;
           draft.protocol = protocol.value;
+          if (draft.source === 'serial') draft.baud_rate = draft.protocol === 'ais' ? 38400 : 115200;
           draft.decoder_id = '';
           applyModePreset(draft);
           renderProfilesFromDraft(drafts);
@@ -400,6 +409,7 @@
           if (!draft) return;
           const selectedTemplate = sourceTemplate(source.value, draft);
           draft.source = sourceTransport(source.value);
+          if (draft.source === 'serial') draft.baud_rate = draft.protocol === 'ais' ? 38400 : 115200;
           if (selectedTemplate) {
             draft.host = typeof selectedTemplate.host === 'string' ? selectedTemplate.host : '127.0.0.1';
             draft.port = Number.isInteger(selectedTemplate.port) ? selectedTemplate.port : null;
@@ -493,7 +503,7 @@
             ? deviceForSelector(device)?.index ?? null : /^\d+$/.test(device) ? Number(device) : device,
           host: (sourcePreset?.host || v.host.value).trim(),
           port: ['tcp', 'tcp-listen', 'udp'].includes(transport) ? Number(v.port.value) : null,
-          ...(transport === 'serial' ? {serial_port: v.serialPort.value.trim(), baud_rate: Number(v.baudRate.value)} : {}),
+          ...(transport === 'serial' ? {serial_port: v.serialPort.value.trim(), baud_rate: Number(v.baudRate.value), ais_gps: v.gps.checked} : {}),
           station_id: v.stationId.value.trim(),
           frequency_hz: v.frequency.value === '' ? null : Number(v.frequency.value),
           sample_rate: Number(v.sampleRate.value), gain: Number(v.gain.value),

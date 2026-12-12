@@ -157,7 +157,12 @@ class AircraftSymbolGuide(QDialog):
         title = QLabel('Aircraft key')
         title.setStyleSheet('font-size: 20px; font-weight: 600;')
         content_layout.addWidget(title)
-        intro = QLabel('Shapes and sizes follow the received ADS-B emitter category. '
+        radar = QLabel('ATC radar · Squares mark received positions. Short lines show reported track, '
+                       'dots show past positions and cyan marks selection. Red and yellow alerts take priority. '
+                       'For monitoring only, not navigation or air traffic control.')
+        radar.setWordWrap(True)
+        content_layout.addWidget(radar)
+        intro = QLabel('Map · Shapes and sizes follow the received ADS-B emitter category. '
                        'They indicate a broad category, not an exact model, engine type or true scale. '
                        'Unknown or unavailable categories use a directional marker. Firefighting role colours '
                        'identify the callsign role and use its suggested silhouette only when the broadcast category is unknown.')
@@ -230,7 +235,7 @@ class AircraftSymbolGuide(QDialog):
         flarm.addWidget(flarm_icon, 0, 0)
         flarm.addWidget(flarm_description, 0, 1)
         content_layout.addLayout(flarm)
-        note = QLabel('Green = arrival (descending) · Blue = departure (climbing) · Teal = en-route/other · '
+        note = QLabel('Map · Green = arrival (descending) · Blue = departure (climbing) · Teal = en-route/other · '
                       'Grey = on ground · Amber = selected · Firefighting roles use their own colour · '
                       'Flashing red = emergency · Yellow/red = estimated conflict. '
                       'Arrival/departure colours are estimated from observed climb/descent and airport proximity; not confirmed ATC clearances.')

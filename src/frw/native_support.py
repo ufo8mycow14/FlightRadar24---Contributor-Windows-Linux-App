@@ -1,23 +1,22 @@
 """Searchable native support centre and an isolated, in-memory practice workspace."""
 from __future__ import annotations
 
-import copy
 import math
 import time
 from pathlib import Path
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (QApplication, QDialog, QDialogButtonBox, QVBoxLayout,
-    QHBoxLayout, QLabel, QLineEdit, QComboBox, QListWidget, QListWidgetItem,
-    QTextBrowser, QSplitter, QWidget, QPushButton, QFileDialog, QTabWidget,
-    QFormLayout, QScrollArea, QSpinBox, QPlainTextEdit, QCheckBox)
-from . import AUTHOR, PROJECT_URL, SOURCE_LICENSE, __version__
+    QHBoxLayout, QLineEdit, QComboBox, QListWidget, QListWidgetItem,
+    QTextBrowser, QSplitter, QWidget, QFileDialog, QTabWidget,
+    QFormLayout, QScrollArea, QSpinBox, QPlainTextEdit)
+from . import AUTHOR, PRODUCT, PROJECT_URL, SOURCE_LICENSE, TAGLINE, __version__
 from .config import validate
 from .features import FILTER_DEFAULT, validate_features, matches
 from .activity import alert_content
 from .native_features import FilterEditor, label, button, table, fill_table
 from .support import (topics, search_topics, article_html, guide_markdown,
-                      support_summary, example_receiver, example_aircraft)
+                      example_receiver, example_aircraft)
 
 
 def heading(text):
@@ -29,7 +28,7 @@ def heading(text):
 class HelpDialog(QDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setWindowTitle('FlightRadar24 · Support centre')
+        self.setWindowTitle('OmniRadar · Support centre')
         self.resize(1060, 780)
         self.setMinimumSize(720, 520)
         self.current_topic = None
@@ -137,7 +136,7 @@ class HelpDialog(QDialog):
             self.message.setText('Article copied as text. No information was submitted.')
 
     def save_guide(self):
-        path, _ = QFileDialog.getSaveFileName(self, 'Save offline user guide', 'FlightRadar24-user-guide.md', 'Markdown (*.md)')
+        path, _ = QFileDialog.getSaveFileName(self, 'Save offline user guide', 'OmniRadar-user-guide.md', 'Markdown (*.md)')
         if path:
             try:
                 Path(path).write_text(guide_markdown(), encoding='utf-8')
@@ -150,7 +149,7 @@ class PracticeDialog(QDialog):
     """No Controller, Receiver, FeatureModel or settings paths are accepted here."""
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setWindowTitle('FlightRadar24 · Practice with dummy data')
+        self.setWindowTitle('OmniRadar · Practice with dummy data')
         self.resize(1000, 820)
         self.setMinimumSize(720, 540)
         layout = QVBoxLayout(self)
@@ -276,7 +275,7 @@ class PracticeDialog(QDialog):
 
     def check_receiver(self):
         try:
-            values = {}
+            values: dict[str, str | float | None] = {}
             for key, field in self.receiver_fields.items():
                 text = field.text().strip()
                 if key == 'device':
@@ -326,18 +325,19 @@ class PracticeDialog(QDialog):
 class AboutDialog(QDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setWindowTitle('About FlightRadar24')
+        self.setWindowTitle('About OmniRadar')
         self.resize(640, 520)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(24, 24, 24, 20)
-        layout.addWidget(heading('FlightRadar24'))
+        layout.addWidget(heading(PRODUCT))
+        layout.addWidget(label(TAGLINE))
         layout.addWidget(label(f'Version {__version__} · Native desktop'))
         author = label(AUTHOR)
         author.setStyleSheet('font-size:18pt; color:#79dbc8; padding-top:12px;')
         layout.addWidget(author)
         layout.addWidget(label('Open-source software · ' + SOURCE_LICENSE))
         layout.addWidget(label('Copyright © 2026 ' + AUTHOR))
-        layout.addWidget(label('Receive nearby ADS-B / Mode S traffic, explore the map, watch aircraft, and understand your reception with bounded local statistics.'))
+        layout.addWidget(label('Track aircraft and vessels on one map. Read ADS-B, Mode S and AIS reports, monitor local reception and choose what to share.'))
         layout.addWidget(label('Project source is open source. Dependencies retain their licences; the optional official feeder is proprietary and excluded from the project licence. No warranty under the applicable licence.'))
         layout.addWidget(label('Independent community project. Not affiliated with or endorsed by Flightradar24 AB.'))
         address = label(PROJECT_URL)

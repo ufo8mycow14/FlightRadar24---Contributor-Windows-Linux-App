@@ -1,5 +1,6 @@
 """Prepare Radarcape aircraft snapshots for the display only."""
 from __future__ import annotations
+from typing import Any
 
 import copy
 import math
@@ -110,9 +111,9 @@ def merge_radarcape_display_rows(local_rows, snapshot, now=None, ttl=60):
             "Jetvision MLAT": "Jetvision MLAT",
             "FlightAware MLAT": "FlightAware MLAT",
             "Radarcape aircraft list": "Radarcape",
-        }.get(source_code, "Radarcape")
+        }.get(str(source_code), "Radarcape")
 
-        row = {
+        row: dict[str, Any] = {
             "icao": address,
             "source": "radarcape-http",
             "data_source": f"{provenance} · Radarcape display data",
@@ -204,12 +205,10 @@ def merge_radarcape_display_rows(local_rows, snapshot, now=None, ttl=60):
                 row[target] = value.strip()
 
         if position_fresh and "latitude" in row and "longitude" in row:
-            row["position_time"] = float(
-                snapshot_time - position_age
-                if snapshot_time is not None and isinstance(position_age, (int, float))
-                and not isinstance(position_age, bool) and math.isfinite(position_age)
-                else last_seen
-            )
+            if snapshot_time is not None and isinstance(position_age, (int, float)):
+                row["position_time"] = float(snapshot_time - position_age)
+            elif last_seen is not None:
+                row["position_time"] = float(last_seen)
         rows.append(row)
         displayed.add(address)
     return rows

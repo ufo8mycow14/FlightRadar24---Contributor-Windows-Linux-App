@@ -1,5 +1,7 @@
 """Small, bounded HTTP clients for public aircraft-data APIs."""
 from __future__ import annotations
+from collections.abc import Iterable
+from typing import Any, TypeGuard
 
 import datetime as dt
 import hashlib
@@ -8,7 +10,6 @@ import math
 import re
 import threading
 import time
-from pathlib import Path
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -112,7 +113,7 @@ class ApiDataProviders:
     def _opensky(self, kind, bounds, ident, credentials):
         if kind == 'flights':
             raise ProviderError('OpenSky does not provide this flight-detail lookup.', status=400)
-        params = {}
+        params: dict[str, str | float] = {}
         if bounds:
             north, south, west, east = _bounds(bounds)
             params.update(lamin=south, lomin=west, lamax=north, lomax=east)
@@ -123,7 +124,7 @@ class ApiDataProviders:
             params['icao24'] = address
         elif not bounds:
             raise ProviderError('Choose an aircraft or enter a map area for OpenSky.', status=400)
-        headers = {'Accept': 'application/json', 'User-Agent': 'FlightRadar24/aircraft-data'}
+        headers = {'Accept': 'application/json', 'User-Agent': 'OmniRadar/aircraft-data'}
         client_id = credentials.get('client_id', '')
         client_secret = credentials.get('client_secret', '')
         if client_id or client_secret:
@@ -279,7 +280,7 @@ def _opensky_row(state):
         return None
     address = state[0] if _is_icao(state[0]) else None
     callsign = state[1].strip()[:16] if isinstance(state[1], str) and state[1].strip() else None
-    row = {'icao': address, 'callsign': callsign}
+    row: dict[str, Any] = {'icao': address, 'callsign': callsign}
     country = state[2].strip()[:80] if isinstance(state[2], str) and state[2].strip() else None
     if country:
         row['origin_country'] = country
@@ -352,7 +353,7 @@ def _opensky_row(state):
 
 
 def _flightaware_row(flight):
-    row = {}
+    row: dict[str, Any] = {}
     ident = flight.get('ident')
     # Callsigns are flight idents. The FAA flight id is provider metadata, not
     # an ICAO aircraft address.
@@ -441,9 +442,10 @@ def _flightaware_row(flight):
         points = flight.get(source)
         if isinstance(points, list):
             clean_points = []
+            pairs: Iterable[tuple[object, object]]
             if points and all(isinstance(point, (int, float)) and not isinstance(point, bool)
                               for point in points):
-                pairs = zip(points[0:200:2], points[1:200:2])
+                pairs = zip(points[0:200:2], points[1:200:2], strict=False)
             else:
                 pairs = ((point[0], point[1]) for point in points[:100]
                          if isinstance(point, (list, tuple)) and len(point) >= 2)
@@ -476,9 +478,9 @@ def _flightaware_row(flight):
         stamp = _parse_time(position.get('timestamp'))
         if stamp is not None:
             row['timestamp'] = stamp
-        source = position.get('update_type')
-        if isinstance(source, str) and source.strip():
-            row['position_source'] = source.strip()[:32]
+        update_type = position.get('update_type')
+        if isinstance(update_type, str) and update_type.strip():
+            row['position_source'] = update_type.strip()[:32]
         altitude_change = position.get('altitude_change')
         if isinstance(altitude_change, str) and altitude_change.strip():
             row['altitude_change'] = altitude_change.strip()[:16]
@@ -501,7 +503,7 @@ def _is_registration(value):
                 and value[1:2].isdigit() and value[1:].isalnum()))
 
 
-def _finite(value, lower, upper):
+def _finite(value: object, lower: float, upper: float) -> TypeGuard[int | float]:
     return (isinstance(value, (int, float)) and not isinstance(value, bool)
             and math.isfinite(value) and lower <= value <= upper)
 

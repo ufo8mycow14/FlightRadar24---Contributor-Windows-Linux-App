@@ -207,8 +207,8 @@ class NativeAcarsFeedTests(unittest.TestCase):
         self.panel.show()
         self.app.processEvents()
         card = self.panel._cards['long']
-        self.assertEqual(self.panel.scroll.horizontalScrollBar().maximum(), 0)
-        self.assertGreater(self.panel.scroll.viewport().width(), 0)
+        self.assertEqual(self.panel.scroll_area.horizontalScrollBar().maximum(), 0)
+        self.assertGreater(self.panel.scroll_area.viewport().width(), 0)
         self.assertEqual(card._text.horizontalScrollBar().maximum(), 0)
         self.assertGreater(card._text.document().firstBlock().layout().lineCount(), 1)
         card._text.setFocus()

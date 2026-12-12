@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import math
 import time
+from typing import TypeGuard
 
 from PySide6.QtCore import QPointF, QRectF, Qt, QSize, QUrl
 from PySide6.QtGui import QColor, QDesktopServices, QFont, QPainter, QPen
@@ -21,7 +22,7 @@ _ACCENT = "#79dbc8"
 _BLUE = "#73b5f5"
 
 
-def _safe_number(value):
+def _safe_number(value: object) -> TypeGuard[float | int]:
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
 
@@ -74,11 +75,11 @@ class TrafficHistoryChart(QWidget):
             stamp = sample.get("t", sample.get("time"))
             if not _safe_number(stamp) or not now - 86400 <= stamp <= now + 120:
                 continue
-            valid.append(dict(sample))
-        self.samples = sorted(valid, key=lambda item: item.get("t", item.get("time")))[-1440:]
+            valid.append(dict(sample, t=stamp))
+        self.samples = sorted(valid, key=lambda item: item['t'])[-1440:]
         if self.samples:
-            most_recent = time.time() - self.samples[-1].get("t", self.samples[-1].get("time"))
-            stamps = [item.get("t", item.get("time")) for item in self.samples]
+            most_recent = now - self.samples[-1]['t']
+            stamps = [item['t'] for item in self.samples]
             gaps = sum(1 for left, right in zip(stamps, stamps[1:]) if right - left > 90)
             message = (f"{len(self.samples)} measured time buckets in the last 24 hours. "
                        f"Newest bucket is {max(0, most_recent):.0f} seconds old. "
@@ -101,9 +102,10 @@ class TrafficHistoryChart(QWidget):
         now = time.time()
         left, right = 76.0, max(110.0, float(self.width() - 18))
         top, bottom = 27.0, float(self.height() - 27)
-        message_points = {key: [] for key in ("mode_s", "mode_ac", "aircraft", "input_bytes")}
+        message_points: dict[str, list[tuple[float, float, float]]] = {
+            key: [] for key in ("mode_s", "mode_ac", "aircraft", "input_bytes")}
         for sample in self.samples:
-            stamp = sample.get("t", sample.get("time"))
+            stamp = sample['t']
             x = right - max(0, min(86400, now - stamp)) / 86400 * (right - left)
             for key in message_points:
                 value = self._value(sample, key)
@@ -476,6 +478,6 @@ class NativeReceiverPerformance(QWidget):
         health = defaults
         self.health_status.setText(str(health.get("message") or
                                       "Health information is shown only when reported by the receiver."))
-        for key, value in self.health_fields.items():
-            value.setText(self._health_value(health, "gps_survey" if key == "survey" else key))
+        for key, field in self.health_fields.items():
+            field.setText(self._health_value(health, "gps_survey" if key == "survey" else key))
 

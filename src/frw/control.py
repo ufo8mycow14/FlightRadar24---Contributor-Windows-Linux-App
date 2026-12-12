@@ -6,7 +6,7 @@ adapters run execute() on a worker; this module has no GUI or HTTP dependency.
 from __future__ import annotations
 from dataclasses import dataclass
 import hashlib, io, json, math, os, platform, re, subprocess, threading, time, zipfile
-from typing import Any, Callable
+from typing import Any, Callable, TypeGuard
 from urllib.parse import urlsplit, parse_qs
 from .airport_paths import classify_live_flow, extract_airport_paths, load_airport_catalog
 from .aircraft_photos import lookup_aircraft_photos
@@ -18,9 +18,9 @@ from .flarm import list_devices as list_flarm_devices
 from .migration import import_ini, export_ini, export_pi24_profile
 from .planefinder_registration import RegistrationError, create_share_code, registration_draft
 from .planefinder import RegistrationPersistenceError
-from .runtime import HIDDEN, check_feeder_input, decoder_executable
+from .runtime import HIDDEN, Receiver, check_feeder_input, decoder_executable
 from .receiver_hardware import status_for_input
-from .reception import station_pulse
+from .reception import StationJournal, station_pulse
 from .responsewatch_feed import build_sa_feed_snapshot
 
 
@@ -43,15 +43,25 @@ def _map_row(row, airports, alerts):
     }
 
 
+def _flarm_active(receiver: Receiver) -> bool:
+    worker = getattr(receiver, '_flarm_thread', None)
+    return bool(worker and worker.is_alive())
+
+
+def _valid_registration(value: object) -> TypeGuard[str]:
+    return isinstance(value, str) and bool(re.fullmatch(r'[A-Z0-9][A-Z0-9-]{0,15}', value.strip().upper()))
+
+
 class Controller:
-    def __init__(self, receiver, shutdown: Callable[[], None]):
+    def __init__(self, receiver: Receiver, shutdown: Callable[[], None]) -> None:
         self.receiver = receiver
         self.settings = receiver.settings
         self.shutdown = shutdown
         self.operation_lock = threading.Lock()
+        self.journal = StationJournal()
         self.planefinder_registration_lock = threading.Lock()
 
-    def execute(self, path: str, method: str = 'GET', data: dict | None = None) -> ControlResult:
+    def execute(self, path: str, method: str = 'GET', data: dict[str, Any] | None = None) -> ControlResult:
         """Return the same result for native callers and authenticated HTTP callers."""
         try:
             if method == 'GET':
@@ -75,12 +85,12 @@ class Controller:
             if path == '/api/api-data/inspect':
                 return self._inspect_api_data_row(data)
             if path == '/api/api-data/refresh':
-                if set(data) - {'kind', 'ident'}:
+                if set(data) - {'kind', 'ident', 'provider'}:
                     raise ConfigError('Choose regional positions or enter a flight identifier.')
                 if self.settings.value.get('receiver') in ('iq-file', 'practice'):
                     return ControlResult(409, {'error': 'Online API Data requests are paused during playback or practice.'})
                 result = self.receiver.api_data_service().refresh(
-                    kind=data.get('kind', 'positions'), ident=data.get('ident', ''))
+                    kind=data.get('kind', 'positions'), ident=data.get('ident', ''), provider=data.get('provider', ''))
                 return ControlResult(200, self._api_result_with_row_ids(result))
             if path == '/api/planefinder/register-code':
                 if not self.planefinder_registration_lock.acquire(blocking=False):
@@ -144,9 +154,13 @@ class Controller:
         if path == '/api/aircraft-key':
             return ControlResult(200, aircraft_key())
         if path == '/api/status':
+            sample = time.monotonic_ns()
             status = receiver.snapshot()
             health = {**(status.get('receiver_health') or {}), **status_for_input(status.get('input', ''))}
-            status = {**status, 'receiver_health': health, 'reception': station_pulse(status, time.time())}
+            now = time.time()
+            pulse = station_pulse(status, now)
+            status = {**status, 'receiver_health': health, 'reception': pulse,
+                      'station_journal': self.journal.observe(pulse, sample, now)}
             status.pop('message_intervals', None)
             rows = status.get('aircraft', [])
             radarcape = status.get('radarcape') or {}
@@ -199,6 +213,10 @@ class Controller:
             return ControlResult(200, receiver.airframes_service().settings())
         if path == '/api/airframes/status':
             return ControlResult(200, receiver.airframes_service().snapshot())
+        if path == '/api/marine':
+            return ControlResult(200, receiver.airframes_service().marine_status())
+        if path == '/api/marine/settings':
+            return ControlResult(200, receiver.airframes_service().marine.settings())
         if path == '/api/acars/feed':
             from .acars_feed import build_acars_feed
             return ControlResult(200, build_acars_feed(receiver.airframes_service().sources.snapshot()))
@@ -263,7 +281,7 @@ class Controller:
         if path == '/api/export/pi24':
             return ControlResult(200, export_pi24_profile(self.settings.value), 'text/plain; charset=utf-8', 'fr24feed-pi24.ini')
         if path == '/api/diagnostics':
-            return ControlResult(200, self.diagnostics(), 'application/zip', 'flight-radar-diagnostics.zip')
+            return ControlResult(200, self.diagnostics(), 'application/zip', 'omniradar-diagnostics.zip')
         if path == '/api/devices':
             return ControlResult(200, self.devices())
         return ControlResult(404, {'error': 'Not found.'})
@@ -346,7 +364,7 @@ class Controller:
         local, photo_registration = self._local_aircraft_information(
             service, icao, latest.get('callsign') or '', pf_metadata, airframes)
         flight = None
-        if selection.get('lookup_enabled') and airframes.get('state') == 'ready':
+        if service is not None and selection.get('lookup_enabled') and airframes.get('state') == 'ready':
             if local['registration_conflict']:
                 flight = {'state': 'unmatched', 'source': 'Airframes',
                           'message': 'The available registrations disagree.'}
@@ -438,7 +456,7 @@ class Controller:
     def _safe_api_row(cls, kind, row):
         if kind not in cls._API_ROW_FIELDS or not isinstance(row, dict):
             return {}
-        safe = {}
+        safe: dict[str, Any] = {}
         text_fields = {'callsign': 32, 'registration': 16, 'origin': 16, 'destination': 16,
                        'flight_number': 32, 'data_source': 80, 'aircraft_type': 32,
                        'ident_icao': 32, 'ident_iata': 32, 'status': 64,
@@ -594,7 +612,7 @@ class Controller:
         return hashlib.sha256(material.encode('ascii')).hexdigest()[:32]
 
     def _matched_api_data(self, icao, detail, registration=''):
-        empty = {'positions': [], 'flights': []}
+        empty: dict[str, list[dict[str, Any]]] = {'positions': [], 'flights': []}
         if self.settings.value.get('receiver') in ('iq-file', 'practice'):
             return empty
         service = getattr(self.receiver, '_api_data', None)
@@ -603,14 +621,11 @@ class Controller:
         detail = detail if isinstance(detail, dict) else {}
         callsign = detail.get('callsign') if isinstance(detail, dict) else ''
         callsign = callsign.strip().upper() if isinstance(callsign, str) else ''
-        valid_registration = lambda value: (isinstance(value, str)
-                                            and re.fullmatch(r'[A-Z0-9][A-Z0-9-]{0,15}',
-                                                             value.strip().upper()))
         local_registrations = set()
         for value in (detail.get('registration'), detail.get('airframes_registration'),
                       (detail.get('radio_source') or {}).get('registration')
                       if isinstance(detail.get('radio_source'), dict) else ''):
-            if valid_registration(value):
+            if _valid_registration(value):
                 local_registrations.add(value.strip().upper())
         local_registration = (next(iter(local_registrations))
                               if len(local_registrations) == 1 else '')
@@ -618,24 +633,24 @@ class Controller:
         provider_registration = registration
         metadata = detail.get('planefinder')
         metadata_registration = metadata.get('registration') if isinstance(metadata, dict) else ''
-        if valid_registration(metadata_registration):
+        if _valid_registration(metadata_registration):
             metadata_registration = metadata_registration.strip().upper()
-            if valid_registration(provider_registration):
+            if _valid_registration(provider_registration):
                 provider_registration = provider_registration.strip().upper()
                 if provider_registration != metadata_registration:
                     local_registration_conflict = True
             provider_registration = metadata_registration
         provider_registration = (provider_registration.strip().upper()
-                                 if valid_registration(provider_registration) else '')
+                                 if _valid_registration(provider_registration) else '')
         registration_conflict = bool(
             local_registration_conflict or local_registration and provider_registration
             and local_registration != provider_registration
         )
         known_registration = ('' if registration_conflict else
                               local_registration or provider_registration)
-        matches = {}
+        matches: dict[str, list[dict[str, Any]]] = {}
         now = service._clock() if callable(getattr(service, '_clock', None)) else time.time()
-        field_times = detail.get('field_times') if isinstance(detail.get('field_times'), dict) else {}
+        field_times = detail['field_times'] if isinstance(detail.get('field_times'), dict) else {}
         callsign_observed = field_times.get('callsign')
         fresh_callsign = (isinstance(callsign_observed, (int, float))
                           and not isinstance(callsign_observed, bool)
@@ -689,7 +704,7 @@ class Controller:
                                 and row_registration != known_registration):
                             continue
                         if not row_address:
-                            if (not callsign or not fresh_callsign or not known_registration
+                            if (not callsign or not fresh_callsign or callsign_observed is None or not known_registration
                                     or received_at < callsign_observed - 30
                                     or str(row.get('callsign') or '').strip().upper() != callsign
                                     or str(row.get('registration') or '').strip().upper() != known_registration):
@@ -710,7 +725,7 @@ class Controller:
                     exact_tail = known_registration and requested_ident == known_registration
                     selected = []
                     if ((exact_identity or exact_tail) and callsign
-                            and live_aircraft and fresh_callsign
+                            and live_aircraft and fresh_callsign and callsign_observed is not None
                             and received_at >= callsign_observed - 30):
                         for raw_row in rows:
                             if (not isinstance(raw_row, dict)
@@ -780,21 +795,20 @@ class Controller:
                                   if isinstance(airframe, dict) else '')
         pf_registration = (str(pf_metadata.get('registration') or '').strip().upper()
                            if isinstance(pf_metadata, dict) else '')
-        valid_registration = lambda value: bool(re.fullmatch(r'[A-Z0-9][A-Z0-9-]{0,15}', value))
         registrations = {value for value in (airframes_registration, pf_registration)
-                         if valid_registration(value)}
+                         if _valid_registration(value)}
         registration_conflict = len(registrations) > 1
         local_registration = next(iter(registrations)) if len(registrations) == 1 else ''
         radio_match = service.sources.matches(
             icao, callsign=callsign, registration=local_registration) if service else None
         radio_registration = (radio_match or {}).get('registration')
-        if isinstance(radio_registration, str) and valid_registration(radio_registration.strip().upper()):
+        if _valid_registration(radio_registration):
             registrations.add(radio_registration.strip().upper())
             registration_conflict = len(registrations) > 1
         radio_messages = service.sources.messages_for(
             icao, callsign=callsign, registration=local_registration) if service else []
         photo_registration = None
-        if not registration_conflict and valid_registration(airframes_registration):
+        if not registration_conflict and _valid_registration(airframes_registration):
             photo_registration = airframes_registration
         local = {'radio_source': radio_match, 'messages': radio_messages[:20],
                  'registration_conflict': registration_conflict}
@@ -814,6 +828,16 @@ class Controller:
             return ControlResult(200, receiver.api_data_service().configure(data))
         if path == '/api/airframes':
             return ControlResult(200, receiver.airframes_service().configure(data))
+        if path in ('/api/marine/settings', '/api/marine/refresh'):
+            if settings.value.get('receiver') in ('iq-file', 'practice'):
+                return ControlResult(409, {'error': 'Marine services are paused during playback and practice.'})
+            service = receiver.airframes_service()
+            if path == '/api/marine/settings':
+                return ControlResult(200, service.configure_marine(data))
+            if data:
+                raise ConfigError('Marine refresh uses saved settings only.')
+            service.marine.request()
+            return ControlResult(200, service.marine.settings())
         if path == '/api/airframes/start':
             if data:
                 raise ConfigError('Starting Airframes sources takes no settings.')
@@ -972,8 +996,7 @@ class Controller:
                 raise ConfigError('Stop the receiver before changing settings.')
             if receiver.feeder.signup_process and receiver.feeder.signup_process.poll() is None:
                 raise ConfigError('Finish or cancel registration first.')
-            restart_flarm = bool(getattr(receiver, '_flarm_thread', None)
-                                 and receiver._flarm_thread.is_alive())
+            restart_flarm = _flarm_active(receiver)
             if restart_flarm:
                 receiver.stop_flarm()
             try:
@@ -1000,8 +1023,7 @@ class Controller:
             if receiver.thread and receiver.thread.is_alive():
                 raise ConfigError('Stop the receiver before importing settings.')
             config, key, warnings = import_ini(data.get('text', ''), settings.value)
-            restart_flarm = bool(getattr(receiver, '_flarm_thread', None)
-                                 and receiver._flarm_thread.is_alive())
+            restart_flarm = _flarm_active(receiver)
             if restart_flarm:
                 receiver.stop_flarm()
             try:
@@ -1139,8 +1161,7 @@ class Controller:
         if self._additional_radios_active():
             return {'devices': [], 'error': 'Stop Airframes radio sources before scanning USB devices; their tuners are in use.',
                     'supported': True, 'scan_allowed': False}
-        flarm_live = bool(getattr(self.receiver, '_flarm_thread', None)
-                          and self.receiver._flarm_thread.is_alive())
+        flarm_live = _flarm_active(self.receiver)
         primary_index = -1
         if self.settings.value.get('receiver') == 'usb':
             if not (self.receiver.thread and self.receiver.thread.is_alive()) and not flarm_live:
@@ -1153,7 +1174,7 @@ class Controller:
         if not helper.is_file():
             return {'devices': [], 'error': 'The FLARM tuner inventory helper is missing.',
                     'supported': True, 'scan_allowed': True}
-        skip_indexes = ()
+        skip_indexes: tuple[int, ...] = ()
         if flarm_live:
             current_index = service.snapshot().get('device_index')
             if current_index is not None:

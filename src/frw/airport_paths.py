@@ -410,6 +410,7 @@ def extract_airport_paths(db_path: Path, airport: dict, *, hours: int = 168,
         sel_vr = 'vr' if 'vr' in cols else 'NULL'
         sel_og = 'on_ground' if 'on_ground' in cols else 'NULL'
         sel_cs = 'callsign' if 'callsign' in cols else 'NULL'
+        params: tuple[object, ...]
         if lon_lo < -180.0 or lon_hi > 180.0:
             sql = (f'SELECT t,icao,lat,lon,alt,track,{sel_vr},{sel_og},{sel_cs} FROM samples '
                    f'WHERE mode=? AND t>=? AND lat BETWEEN ? AND ? AND lat IS NOT NULL AND lon IS NOT NULL '
@@ -527,11 +528,11 @@ def classify_live_flow(row: dict, airports: list[dict] | None = None) -> str:
         alt = row.get('altitude_baro')
     if alt is None:
         alt = row.get('altitude_gnss')
-    has_vr = isinstance(vr, (int, float)) and not isinstance(vr, bool) and math.isfinite(vr)
-    has_alt = isinstance(alt, (int, float)) and not isinstance(alt, bool) and math.isfinite(alt)
-    if not has_vr:
+    if not isinstance(vr, (int, float)) or isinstance(vr, bool) or not math.isfinite(vr):
         return ''
-    if has_alt and alt > 18000.0:
+    if not isinstance(alt, (int, float)) or isinstance(alt, bool) or not math.isfinite(alt):
+        alt = None
+    if alt is not None and alt > 18000.0:
         return ''
 
     lat, lon = row.get('latitude'), row.get('longitude')
@@ -552,7 +553,7 @@ def classify_live_flow(row: dict, airports: list[dict] | None = None) -> str:
 
     vr_threshold = 250.0 if near_airport else 300.0
     alt_ceiling = 18000.0 if near_airport else 15000.0
-    if has_alt and alt > alt_ceiling:
+    if alt is not None and alt > alt_ceiling:
         return ''
     if vr <= -vr_threshold:
         return 'arrival'

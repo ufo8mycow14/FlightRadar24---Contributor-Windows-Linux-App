@@ -7,7 +7,6 @@ import json
 import os
 from pathlib import Path
 import shutil
-import socket
 import ssl
 import subprocess
 import sys
@@ -196,7 +195,7 @@ class PlaneFinderDefaultTlsTests(unittest.TestCase):
         self.assertEqual(form['r'], ['register'])
         self.assertEqual(form['email'], ['receiver+test@example.invalid'])
         self.assertEqual((float(form['lat'][0]), float(form['lon'][0])), (0.0, -1.5))
-        self.assertIn('FlightRadar24', self.server.user_agent)
+        self.assertIn('OmniRadar', self.server.user_agent)
 
     def test_registration_rejects_untrusted_certificate_before_sending(self):
         with self.assertRaises(registration.RegistrationError):

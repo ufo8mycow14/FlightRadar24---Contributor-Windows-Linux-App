@@ -1,10 +1,10 @@
-"""Shared FlightRadar24 application identity for Qt and Windows packaging."""
+"""Shared OmniRadar application identity for Qt and Windows packaging."""
 from __future__ import annotations
 
 import struct
 
 from PySide6.QtCore import QByteArray, QBuffer, QPointF, Qt
-from PySide6.QtGui import QColor, QIcon, QImage, QPainter, QPainterPath, QPixmap
+from PySide6.QtGui import QColor, QIcon, QImage, QImageWriter, QPainter, QPainterPath, QPen, QPixmap
 
 
 def _render(size: int) -> QImage:
@@ -13,27 +13,27 @@ def _render(size: int) -> QImage:
     painter = QPainter(image)
     painter.setRenderHint(QPainter.RenderHint.Antialiasing)
     painter.setPen(Qt.PenStyle.NoPen)
-    painter.setBrush(QColor('#18374e'))
-    painter.drawRoundedRect(0, 0, size, size, size * .19, size * .19)
-    painter.setBrush(QColor('#79dbc8'))
-    path = QPainterPath()
     scale = size / 64
-    path.moveTo(QPointF(48 * scale, 13 * scale))
-    path.lineTo(QPointF(54 * scale, 17 * scale))
-    path.lineTo(QPointF(38 * scale, 31 * scale))
-    path.lineTo(QPointF(38 * scale, 48 * scale))
-    path.lineTo(QPointF(33 * scale, 52 * scale))
-    path.lineTo(QPointF(29 * scale, 35 * scale))
-    path.lineTo(QPointF(15 * scale, 46 * scale))
-    path.lineTo(QPointF(14 * scale, 53 * scale))
-    path.lineTo(QPointF(10 * scale, 56 * scale))
-    path.lineTo(QPointF(9 * scale, 44 * scale))
-    path.lineTo(QPointF(19 * scale, 34 * scale))
-    path.lineTo(QPointF(8 * scale, 31 * scale))
-    path.lineTo(QPointF(12 * scale, 27 * scale))
-    path.lineTo(QPointF(26 * scale, 27 * scale))
-    path.closeSubpath()
-    painter.drawPath(path)
+    painter.scale(scale, scale)
+    painter.setBrush(QColor('#081928'))
+    painter.drawRoundedRect(0, 0, 64, 64, 14, 14)
+    painter.setBrush(Qt.BrushStyle.NoBrush)
+    painter.setPen(QPen(QColor('#70efd1'), 4))
+    painter.drawEllipse(QPointF(32, 32), 25, 25)
+    if size >= 32:
+        painter.setPen(QPen(QColor('#337691'), 2))
+        painter.drawEllipse(QPointF(32, 32), 15, 15)
+    painter.setPen(QPen(QColor('#70efd1'), 4, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+    painter.drawLine(32, 32, 49, 15)
+    wave = QPainterPath(QPointF(11, 43))
+    wave.cubicTo(26, 31, 37, 54, 53, 41)
+    painter.setPen(QPen(QColor('#72caff'), 4))
+    painter.drawPath(wave)
+    painter.setPen(Qt.PenStyle.NoPen)
+    painter.setBrush(QColor('#ffda78'))
+    painter.drawEllipse(QPointF(32, 32), 5, 5)
+    painter.setBrush(QColor('#ffffff'))
+    painter.drawEllipse(QPointF(18, 22), 3, 3)
     painter.end()
     return image
 
@@ -52,9 +52,9 @@ def write_windows_icon(path) -> None:
         payload = QByteArray()
         buffer = QBuffer(payload)
         buffer.open(QBuffer.OpenModeFlag.WriteOnly)
-        if not image.save(buffer, 'PNG'):
-            raise RuntimeError('Could not encode the FlightRadar24 application icon.')
-        images.append((size, bytes(payload)))
+        if not QImageWriter(buffer, b'png').write(image):
+            raise RuntimeError('Could not encode the OmniRadar application icon.')
+        images.append((size, payload.data()))
     offset = 6 + 16 * len(images)
     entries = []
     payloads = []

@@ -15,7 +15,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 from PySide6.QtCore import Qt, QSignalBlocker, QTimer, Signal
-from PySide6.QtGui import QDesktopServices, QFontDatabase
+from PySide6.QtGui import QDesktopServices, QFontDatabase, QStandardItemModel
 from PySide6.QtCore import QUrl
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout,
@@ -221,6 +221,7 @@ class NativePages(QWidget):
         form.setVerticalSpacing(10)
         for key in GROUPS[group]:
             default = DEFAULT[key]
+            control: QComboBox | QCheckBox | QSpinBox | QDoubleSpinBox | QLineEdit
             if key in CHOICES:
                 control = QComboBox()
                 for value, label in CHOICES[key]:
@@ -741,7 +742,9 @@ class NativePages(QWidget):
         self.feed_mode.setAccessibleName('Feeder input mode')
         self.feed_mode.addItem('Use the app’s receiver stream (relay)', 'relay')
         self.feed_mode.addItem('Direct DVB-T USB (unavailable in this Windows runtime)', 'direct-usb')
-        self.feed_mode.model().item(1).setEnabled(False)
+        feed_choices = self.feed_mode.model()
+        if isinstance(feed_choices, QStandardItemModel) and (direct := feed_choices.item(1)) is not None:
+            direct.setEnabled(False)
         self.feed_mode.currentIndexChanged.connect(self._feed_mode_changed)
         pi24_layout.addWidget(self.feed_mode)
         self.pi24_state = self._help('Configuration applies when you next start the receiver.')
@@ -751,12 +754,14 @@ class NativePages(QWidget):
         self.pi24_form = QFormLayout(pi24_form_box)
         self.pi24_form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
         self.pi24_form.setVerticalSpacing(8)
-        self.pi24_fields = {}
+        self.pi24_fields: dict[str, QCheckBox | QComboBox | QLineEdit] = {}
+        self.pi24_outputs: dict[str, QCheckBox] = {}
         for key, label in (('bs', 'BaseStation / SBS output'), ('raw', 'RAW output'), ('mpx', 'MPX output')):
             control = QCheckBox(label)
             control.setObjectName('pi24_' + key)
             control.toggled.connect(lambda checked: self._edited('pi24'))
             self.pi24_fields[key] = control
+            self.pi24_outputs[key] = control
             self.pi24_form.addRow(control)
         self.pi24_logmode = QComboBox()
         self.pi24_logmode.setObjectName('pi24_logmode')
@@ -898,7 +903,7 @@ class NativePages(QWidget):
         self.log_output.setMinimumHeight(360)
         page.addWidget(self.log_output, 1)
         page.addWidget(self._button('Save diagnostic archive…', lambda b: self._export('/api/diagnostics',
-            'Save diagnostic archive', 'flight-radar-diagnostics.zip', 'ZIP archives (*.zip)', b)))
+            'Save diagnostic archive', 'omniradar-diagnostics.zip', 'ZIP archives (*.zip)', b)))
         page.addWidget(self._help('The diagnostic archive excludes sharing keys, antenna coordinates and registration answers. Logs remain available here.'))
 
     def _edited(self, key):
@@ -1069,9 +1074,7 @@ class NativePages(QWidget):
             submitted = {
                 'feed_mode': 'relay',
                 'pi24': {
-                    'bs': self.pi24_fields['bs'].isChecked(),
-                    'raw': self.pi24_fields['raw'].isChecked(),
-                    'mpx': self.pi24_fields['mpx'].isChecked(),
+                    **{key: control.isChecked() for key, control in self.pi24_outputs.items()},
                     'logmode': self.pi24_logmode.currentData(),
                     'windowmode': self.pi24_windowmode.currentData(),
                     'path': self.pi24_path.text().strip(),
@@ -1140,7 +1143,7 @@ class NativePages(QWidget):
         if (enable_raw or enable_sbs) and self._value('bind_interface') == '0.0.0.0':
             self._notify('Set Data stream access to This PC only before enabling RAW or SBS listeners.', True)
             return
-        gain = float(pi24_values['procargs'].split()[1])
+        gain = float(self.pi24_procargs.text().strip().split()[1])
         local_logmode = 0 if pi24_values['logmode'] == 0 else 1
         try:
             validate({**self.config, 'pi24': pi24_values, 'gain': gain,
@@ -1317,7 +1320,7 @@ class NativePages(QWidget):
             feed = monitor.get('feed_status') or monitor.get('feed-status') or 'Not confirmed'
             mlat = monitor.get('mlat_status') or monitor.get('mlat-status') or {
                 'YES': 'Active', 'NO': 'Not active', 'NOT-PERMITTED': 'Not permitted by service',
-            }.get(monitor.get('mlat-ok')) or monitor.get('mlat_problem') or 'Not confirmed'
+            }.get(monitor.get('mlat-ok', '')) or monitor.get('mlat_problem') or 'Not confirmed'
             summary = f"Feeder: {feeder.get('state', 'stopped')}   ·   Upload: {feed}   ·   MLAT: {mlat}"
             if feeder.get('error'):
                 summary += '\n' + str(feeder['error'])
@@ -1695,7 +1698,7 @@ class NativePages(QWidget):
         if not code_only and enabled and not (self._planefinder_config.get('has_share_code') or code):
             self._notify('Enter a receiver share code before enabling uploads.', True)
             return
-        data = {} if code_only else {'enabled': enabled, 'receive_metadata': metadata}
+        data: dict[str, bool | str] = {} if code_only else {'enabled': enabled, 'receive_metadata': metadata}
         if code:
             data['share_code'] = code
 

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from PySide6.QtCore import Qt, Signal, QSettings
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QTextOption
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -269,11 +269,11 @@ class AcarsFeedPanel(QWidget):
         self.status.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         layout.addWidget(self.status)
 
-        self.scroll = QScrollArea()
-        self.scroll.setWidgetResizable(True)
-        self.scroll.setFrameShape(QFrame.Shape.NoFrame)
-        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.scroll.setAccessibleName('Recently received messages')
+        self.scroll_area = QScrollArea()
+        self.scroll_area.setWidgetResizable(True)
+        self.scroll_area.setFrameShape(QFrame.Shape.NoFrame)
+        self.scroll_area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.scroll_area.setAccessibleName('Recently received messages')
         self.cards_widget = QWidget()
         self.cards_widget.setMinimumWidth(0)
         self.cards_widget.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
@@ -281,8 +281,8 @@ class AcarsFeedPanel(QWidget):
         self.card_layout.setContentsMargins(2, 2, 8, 2)
         self.card_layout.setSpacing(7)
         self.card_layout.addStretch(1)
-        self.scroll.setWidget(self.cards_widget)
-        layout.addWidget(self.scroll, 1)
+        self.scroll_area.setWidget(self.cards_widget)
+        layout.addWidget(self.scroll_area, 1)
 
         self.search.setText(self._setting_value(_SEARCH_KEY, '', str))
         self.search.textChanged.connect(self._search_changed)
@@ -370,7 +370,7 @@ class AcarsFeedPanel(QWidget):
         self._render()
 
     def _render(self, *_args):
-        scrollbar = self.scroll.verticalScrollBar()
+        scrollbar = self.scroll_area.verticalScrollBar()
         scroll_value = scrollbar.value() if hasattr(self, 'scroll') else 0
         focused = self.focusWidget()
         query = self.search.text().strip().casefold() if hasattr(self, 'search') else ''

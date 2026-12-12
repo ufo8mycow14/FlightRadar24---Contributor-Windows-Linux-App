@@ -64,7 +64,7 @@ FIREFIGHTING_ROLES = {
 }
 
 
-def firefighting_role(row):
+def firefighting_role(row: dict[str, object]) -> str | None:
     """Return a recognised display role or match a ResponseWatchSA callsign convention."""
     supplied = row.get('firefighting_role')
     if isinstance(supplied, str) and supplied in FIREFIGHTING_ROLES:
@@ -83,7 +83,7 @@ def firefighting_role(row):
     return None
 
 
-def aircraft_key():
+def aircraft_key() -> dict[str, object]:
     """The local browser uses the same key as the native map, including in offline mode."""
     return {
         'symbols': {key: {'label': label, 'size': size} for key, (label, size) in SYMBOLS.items()},
@@ -91,7 +91,7 @@ def aircraft_key():
     }
 
 
-def aircraft_symbol(row):
+def aircraft_symbol(row: dict[str, object]) -> str:
     """Only a complete received category pair selects a specific silhouette.
 
     Aircraft._view expires both fields after the identity TTL. A bare category,
@@ -103,10 +103,10 @@ def aircraft_symbol(row):
     return CATEGORY_SYMBOLS.get((tc, category), 'unknown')
 
 
-def symbol_label(row):
+def symbol_label(row: dict[str, object]) -> str:
     return SYMBOLS[aircraft_symbol(row)][0]
 
 
-def symbol_radius(symbol):
+def symbol_radius(symbol: str) -> float:
     # All paths fit within a unit-radius circle; include outline and click margin.
     return max(20, SYMBOLS.get(symbol, SYMBOLS['unknown'])[1] / 2 + 3)

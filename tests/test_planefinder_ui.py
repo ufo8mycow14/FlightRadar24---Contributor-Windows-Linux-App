@@ -22,7 +22,6 @@ from frw.native_pages import NativePages
 from frw.planefinder import PlaneFinderService
 from frw.control import Controller as ApplicationController
 from frw.planefinder_registration import registration_draft
-from urllib.parse import parse_qs, urlsplit
 
 
 class Controller:

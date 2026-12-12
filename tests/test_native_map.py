@@ -1,6 +1,7 @@
 """Native map tests with no network calls or receiver/profile changes."""
 from pathlib import Path
 import os
+import random
 import sys
 import unittest
 from unittest.mock import Mock, patch
@@ -18,6 +19,7 @@ except ImportError:
     QT_AVAILABLE = False
 else:
     from frw.native_map import NativeMap, RangeRadar, _MapCanvas, _nearby, _project
+    from frw.spatial import CollisionIndex
     QT_AVAILABLE = True
 
 
@@ -42,6 +44,101 @@ class NativeMapTests(unittest.TestCase):
         self.map.close()
         self.map.deleteLater()
         self.app.processEvents()
+
+    def test_collision_index_agrees_with_full_layout_at_edges_and_dense_clusters(self):
+        class FullScan(list):
+            def nearby(self, *bounds):
+                return self
+
+        randomizer = random.Random(73)
+        points = [QPointF(randomizer.randrange(-40, 940), randomizer.randrange(-40, 640)) for index in range(200)]
+        points.extend([QPointF(96, 64)] * 12)
+        markers = FullScan((point.x()-10, point.y()-10, point.x()+10, point.y()+10) for point in points)
+        indexed_markers = CollisionIndex(markers)
+        for radar in (False, True):
+            self.map.set_atc_radar(radar)
+            original = FullScan([(-20, 0, 400, 42)])
+            indexed = CollisionIndex(original)
+            for point in points:
+                args = point, randomizer.randint(36, 240), randomizer.randint(15, 76)
+                expected = self.map.canvas._label_box(*args, original, markers)[1]
+                actual = self.map.canvas._label_box(*args, indexed, indexed_markers)[1]
+                self.assertEqual(actual, expected)
+                original.append(expected)
+                indexed.append(actual)
+
+    def test_atc_switch_keeps_map_state_and_selectable_tracks(self):
+        canvas = self.map.canvas
+        self.assertTrue(canvas.atc_radar)
+        self.map.map_button.click()
+        self.map.update_aircraft([dict(icao='ABC001', callsign='TEST01', latitude=0, longitude=0,
+                                       track=70, altitude=12800, groundspeed=213, trail=[[0, -.08]])],
+                                 dict(latitude=0, longitude=0), 'ABC001')
+        self.app.processEvents()
+        tile = QPixmap(256, 256)
+        tile.fill(QColor('#eeeeee'))
+        for key in canvas._needed:
+            canvas._tiles[key] = tile
+        original = canvas.grab().toImage()
+        before = (canvas.center, canvas.zoom, canvas.selected)
+        self.assertAlmostEqual(canvas._markers[0][1].y(), canvas._screen(0, 0).y() - 32)
+        self.assertEqual(canvas._hit_aircraft(canvas._markers[0][1]), 'ABC001')
+        bounds = self.map.visible_bounds()
+        self.assertTrue(self.map.map_button.isChecked())
+        self.map.radar_button.setFocus()
+        QTest.keyClick(self.map.radar_button, Qt.Key.Key_Space)
+        self.assertTrue(canvas.atc_radar)
+        self.assertFalse(self.map.map_button.isChecked())
+        with patch('frw.native_map._plane') as plane:
+            radar = canvas.grab().toImage()
+            plane.assert_not_called()
+        self.assertLess(radar.pixelColor(200, 200).lightness(), original.pixelColor(200, 200).lightness())
+        self.assertEqual(before, (canvas.center, canvas.zoom, canvas.selected))
+        self.assertGreater(bounds[0], self.map.visible_bounds()[0])
+        self.assertTrue(canvas._radar_tiles)
+        self.assertEqual(canvas._hit_aircraft(canvas._markers[0][2].center()), 'ABC001')
+        self.assertEqual(canvas._hit_aircraft(canvas._screen(0, 0)), 'ABC001')
+        self.map.set_display({'map_style':'aerial', 'map_labels':'none'})
+        self.assertTrue(canvas.atc_radar)
+        canvas.grab()
+        self.assertTrue(canvas._markers[0][2].isEmpty())
+        canvas.conflicts = {'ABC001': {'level':'red'}}
+        canvas.grab()
+        self.assertFalse(canvas._markers[0][2].isEmpty())
+        self.map.map_button.click()
+        self.assertFalse(canvas.atc_radar)
+        self.assertFalse(canvas._radar_tiles)
+        self.assertEqual(canvas.display['map_style'], 'aerial')
+        self.assertEqual(canvas.selected, 'ABC001')
+
+    def test_view_switch_and_controls_fit_short_maps(self):
+        self.map.set_atc_radar(True)
+        for width, height in ((480, 420), (300, 260), (1050, 620)):
+            with self.subTest(width=width, height=height):
+                self.map.resize(width, height)
+                self.app.processEvents()
+                canvas = self.map.canvas.rect()
+                switch = self.map.view_switch.geometry()
+                controls = self.map._controls.geometry()
+                self.assertTrue(canvas.contains(switch))
+                self.assertTrue(canvas.contains(controls))
+                self.assertFalse(controls.intersects(switch))
+                self.assertFalse(controls.intersects(self.map.attribution.geometry()))
+                self.assertTrue(self.map._controls.rect().contains(self.map.key_button.geometry()))
+                self.assertTrue(self.map.key_button.isVisible())
+                self.assertEqual(self.map.summary.isVisible(), width == 1050)
+
+    def test_radar_labels_use_reported_values_and_keep_preferences(self):
+        from frw.display import radar_label_lines
+        row = dict(icao='ABC002', callsign=' ', altitude=0, groundspeed=0)
+        self.assertEqual(radar_label_lines(row, {}), ['ABC002', '0 ft  0 kt'])
+        row.update(callsign='TEST02', altitude=10000, groundspeed=100)
+        self.assertEqual(radar_label_lines(row, {'units':'metric'}), ['TEST02', '3048 m  185 km/h'])
+        self.assertEqual(radar_label_lines(row, {'map_labels':'custom', 'map_label_fields':['icao']}), ['ABC002'])
+        row.update(altitude=None, groundspeed=float('nan'))
+        self.assertEqual(radar_label_lines(row, {}), ['TEST02'])
+        row['on_ground'] = True
+        self.assertEqual(radar_label_lines(row, {}), ['TEST02', 'GND'])
 
     def test_waypoints_toggle_zoom_hover_and_aircraft_priority(self):
         from frw.waypoints import WaypointCatalog
@@ -260,6 +357,7 @@ class NativeMapTests(unittest.TestCase):
             pixels.add(bytes(image.constBits()))
             self.assertTrue(QRectF(-16,-16,32,32).contains(symbol_path(symbol).boundingRect()),symbol)
         self.assertEqual(len(pixels),len(SYMBOLS))
+        self.map.map_button.click()
         self.map.set_display({'map_labels':'none'})
         self.map.update_aircraft([dict(icao='A00001',latitude=0,longitude=.1,
                                       category_typecode=4,category=5,track=0)],{})

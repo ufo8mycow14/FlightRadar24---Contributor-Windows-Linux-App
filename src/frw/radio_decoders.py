@@ -278,7 +278,7 @@ def resolve_device_serial(device_index, inventory):
         raise RadioDecoderError("The selected tuner has no readable serial number and cannot be selected safely by xng.")
     if sum(1 for item in inventory if isinstance(item, dict)
            and isinstance(item.get("serial"), str)
-           and item.get("serial").casefold() == serial.casefold()) != 1:
+           and item["serial"].casefold() == serial.casefold()) != 1:
         raise RadioDecoderError("The selected tuner serial is duplicated. Select a different uniquely identified tuner.")
     return serial
 

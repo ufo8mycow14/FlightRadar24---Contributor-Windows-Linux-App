@@ -190,7 +190,7 @@ def bearing_suffix(display):
     return '°M' if (display or {}).get('north_reference') == 'magnetic' else '°T'
 
 
-def emergency_text(row):
+def emergency_text(row: dict[str, object]) -> str:
     """Human-readable emergency description for a row, or '' when none is broadcast."""
     squawk = str(row.get('squawk') or '').strip()
     if squawk in EMERGENCY_SQUAWKS:
@@ -200,7 +200,7 @@ def emergency_text(row):
     return ''
 
 
-def is_emergency(row):
+def is_emergency(row: dict[str, object]) -> bool:
     return bool(emergency_text(row))
 
 
@@ -252,6 +252,22 @@ def quick_match(row, query):
     if isinstance(metadata, dict):
         fields.extend((metadata.get('registration'), metadata.get('type')))
     return any(q in str(value or '').upper() for value in fields)
+
+
+def radar_label_lines(row, display, station=None):
+    if display.get('map_labels') in ('none', 'custom'):
+        return map_label_lines(row, display, station)
+    identity = str(row.get('callsign') or '').strip() or str(row.get('icao') or '')
+    units = display.get('units', 'aviation')
+    values = []
+    if row.get('on_ground') is True:
+        values.append('GND')
+    elif _number(row.get('altitude')):
+        altitude = row['altitude']
+        values.append(f'{round(altitude / FT_PER_M)} m' if units == 'metric' else f'{round(altitude)} ft')
+    if _number(row.get('groundspeed')):
+        values.append(format_speed(row['groundspeed'], units))
+    return [identity[:32]] + (['  '.join(values)] if values else [])
 
 
 def map_label_lines(row, display, station=None):
@@ -335,7 +351,8 @@ def aircraft_hover_html(row, display, station=None, conflict=None):
                 value=p.get(key)
                 if _number(value):metrics.append(f'{label} {value:g} {unit}')
             if desc: items.append(html.escape((desc+' · '+' · '.join(metrics))[:150]))
-    bounded=[];size=0
+    bounded: list[str] = []
+    size = 0
     for item in items:
         cost=len(item)+(4 if bounded else 0)
         if size+cost>1400:break

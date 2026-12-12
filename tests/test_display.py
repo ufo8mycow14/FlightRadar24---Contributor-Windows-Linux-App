@@ -2,7 +2,6 @@
 from __future__ import annotations
 import copy, os, sys, tempfile, time, unittest
 from pathlib import Path
-import html
 from types import SimpleNamespace
 from unittest.mock import Mock
 

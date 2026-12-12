@@ -20,7 +20,7 @@ os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 from frw.activity import ActivityService, HistoryStore
 from frw.aircraft import Aircraft
 from frw.config import DEFAULT, Settings, validate
-from frw.features import FEATURE_DEFAULT, validate_features
+from frw.features import validate_features
 from frw.runtime import Receiver, ReceptionQuality
 from frw.streams import Frame
 

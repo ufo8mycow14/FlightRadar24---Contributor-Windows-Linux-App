@@ -30,7 +30,7 @@ class ApplicationIconTests(unittest.TestCase):
 
     def test_windows_icon_contains_png_images_at_qt_sizes(self):
         with tempfile.TemporaryDirectory() as temporary:
-            path = Path(temporary) / 'FlightRadar24.ico'
+            path = Path(temporary) / 'OmniRadar.ico'
             write_windows_icon(path)
             data = path.read_bytes()
         reserved, icon_type, count = struct.unpack_from('<HHH', data)
@@ -47,20 +47,20 @@ class ApplicationIconTests(unittest.TestCase):
 
     def test_windows_build_and_start_menu_shortcut_use_executable_icon(self):
         build = (ROOT / 'build.py').read_text(encoding='utf-8')
-        installer = (ROOT / 'installer/FlightRadar24.iss').read_text(encoding='utf-8')
+        installer = (ROOT / 'installer/OmniRadar.iss').read_text(encoding='utf-8')
         desktop = (ROOT / 'src/frw/desktop.py').read_text(encoding='utf-8')
         launcher = (ROOT / 'src/launcher.py').read_text(encoding='utf-8')
         self.assertIn("'--icon',str(icon_path)", build)
         shortcut_ids = re.findall(r'AppUserModelID: "([^"]+)"', installer)
-        self.assertEqual(shortcut_ids, ['FlightRadar24', 'FlightRadar24'])
-        self.assertEqual(installer.count('IconFilename: "{app}\\FlightRadar24.exe"'), 2)
+        self.assertEqual(shortcut_ids, ['OmniRadar', 'OmniRadar'])
+        self.assertEqual(installer.count('IconFilename: "{app}\\OmniRadar.exe"'), 2)
         self.assertIn('create_app_icon()', desktop)
         process_id = re.search(
             r'SetCurrentProcessExplicitAppUserModelID\([\'"]([^\'"]+)[\'"]\)', launcher)
         self.assertIsNotNone(process_id)
         self.assertEqual(set(shortcut_ids), {process_id.group(1)})
         self.assertNotIn("'✈'", desktop)
-        self.assertIn('FlightRadar24', desktop)
+        self.assertIn('OmniRadar', desktop)
 
 
 if __name__ == '__main__':

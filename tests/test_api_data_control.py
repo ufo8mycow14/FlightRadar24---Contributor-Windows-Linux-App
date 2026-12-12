@@ -18,7 +18,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / 'src'), str(ROOT / 'work/applibs'), str(ROOT / 'work/desktoplibs')]
 
-from frw.config import Settings, validate
+from frw.config import Settings
 from frw.control import Controller
 from frw.runtime import Receiver
 from frw.server import ControlServer

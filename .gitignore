@@ -36,3 +36,5 @@ work/*
 *.key
 *.pem
 *.dpapi
+**/marine.private*
+**/marine.dpapi*

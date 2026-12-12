@@ -276,7 +276,7 @@ from .airframes_catalog_generated import (GENERATED_OPERATIONS, SOURCE_COMMIT,
 _legacy_routes = {(item["method"].upper(), item["path"]) for item in LEGACY_OPERATIONS}
 OPERATIONS = LEGACY_OPERATIONS + tuple(
     item for item in GENERATED_OPERATIONS
-    if (item["method"].upper(), item["path"]) not in _legacy_routes
+    if isinstance(item, dict) and (item["method"].upper(), item["path"]) not in _legacy_routes
 )
 BY_KEY = {item["key"]: item for item in OPERATIONS}
 MAX_PARAM_CHARS = 512
@@ -454,7 +454,7 @@ class AirframesCatalogClient:
                         if request_spec["body"] is not None else None)
         headers = {
             "Accept": "application/json",
-            "User-Agent": "FlightRadar24 Airframes read-only catalogue",
+            "User-Agent": "OmniRadar Airframes read-only catalogue",
         }
         if api_key.strip():
             headers["Authorization"] = f"Bearer {api_key.strip()}"
@@ -484,11 +484,11 @@ class AirframesCatalogClient:
                 return {"state": "error", "error_code": "not_found",
                         "message": "Airframes did not find a record for this query."}
             if error.code == 429:
-                retry = (error.headers or {}).get("Retry-After", "")
+                retry = error.headers.get("Retry-After", "") if error.headers else ""
                 retry_after = (min(3600, max(1, int(retry[:10])))
                                if retry.isdigit() else None)
                 retry_text = f" Try again after {retry_after} seconds." if retry_after else " Check the provider's rate limit before retrying."
-                result = {"state": "error", "error_code": "rate_limited",
+                result: dict[str, str | int] = {"state": "error", "error_code": "rate_limited",
                           "message": "Airframes rate limit reached." + retry_text}
                 if retry_after is not None:
                     result["retry_after"] = retry_after

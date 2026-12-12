@@ -15,12 +15,35 @@ sys.path[:0] = [str(ROOT / 'src'), str(ROOT / 'work' / 'applibs'), str(ROOT / 'w
 from frw.activity import ActivityService, HistoryStore
 from frw.aircraft import Aircraft, MessageWindow
 from frw.features import validate_features
-from frw.reception import station_pulse
+from frw.reception import StationJournal, station_pulse
 from frw.runtime import ReceptionQuality
 from frw.streams import Frame
 
 
 class ReceiverMetricTests(unittest.TestCase):
+    def test_station_changes_are_bounded_private_ordered_and_isolated(self):
+        journal = StationJournal()
+        base = dict(input='usb', state='receiving', last_message_age=0,
+                    aircraft=[{'icao': 'SECRET'}], error='PRIVATE')
+        recent = station_pulse(base, 100)
+        quiet = station_pulse(dict(base, last_message_age=31), 131)
+        journal.observe(recent, 1, 100)
+        self.assertEqual(len(journal.observe(recent, 2, 110)['changes']), 1)
+        reading = journal.observe(quiet, 4, 131)
+        self.assertEqual(reading['destination'], 'performance')
+        self.assertEqual(reading['utc'], '1970-01-01 00:02:11')
+        reading['changes'][0]['label'] = 'tampering'
+        late = journal.observe(recent, 3, 130)
+        self.assertEqual([item['label'] for item in late['changes']], ['Quiet input', 'Receiving'])
+        for sequence in range(5, 100):
+            reading = journal.observe(recent if sequence % 2 else quiet, sequence, 200 + sequence)
+        self.assertEqual(len(reading['changes']), 24)
+        self.assertNotRegex(json.dumps(reading), 'SECRET|PRIVATE|tampering')
+        for source, state, target in [('usb', 'error', 'logs'), ('usb', 'reconnecting', 'logs'),
+                                      ('iq-file', 'receiving', 'receiver'), ('radarcape-http', 'receiving', 'receiver')]:
+            sample = station_pulse(dict(input=source, state=state), 200)
+            self.assertEqual(StationJournal().observe(sample, 1, 200)['destination'], target)
+
     def test_intervals_bound_memory_and_preserve_time_gaps(self):
         window = MessageWindow()
         for tick in range(15000):

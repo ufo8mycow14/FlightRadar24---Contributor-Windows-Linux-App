@@ -187,7 +187,7 @@ class PlaneFinderService:
             if self._cached_code or self._recovery_code or self._code_path.exists():
                 raise ConfigError('A receiver share code is already stored. Remove it before requesting another.')
             try:
-                self._secret_protect(b'FlightRadar24 Plane Finder storage check')
+                self._secret_protect(b'OmniRadar Plane Finder storage check')
             except Exception:
                 raise ConfigError('Secure receiver-code storage is unavailable.') from None
             if self._settings['enabled']:
@@ -499,7 +499,7 @@ class PlaneFinderService:
 
     def _prepare_metadata(self, rows, sent_batch, received_at):
         valid = []
-        encounters = {}
+        encounters: dict[str, tuple[float, str]] = {}
         for observation in sent_batch:
             address = observation['icao']
             if address not in encounters or observation['timestamp'] > encounters[address][0]:
@@ -573,7 +573,7 @@ class PlaneFinderService:
                     continue
                 if time.monotonic() < self._next_retry:
                     continue
-                batch = []
+                batch: list[dict[str, object]] = []
                 now = self._clock()
                 while self._queue and len(batch) < MAX_BATCH:
                     _, observation = self._queue.popitem(last=False)

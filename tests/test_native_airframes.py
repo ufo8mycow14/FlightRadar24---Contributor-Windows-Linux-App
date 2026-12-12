@@ -17,7 +17,6 @@ except ImportError as exc:
     QT_IMPORT_ERROR = str(exc)
 else:
     from PySide6.QtWidgets import QApplication, QLabel
-    from PySide6.QtCore import Qt
     from frw.native_airframes import AirframesDialog, RadioProfileDialog
     from frw.native_airframes_catalog import AirframesCatalogDialog
     from frw.radio_decoders import decoder_catalog

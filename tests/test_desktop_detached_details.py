@@ -15,9 +15,9 @@ sys.path[:0] = [str(ROOT / 'src'), str(ROOT / 'work/desktoplibs'),
                str(ROOT / 'work/applibs'), str(ROOT / 'tests')]
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
-try:
-    import PySide6
-except ImportError:
+from importlib.util import find_spec
+
+if find_spec('PySide6') is None:
     QT_AVAILABLE = False
 else:
     from PySide6.QtCore import QCoreApplication, QEvent, QSettings, Qt, QRect

@@ -270,6 +270,118 @@ body:has(#page-overview:not([hidden])) #airspace-map {
   background: #121d29;
 }
 
+.airspace-view {
+  position: absolute;
+  z-index: 610;
+  top: 10px;
+  left: 54px;
+  display: flex;
+  gap: 2px;
+  padding: 4px;
+  background: #0d1826;
+  border: 1px solid #45647a;
+  border-radius: 9px;
+  box-shadow: 0 2px 7px #04101e33;
+}
+.airspace-view button {
+  min-height: 44px;
+  padding: 4px 12px;
+  background: transparent;
+  color: #e8edf4;
+  border: 0;
+  border-radius: 5px;
+  white-space: nowrap;
+  font: 600 13px 'Segoe UI', system-ui, sans-serif;
+}
+.airspace-view button:hover { background: #243e53; }
+.airspace-view button[aria-pressed="true"] { background: #79dbc8; color: #072023; }
+.airspace-view button:focus-visible { outline: 3px solid #ffdb76; outline-offset: 1px; }
+.map-wrap .map-status { top: 68px; }
+.map-wrap #airspace-map[data-view="map3d"] {
+  bottom: auto;
+  height: 125%;
+  transform-origin: top;
+  transform: scaleY(.8);
+}
+[data-view="map3d"] :is(.aircraft-marker-content,.marine-marker,.leaflet-top) {
+  transform-origin: 50% 18px;
+  transform: scaleY(1.25);
+}
+[data-view="map3d"] .leaflet-bottom { transform: scaleY(1.25); transform-origin: bottom; }
+.altitude-stem {
+  position: absolute; top: 18px; left: 17px; width: 2px; z-index: -1;
+  background: #10475e; box-shadow: 0 0 0 1px white; pointer-events: none;
+}
+.altitude-stem::after {
+  content: ''; position: absolute; bottom: -4px; left: -4px; border-radius: 50%;
+  width: 6px; height: 6px; border: 2px solid #10475e; background: #d2faf6;
+}
+.map-wrap .map-empty small { color: #405c6b; }
+.map-wrap .map-status:not([hidden]) + .map-empty { display: none; }
+.map-wrap .aircraft-map-key:not([open]) { width: fit-content; max-width: calc(100% - 24px); bottom: 20px; }
+.map-wrap .leaflet-control-scale { margin-bottom: 68px; }
+#airspace-map[data-view="atc"] ~ .aircraft-map-key summary {
+  background: #0d1826;
+  border-color: #45647a;
+  color: #e8edf4;
+}
+body:has(#page-overview:not([hidden])) #airspace-map[data-view="atc"] { background: #08101e; }
+#airspace-map[data-view="atc"] .leaflet-tile-pane {
+  filter: grayscale(1) invert(1) sepia(.45) hue-rotate(165deg) saturate(1.8);
+  opacity: .42;
+}
+.atc-track { --tag: #81f4bd; --return: #ffd46c; position: relative; width: 36px; height: 36px; }
+.atc-return.is-selected .atc-track { --tag: #66e8ff; --return: #66e8ff; }
+.atc-return .atc-track.atc-alert { --tag: #ff7885; --return: #ff7885; }
+.atc-return .atc-track.atc-caution { --tag: #ffea59; --return: #ffea59; }
+.atc-track svg { display: block; width: 36px; height: 36px; overflow: visible; }
+.atc-track svg rect, .atc-track svg line {
+  fill: #091320;
+  stroke: var(--return);
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+.atc-track::before {
+  content: '';
+  position: absolute;
+  left: 18px;
+  top: 18px;
+  width: var(--leader-length);
+  border-top: 1px solid var(--tag);
+  transform-origin: left;
+  transform: rotate(var(--leader-angle)) translateX(8px);
+  pointer-events: none;
+}
+.atc-track::after {
+  content: '';
+  position: absolute;
+  inset: 7px;
+  border-radius: 50%;
+  pointer-events: none;
+}
+.atc-return.is-selected .atc-track::after { border: 1.5px solid #66e8ff; }
+.atc-return .atc-track:is(.atc-alert,.atc-caution)::after { inset: 2px; border: 2px solid var(--tag); }
+.atc-label {
+  position: absolute;
+  left: var(--label-left, 46px);
+  top: var(--label-top, 36px);
+  width: max-content;
+  padding: 3px 5px;
+  background: #050e1ae0;
+  color: var(--tag);
+  font: 600 13px/1.25 Consolas, monospace;
+  white-space: pre;
+  border-radius: 3px;
+}
+.atc-label > span { display: block; }
+.atc-return:not(.is-selected) .atc-track:not(.atc-alert,.atc-caution) .atc-label > span { color: #ffda78; }
+.atc-return.is-selected .atc-label, .atc-track:is(.atc-alert,.atc-caution) .atc-label { outline: 1px solid var(--tag); }
+.atc-outside .atc-label, .atc-outside .atc-track::before { visibility: hidden; }
+@media (pointer: coarse) {
+  .airspace-view button { min-height: 44px; }
+  .map-wrap .map-status { top: 70px; }
+}
+
 body:has(#page-overview:not([hidden])) .workspace-grid .map-panel > .panel-heading {
   padding: 10px 12px 8px;
   border: 0;
@@ -710,7 +822,7 @@ body:has(#page-overview:not([hidden])) .app-footer {
   }
 
   body:has(#page-overview:not([hidden])) .workspace-grid .map-panel .map-wrap {
-    min-height: 260px;
+    min-height: clamp(320px, 45dvh, 380px);
   }
 
   body:has(#page-overview:not([hidden])) #acars-widget > .panel-heading {

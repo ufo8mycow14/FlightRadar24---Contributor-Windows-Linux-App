@@ -1,5 +1,5 @@
 from pathlib import Path
-import copy, io, json, os, socket, ssl, subprocess, sys, tempfile, threading, time, unittest, urllib.request, urllib.error, zipfile
+import io, json, os, socket, ssl, subprocess, sys, tempfile, threading, time, unittest, urllib.request, urllib.error, zipfile
 from unittest.mock import patch
 ROOT=Path(__file__).resolve().parents[1]
 sys.path[:0]=[str(ROOT/'src'),str(ROOT/'work/applibs')]
@@ -7,7 +7,7 @@ from frw.config import DEFAULT, Settings, ConfigError, validate, parse_ini
 from frw.migration import import_ini, export_ini
 from frw.streams import Frame, AVRParser, BeastParser, Broadcast
 from frw.aircraft import Aircraft
-from frw.runtime import Receiver, decoder_config, cygpath, HIDDEN, free_port
+from frw.runtime import Receiver, cygpath, HIDDEN, free_port
 from frw.server import ControlServer
 
 MESSAGES=['8D40621D58C382D690C8AC2863A7','8D40621D58C386435CC412692AD6','8D4840D6202CC371C32CE0576098','8D485020994409940838175B284F']
@@ -112,13 +112,19 @@ class ApplicationTests(unittest.TestCase):
         body=None
         if data is not None:body=json.dumps(data).encode();headers['Content-Type']='application/json'
         request=urllib.request.Request(self.server.url+path,data=body,headers=headers)
-        return urllib.request.urlopen(request,timeout=15)
+        try:
+            response = urllib.request.urlopen(request, timeout=15)
+        except urllib.error.HTTPError as error:
+            self.addCleanup(error.close)
+            raise
+        self.addCleanup(response.close)
+        return response
     def test_auth_and_origin(self):
         for kwargs in ({'auth':False},{'origin':'https://evil.example'},{'host':'evil.example'}):
             with self.subTest(kwargs=kwargs),self.assertRaises(urllib.error.HTTPError) as caught:self.request('api/status',**kwargs)
             self.assertIn(caught.exception.code,(401,403))
         self.assertEqual(json.load(self.request('api/status'))['state'],'stopped')
-        self.assertIn(b'FlightRadar24',self.request('').read())
+        self.assertIn(b'OmniRadar',self.request('').read())
     @unittest.skipUnless(os.name == 'nt', 'Uses the real Windows receiver-code store')
     def test_receiver_registration_and_explicit_code_copy_over_local_http(self):
         self.settings.save(validate({**self.settings.value, 'latitude': 0, 'longitude': 1}))
@@ -132,7 +138,9 @@ class ApplicationTests(unittest.TestCase):
                     with self.subTest(path=path, expected=expected):
                         with self.assertRaises(urllib.error.HTTPError) as error:
                             self.request(path, data, **kwargs)
-                        self.assertEqual(error.exception.code, expected)
+                        with error.exception as rejected:
+                            self.assertEqual(rejected.code, expected)
+                            self.assertIsInstance(json.load(rejected)['error'], str)
                 with self.assertRaises(urllib.error.HTTPError) as error:
                     self.request(path)
                 self.assertEqual(error.exception.code, 404)

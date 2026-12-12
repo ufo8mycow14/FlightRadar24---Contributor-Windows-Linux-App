@@ -14,6 +14,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
+from typing import Any
 
 from .config import ConfigError, protect
 from .fr24_catalog import ENDPOINTS
@@ -49,12 +50,12 @@ def _retry_after_seconds(value):
         return None
 
 
-def validate_api_settings(settings):
+def validate_api_settings(settings: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(settings, dict):
         raise ConfigError('API settings must be an object.')
     if set(settings) - set(DEFAULT_API_SETTINGS) - {'has_token'}:
         raise ConfigError('Unknown API settings.')
-    value = dict(DEFAULT_API_SETTINGS)
+    value: dict[str, Any] = dict(DEFAULT_API_SETTINGS)
     value.update({key: item for key, item in settings.items() if key in DEFAULT_API_SETTINGS})
     if type(value['enabled']) is not bool:
         raise ConfigError('API enabled must be true or false.')
@@ -311,7 +312,7 @@ class Fr24Overlay:
             'Accept': 'application/json',
             'Accept-Version': 'v1',
             'Authorization': 'Bearer ' + token,
-            'User-Agent': 'FlightRadar24-Desktop',
+            'User-Agent': 'OmniRadar-Desktop',
         })
         opener = urllib.request.build_opener(_NoRedirectHandler())
         with opener.open(request, timeout=15) as response:

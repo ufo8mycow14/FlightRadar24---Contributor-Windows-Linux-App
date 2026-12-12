@@ -64,7 +64,7 @@ def _receiver_request(fields, latitude, longitude, opener):
     request = Request(REGISTRATION_URL, data=payload, headers={
         'Content-Type': 'application/x-www-form-urlencoded',
         'Accept': 'application/json',
-        'User-Agent': 'FlightRadar24-Windows receiver setup',
+        'User-Agent': 'OmniRadar-Windows receiver setup',
     }, method='POST')
     if opener is None:
         opener = registration_opener()
@@ -106,8 +106,8 @@ def _receiver_request(fields, latitude, longitude, opener):
         raise RegistrationError('Plane Finder declined the request. Check the email and receiver location.')
     if not 200 <= status < 300:
         raise RegistrationError('Plane Finder returned an unconfirmed registration response.', uncertain=True)
-    payload = result.get('payload')
-    share_code = payload.get('sharecode') if isinstance(payload, dict) else None
+    reply = result.get('payload')
+    share_code = reply.get('sharecode') if isinstance(reply, dict) else None
     if not isinstance(share_code, str) or not share_code.strip():
         raise RegistrationError('Plane Finder accepted the request but did not return a receiver code.', uncertain=True)
     try:
@@ -145,7 +145,7 @@ def registration_draft(latitude, longitude) -> str:
         'My app will identify itself and send observations from my own ADS-B receiver over HTTPS. '
         'Please confirm which upload format you support and whether my app may display the '
         'registration, aircraft type, flight number and route returned for those observations.\n\n'
-        'Software: FlightRadar24 for Windows\n'
+        'Software: OmniRadar for Windows\n'
         f'Receiver latitude: {latitude:.6f}\n'
         f'Receiver longitude: {longitude:.6f}\n'
     )

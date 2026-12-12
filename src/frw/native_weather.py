@@ -157,7 +157,7 @@ def fetch_metar_json(icao: str) -> dict | None:
         url,
         headers={
             'Accept': 'application/json',
-            'User-Agent': f'FlightRadar24-Windows/{__version__} (airport METAR weather)',
+            'User-Agent': f'OmniRadar-Windows/{__version__} (airport METAR weather)',
         },
     )
     opener = urllib.request.build_opener(_NoRedirect())
@@ -432,7 +432,7 @@ class WeatherCard(QFrame):
             return
         # Never perform unsolicited external HTTP calls in offscreen unit tests.
         app = QApplication.instance()
-        if not force and app is not None and app.platformName() == 'offscreen':
+        if not force and isinstance(app, QApplication) and app.platformName() == 'offscreen':
             return
         code = self._current_icao
         self._inflight = True

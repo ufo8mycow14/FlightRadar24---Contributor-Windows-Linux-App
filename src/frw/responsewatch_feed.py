@@ -2,12 +2,15 @@
 from __future__ import annotations
 
 import datetime as dt
+from collections.abc import Callable
 import json
 import math
 import threading
 import time
+from typing import Any, TypeGuard
 import urllib.error
 import urllib.request
+from urllib.parse import urlsplit
 
 from .aircraft_symbols import aircraft_symbol
 from .display import is_emergency
@@ -22,11 +25,19 @@ SA_BOUNDS = {
 _EMERGENCY_SQUAWKS = {'7500', '7600', '7700'}
 
 
-def _finite(value) -> bool:
-    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+Record = dict[str, Any]
 
 
-def in_sa_bounds(latitude, longitude) -> bool:
+def _finite(value: object) -> TypeGuard[int | float]:
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        return False
+
+
+def in_sa_bounds(latitude: object, longitude: object) -> bool:
     """Return True only when coordinates are finite and inside South Australia."""
     if not (_finite(latitude) and _finite(longitude)):
         return False
@@ -34,7 +45,7 @@ def in_sa_bounds(latitude, longitude) -> bool:
             and SA_BOUNDS['min_lon'] <= float(longitude) <= SA_BOUNDS['max_lon'])
 
 
-def _infer_flow(row: dict) -> str:
+def _infer_flow(row: Record) -> str:
     if row.get('on_ground') is True:
         return 'ground'
     vrate = row.get('vertical_rate_fpm')
@@ -47,7 +58,7 @@ def _infer_flow(row: dict) -> str:
     return 'enroute'
 
 
-def _sanitize_trail(raw_trail) -> list[list[float]]:
+def _sanitize_trail(raw_trail: object) -> list[list[float]]:
     if not isinstance(raw_trail, (list, tuple)):
         return []
     out: list[list[float]] = []
@@ -57,7 +68,7 @@ def _sanitize_trail(raw_trail) -> list[list[float]]:
     return out
 
 
-def _sanitize_history(raw_history, max_items: int = 120) -> list[list[float]]:
+def _sanitize_history(raw_history: object, max_items: int = 120) -> list[list[float]]:
     if not isinstance(raw_history, (list, tuple)):
         return []
     out: list[list[float]] = []
@@ -67,20 +78,24 @@ def _sanitize_history(raw_history, max_items: int = 120) -> list[list[float]]:
     return out
 
 
-def _sanitize_aircraft(row: dict) -> dict | None:
+def _sanitize_aircraft(row: object) -> Record | None:
     if not isinstance(row, dict):
         return None
-    lat = row.get('latitude')
-    lon = row.get('longitude')
-    if not in_sa_bounds(lat, lon):
+    lat, lon = row.get('latitude'), row.get('longitude')
+    if not _finite(lat) or not _finite(lon) or not in_sa_bounds(lat, lon):
         return None
 
+    row = dict(row)
+    for target, source in (('altitude_ft', 'altitude'), ('groundspeed_kt', 'groundspeed'),
+                           ('vertical_rate_fpm', 'vertical_rate'), ('seen_s', 'seen')):
+        if target not in row:
+            row[target] = row.get(source)
     icao = str(row.get('icao') or '').strip().upper()[:12]
     if not icao:
         return None
     squawk = str(row.get('squawk') or '').strip()[:8]
-    pf = row.get('planefinder') if isinstance(row.get('planefinder'), dict) else {}
-    af = row.get('airframes') if isinstance(row.get('airframes'), dict) else {}
+    pf = row['planefinder'] if isinstance(row.get('planefinder'), dict) else {}
+    af = row['airframes'] if isinstance(row.get('airframes'), dict) else {}
 
     symbol = str(row.get('symbol') or aircraft_symbol(row) or 'unknown')
     emergency = bool(row.get('emergency') or is_emergency(row) or squawk in _EMERGENCY_SQUAWKS)
@@ -115,41 +130,46 @@ def _sanitize_aircraft(row: dict) -> dict | None:
     }
 
 
-def _sanitize_flarm(track: dict, now_ts: float) -> dict | None:
+def _sanitize_flarm(track: object, now_ts: float) -> Record | None:
     if not isinstance(track, dict):
         return None
     lat = track.get('latitude')
     lon = track.get('longitude')
-    if not in_sa_bounds(lat, lon):
+    if not _finite(lat) or not _finite(lon) or not in_sa_bounds(lat, lon):
         return None
     expires_at = track.get('expires_at')
-    if _finite(expires_at) and float(expires_at) <= now_ts:
+    if not _finite(expires_at) or expires_at <= now_ts:
         return None
+    altitude = track.get('altitude_ft')
+    meters = track.get('altitude_m')
+    if altitude is None and _finite(meters):
+        altitude = meters / 0.3048
+    heading = track.get('track', track.get('heading_deg'))
     return {
         'id': str(track.get('id') or '')[:24],
         'callsign': str(track.get('callsign') or '').strip()[:16],
         'registration': str(track.get('registration') or '').strip()[:16],
         'latitude': round(float(lat), 5),
         'longitude': round(float(lon), 5),
-        'altitude_ft': round(float(track['altitude_ft']), 1) if _finite(track.get('altitude_ft')) else None,
-        'track': round(float(track['track']) % 360.0, 1) if _finite(track.get('track')) else None,
-        'expires_at': float(expires_at) if _finite(expires_at) else None,
+        'altitude_ft': round(altitude, 1) if _finite(altitude) else None,
+        'track': round(heading % 360.0, 1) if _finite(heading) else None,
+        'expires_at': float(expires_at),
     }
 
 
 def build_sa_feed_snapshot(
-    status: dict | None,
-    config: dict | None = None,
+    status: Record | None,
+    config: Record | None = None,
     *,
-    weather: dict | None = None,
+    weather: Record | None = None,
     now_ts: float | None = None,
-) -> dict:
-    """Build a South Australia-locked, public-safe Flight Radar snapshot."""
+) -> Record:
+    """Build the local authenticated snapshot, including private station and FLARM data."""
     ts = float(now_ts) if _finite(now_ts) else time.time()
     raw_status = status if isinstance(status, dict) else {}
-    raw_aircraft = raw_status.get('aircraft') if isinstance(raw_status.get('aircraft'), list) else []
+    raw_aircraft = raw_status['aircraft'] if isinstance(raw_status.get('aircraft'), list) else []
 
-    sa_aircraft: list[dict] = []
+    sa_aircraft: list[Record] = []
     without_coords = 0
     for row in raw_aircraft:
         if isinstance(row, dict) and not (_finite(row.get('latitude')) and _finite(row.get('longitude'))):
@@ -159,8 +179,8 @@ def build_sa_feed_snapshot(
         if cleaned is not None:
             sa_aircraft.append(cleaned)
 
-    raw_flarm = (raw_status.get('flarm') or {}).get('tracks') if isinstance(raw_status.get('flarm'), dict) else []
-    sa_flarm: list[dict] = []
+    raw_flarm = raw_status['flarm'].get('tracks') if isinstance(raw_status.get('flarm'), dict) else []
+    sa_flarm: list[Record] = []
     if isinstance(raw_flarm, list):
         for track in raw_flarm:
             cleaned_flarm = _sanitize_flarm(track, ts)
@@ -175,6 +195,7 @@ def build_sa_feed_snapshot(
         }
 
     unassessed = sum(1 for item in sa_aircraft if not item['conflict'])
+    rate = raw_status.get('messages_per_second')
 
     return {
         'schemaVersion': 1,
@@ -187,7 +208,7 @@ def build_sa_feed_snapshot(
             'withoutCoordinates': without_coords,
             'unassessed': unassessed,
             'flarmTracks': len(sa_flarm),
-            'messagesPerSecond': round(float(raw_status.get('messages_per_second') or 0.0), 1),
+            'messagesPerSecond': round(rate, 1) if _finite(rate) else 0.0,
             'receiverState': str(raw_status.get('state') or 'stopped')[:32],
         },
         'aircraft': sa_aircraft,
@@ -196,58 +217,75 @@ def build_sa_feed_snapshot(
     }
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args: Any, **kwargs: Any) -> None:
+        return None
+
+
 class ResponseWatchFeedPublisher:
     """Opt-in background HTTPS publisher for ResponseWatch SA."""
 
-    def __init__(self, endpoint: str = '', token: str = '', interval_s: float = 5.0, enabled: bool = False):
+    def __init__(self, endpoint: str = '', token: str = '', interval_s: float = 5.0, enabled: bool = False) -> None:
         self.endpoint = str(endpoint or '').strip()
         self.token = str(token or '').strip()
         self.interval_s = max(2.0, min(60.0, float(interval_s or 5.0)))
-        self.enabled = bool(enabled and self.endpoint.startswith('https://'))
+        self.enabled = enabled
+        self._lock = threading.Lock()
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self.last_push_at: float | None = None
         self.last_error: str = ''
 
-    def push_once(self, snapshot: dict, *, opener=urllib.request.urlopen) -> bool:
+    def push_once(self, snapshot: Record, *, opener: Callable[..., Any] | None = None) -> bool:
         if not self.enabled or not self.endpoint.startswith('https://'):
             return False
-        body = json.dumps(snapshot, separators=(',', ':')).encode('utf-8')
-        headers = {'Content-Type': 'application/json'}
-        if self.token:
-            headers['Authorization'] = f'Bearer {self.token}'
-        req = urllib.request.Request(self.endpoint, data=body, headers=headers, method='POST')
         try:
-            with opener(req, timeout=8.0) as resp:
+            address = urlsplit(self.endpoint)
+            if not address.hostname or address.username is not None or address.fragment:
+                raise ValueError('Invalid endpoint')
+            public = dict(snapshot, station=None, flarmTracks=[], weather=None,
+                          stats=dict(snapshot.get('stats', {}), flarmTracks=0))
+            body = json.dumps(public, allow_nan=False, separators=(',', ':')).encode('utf-8')
+            headers = {'Content-Type': 'application/json'}
+            if self.token:
+                headers['Authorization'] = f'Bearer {self.token}'
+            req = urllib.request.Request(self.endpoint, data=body, headers=headers, method='POST')
+            send = opener or urllib.request.build_opener(_NoRedirect()).open
+            with send(req, timeout=8.0) as resp:
                 if 200 <= getattr(resp, 'status', 200) < 300:
                     self.last_push_at = time.time()
                     self.last_error = ''
                     return True
                 self.last_error = f'HTTP {getattr(resp, "status", "error")}'
                 return False
-        except (urllib.error.URLError, OSError, ValueError) as exc:
-            self.last_error = str(exc)[:180]
+        except (OSError, ValueError, TypeError, RecursionError, OverflowError):
+            self.last_error = 'Snapshot not sent. Check the endpoint and local feed.'
             return False
 
-    def start(self, snapshot_provider) -> None:
-        if not self.enabled or self._thread is not None:
+    def start(self, snapshot_provider: Callable[[], Record | None]) -> None:
+        if not self.enabled or not self.endpoint.startswith('https://'):
             return
 
-        def _loop():
+        def _loop() -> None:
             while not self._stop.is_set():
                 try:
                     snap = snapshot_provider()
-                    if snap is not None:
+                    if snap is not None and not self._stop.is_set():
                         self.push_once(snap)
-                except Exception as exc:  # pragma: no cover
-                    self.last_error = str(exc)[:180]
+                except Exception:
+                    self.last_error = 'The local snapshot is unavailable.'
                 self._stop.wait(self.interval_s)
 
-        self._thread = threading.Thread(target=_loop, name='rw-sa-feed-publisher', daemon=True)
-        self._thread.start()
+        with self._lock:
+            if self._thread is not None and self._thread.is_alive():
+                return
+            self._stop.clear()
+            self._thread = threading.Thread(target=_loop, name='rw-sa-feed-publisher', daemon=True)
+            self._thread.start()
 
     def stop(self) -> None:
-        self._stop.set()
-        if self._thread is not None:
-            self._thread.join(timeout=2.0)
-            self._thread = None
+        with self._lock:
+            self._stop.set()
+            thread = self._thread
+        if thread is not None and thread is not threading.current_thread():
+            thread.join(timeout=2.0)

@@ -35,8 +35,11 @@ const document = {
 
 const markers = [];
 const trails = [];
+const rings = new Set();
+const storage = new Map();
+let views = 0;
 const map = {
-  setView() { return this; },
+  setView() { views++; return this; },
   on() {},
   getCenter() { return { lng: 0 }; },
   panTo() {},
@@ -49,7 +52,8 @@ function overlay(options = {}) {
     options,
     addTo() { return this; },
     bindTooltip(value) { this.tooltip = value; return this; },
-    on() {},
+    handlers: {},
+    on(name, handler) { this.handlers[name] = handler; },
     setTooltipContent(value) { this.tooltip = value; },
     setLatLng() {},
     setLatLngs(points) { this.points = points; },
@@ -79,10 +83,20 @@ const leaflet = {
     return item;
   },
   circleMarker: () => overlay(),
+  circle(point, options) {
+    const ring = overlay(options);
+    rings.add(ring);
+    ring.remove = () => rings.delete(ring);
+    return ring;
+  },
 };
 
 const context = {
   document,
+  localStorage: {
+    getItem: name => storage.get(name),
+    setItem: (name, value) => storage.set(name, value),
+  },
   L: leaflet,
   ResizeObserver: class { observe() {} },
   requestAnimationFrame(callback) { callback(); },
@@ -97,7 +111,12 @@ const context = {
 };
 vm.runInNewContext(fs.readFileSync('src/frw/web/map.js', 'utf8'), context);
 const frwMap = vm.runInNewContext('FrwMap', context);
-frwMap.init(() => {});
+const selections = [];
+frwMap.init(identity => selections.push(identity));
+assert.equal(ids.get('view-atc').getAttribute('aria-pressed'), 'true');
+ids.get('view-map').onclick();
+assert.equal(ids.get('airspace-map').getAttribute('data-view'), 'map3d');
+assert.equal(storage.get('frw-airspace-view'), 'map3d');
 assert.equal(frwMap.drawRadarSymbol({}, { symbol: 'large' }, 0, 0, false), false,
   'the range radar keeps its generic fallback until the aircraft key is loaded');
 
@@ -178,11 +197,84 @@ const emergency = { ...unknownRole, map_emergency: true, conflict: '' };
 frwMap.update([emergency], { latitude: -34.9, longitude: 138.6 }, '', []);
 assert.match(markers[0].icon.options.html.children[0].getAttribute('class'), /aircraft-symbol--alert/);
 
+const station = {latitude: 0, longitude: 0};
+const target = {...known, callsign:'SAMPLE', track:0, altitude:0, groundspeed:0};
+frwMap.update([target, {icao:'NOFIX'}], station, target.icao);
+const initialViews = views;
+assert.equal(ids.get('view-map').getAttribute('aria-pressed'), 'true');
+ids.get('view-atc').onclick();
+assert.equal(ids.get('view-atc').getAttribute('aria-pressed'), 'true');
+assert.equal(ids.get('view-map').getAttribute('aria-pressed'), 'false');
+assert.equal(ids.get('airspace-map').getAttribute('data-view'), 'atc');
+assert.equal(storage.get('frw-airspace-view'), 'atc');
+assert.match(ids.get('map-summary').textContent, /1 awaiting coordinates/);
+assert.equal(rings.size, 6);
+assert.equal([...rings][0].options.radius, 50 * 1852);
+assert.match(markers[0].icon.options.className, /atc-return is-selected/);
+assert.equal(markers[0].icon.options.html.children[0].children[0].getAttribute('transform'), 'rotate(0)');
+assert.equal(markers[0].icon.options.html.children[1].children[0].textContent, '0 ft  0 kt');
+frwMap.update([{...target, altitude:15300, groundspeed:222}], station, target.icao);
+assert.equal(markers[0].icon.options.html.children[1].children[0].textContent, '15300 ft  222 kt');
+frwMap.update([{...target, track:null, altitude:null, groundspeed:null, map_emergency:true}], station, target.icao);
+assert.match(markers[0].icon.options.html.className, /atc-alert/);
+assert.equal(markers[0].icon.options.html.children[0].children.length, 1);
+assert.equal(markers[0].icon.options.html.children[1].children[0].textContent, 'EMERGENCY');
+assert.equal(rings.size, 6);
+
+const container = ids.get('airspace-map');
+container.getBoundingClientRect = () => ({left: 20, top: 200, width: 300, height: 320});
+container.parentElement = {querySelectorAll: () => [
+  {getBoundingClientRect: () => ({left: 74, top: 210, right: 218, bottom: 256})},
+]};
+const trackElement = new Element('div');
+const trackClasses = new Map();
+trackElement.classList = {toggle: (name, active) => trackClasses.set(name, active)};
+trackElement.style.setProperty = (name, value) => {trackElement.style[name] = value;};
+trackElement.querySelector = () => ({offsetWidth: 160, offsetHeight: 55});
+markers[0].getElement = () => trackElement;
+map.latLngToContainerPoint = () => ({x: 60, y: 80});
+const warning = {...target, conflict:'yellow', source:'radarcape-http'};
+frwMap.update([warning], station, target.icao);
+assert.match(markers[0].icon.options.html.className, /atc-caution/);
+assert.match(markers[0].icon.options.html.children[1].textContent, /Radarcape/);
+assert.match(trackElement.getAttribute('aria-label'), /Conflict warning/);
+assert.ok(80 - 18 + parseFloat(trackElement.style['--label-top']) > 56, 'the tag avoids the view switch');
+assert.equal(trackClasses.get('atc-outside'), false);
+map.latLngToContainerPoint = () => ({x: -3, y: 80});
+frwMap.update([warning], station, target.icao);
+assert.equal(trackClasses.get('atc-outside'), true, 'an offscreen target cannot project a label onto the map');
+context.localStorage.setItem = () => { throw new Error('Storage unavailable'); };
+ids.get('view-map').onclick();
+assert.equal(rings.size, 0);
+assert.equal(ids.get('view-map').getAttribute('aria-pressed'), 'true');
+assert.doesNotMatch(markers[0].icon.options.className, /atc-return/);
+assert.equal(trails[0].style.dashArray, null);
+assert.equal(views, initialViews, 'switching modes leaves the viewport alone');
+frwMap.update([{...target,altitude:16000}],station,target.icao);
+assert.equal(markers[0].icon.options.html.children.at(-1).style.height,'40px');
+frwMap.update([{...target,altitude:16000,on_ground:true}],station,target.icao);
+assert.notEqual(markers[0].icon.options.html.children.at(-1).className,'altitude-stem');
+for (const key of ['Enter',' ','ArrowLeft']) {
+  let handled = false;
+  markers[0].handlers.keydown({originalEvent:{key,preventDefault(){handled=true;},stopPropagation(){}}});
+  assert.equal(handled, key !== 'ArrowLeft');
+}
+assert.deepEqual(selections,[baseRow.icao,baseRow.icao]);
+const vessel = {mmsi:'123456789',latitude:1,longitude:2,position_current:true,data_source:'AIS'};
+frwMap.setShipping('both',[vessel],identity=>selections.push(identity));
+const vesselMarker=markers.find(marker=>marker.options.title.includes(vessel.mmsi));
+vesselMarker.handlers.keydown({originalEvent:{key:'Enter',repeat:true}});
+assert.equal(selections.length,2);
+vesselMarker.handlers.keydown({originalEvent:{key:'Enter',preventDefault(){},stopPropagation(){}}});
+assert.equal(selections.at(-1),vessel.mmsi);
+
 const app = fs.readFileSync('src/frw/web/app.js', 'utf8');
 assert.match(app, /api\('aircraft-key'\)/, 'the browser requests the authenticated server aircraft key');
 assert.match(app, /aircraftKeyLoading/, 'the key request is guarded against repeated polling requests');
 assert.match(app, /FrwMap\.getVisual\(row,false\)\.role/, 'aircraft roles appear in the aircraft type cell');
 const html = fs.readFileSync('src/frw/web/index.html', 'utf8');
+assert.match(html, /id="view-atc"[^>]+>ATC Radar<\/button>/);
+assert.match(html, /id="view-map"[^>]+>Map 3D<\/button>/);
 assert.match(html, /aircraft-map-key/, 'the aircraft and firefighting key opens from the map panel');
 assert.match(html, /FLARM tracks are shown separately/, 'FLARM traffic is explained separately');
 assert.doesNotMatch(html, /key-swatch[^>]+style=/, 'traffic key colours do not rely on inline styles');

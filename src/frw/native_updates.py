@@ -6,7 +6,7 @@ import time
 
 from PySide6.QtCore import QObject, QTimer, Signal, Qt, QUrl
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import (QApplication, QCheckBox, QDialog, QDialogButtonBox,
+from PySide6.QtWidgets import (QCheckBox, QDialog, QDialogButtonBox,
                               QHBoxLayout, QLabel, QProgressBar, QPushButton, QVBoxLayout)
 
 from . import __version__
@@ -39,7 +39,7 @@ class UpdateManager(QObject):
         self.timer.setInterval(1000)
         self.timer.timeout.connect(self.tick)
         self.timer.start()
-        self._next_due_poll = 0
+        self._next_due_poll = 0.0
         # Persisted install result is informational only, never executable data.
         try:
             result = json.loads((self.directory/'updates/install-result.json').read_text(encoding='utf-8-sig'))
@@ -53,7 +53,7 @@ class UpdateManager(QObject):
     def tick(self):
         if self.closed or not self.supported:
             return
-        if self.countdown is not None:
+        if self.countdown is not None and self.release is not None:
             if not self.can_install():
                 self.countdown = 60
                 self.status = 'Update ready. Automatic restart is deferred while you edit settings or use a dialog.'
@@ -77,7 +77,7 @@ class UpdateManager(QObject):
             if self.countdown is not None:
                 self.status = 'Automatic installation disabled. The downloaded update remains available to install manually.'
             self.countdown = None
-        elif self._automatic_allowed() and not self.busy:
+        elif self.release is not None and self._automatic_allowed() and not self.busy:
             if self.installer:
                 self.countdown = 60
                 self.status = f'Update {self.release.version} installs in 60s. Open Updates to postpone.'
@@ -135,10 +135,11 @@ class UpdateManager(QObject):
         elif operation == 'check':
             self.release = value
             self.installer = None
+            self.countdown = None
             self.status = f'Version {value.version} is available.' if value else f'You are up to date ({__version__}).'
             if value and self._automatic_allowed():
                 self.download()
-        elif operation == 'download':
+        elif operation == 'download' and self.release is not None:
             self.installer = value
             self.progress = 100
             self.status = f'Version {self.release.version} downloaded and SHA-256 verified. Ready to install.'
@@ -194,7 +195,7 @@ class UpdateDialog(QDialog):
         self.setWindowTitle('Software updates')
         self.setMinimumWidth(560)
         layout = QVBoxLayout(self)
-        layout.addWidget(QLabel(f'FlightRadar24 · installed version {__version__}'))
+        layout.addWidget(QLabel(f'OmniRadar · installed version {__version__}'))
         self.status = QLabel()
         self.status.setWordWrap(True)
         self.status.setTextFormat(Qt.TextFormat.PlainText)

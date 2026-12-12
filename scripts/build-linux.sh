@@ -19,7 +19,7 @@ rtlsdr_dir="$root/work/linux-runtime/rtl-sdr-blog"
 rtlsdr_prefix="$root/work/linux-runtime/rtl-sdr-prefix"
 dist="$root/dist/linux-x86_64"
 build="$root/build/linux-x86_64"
-app="$dist/FlightRadar24"
+app="$dist/OmniRadar"
 feeder="${FR24_LINUX_FEEDER:-$root/work/runtime/feeder/fr24feed}"
 decoder_commit='a80ba8f82a74c90a29619ddbc10909c561198541' # FlightAware dump1090 v9.0
 rtlsdr_commit='aed0ea19f3a273370a13c9009b96313c75d54c7b' # RTL-SDR Blog v1.4.0, RTL-SDR Blog V4 support
@@ -60,9 +60,11 @@ mkdir -p "$dist" "$build"
 
 "$python_bin" -m pip install -r "$root/requirements-build.txt" -r "$root/requirements.txt"
 "$python_bin" -m pip install -r "$root/requirements-desktop.txt"
-"$python_bin" -m PyInstaller "$root/src/launcher.py" --name FlightRadar24 --onedir --noconfirm \
+"$python_bin" -m PyInstaller "$root/src/launcher.py" --name OmniRadar --onedir --noconfirm \
   --distpath "$dist" --workpath "$build/pyinstaller" --specpath "$build" \
-  --paths "$root/src" --collect-all pyModeS --hidden-import serial --noupx
+  --paths "$root/src" --collect-all pyModeS --hidden-import serial --hidden-import pyais \
+  --copy-metadata pyais --copy-metadata attrs --add-data "$root/src/frw/web:frw/web" \
+  --add-data "$root/src/frw/data:frw/data" --noupx
 
 # Install platform runtimes only after PyInstaller creates/replaces the app tree.
 mkdir -p "$app/runtime/decoder" "$app/runtime/feeder" "$app/runtime/tools" "$app/runtime/licenses"
@@ -117,6 +119,6 @@ ldd "$app/runtime/feeder/fr24feed" > "$app/runtime/feeder/DEPENDENCIES.txt" 2>&1
 install -m 0644 "$root/README.md" "$root/THIRD-PARTY-NOTICES.md" "$app/"
 install -m 0755 "$root/scripts/install-linux.sh" "$dist/install-linux.sh"
 install -m 0755 "$root/scripts/check-linux-desktop.sh" "$dist/check-linux-desktop.sh"
-"$dist/check-linux-desktop.sh" "$app/FlightRadar24"
+"$dist/check-linux-desktop.sh" "$app/OmniRadar"
 echo "Built Linux x86_64 application: $app"
 echo 'The native feeder path is packaged but upload/signup require a Linux host test before release readiness.'

@@ -74,7 +74,7 @@ def article_html(topic):
 
 def guide_markdown(selected=None):
     chosen = selected or topics()
-    lines = [f'# FlightRadar24 user guide', '', f'Version {__version__} · {AUTHOR}', '',
+    lines = ['# OmniRadar user guide', '', f'Version {__version__} · {AUTHOR}', '',
              'All example aircraft, coordinates and delivery addresses are dummy data. Practice never changes your live profile.', '']
     if selected is None:
         lines += [f'- [{t["title"]}](#{t["id"]})' for t in chosen] + ['']
@@ -98,7 +98,7 @@ def guide_markdown(selected=None):
 def support_summary():
     # Deliberate allowlist: no usernames, paths, hostnames, aircraft, location,
     # settings, credentials, logs or automatic submission.
-    return (f'FlightRadar24 {__version__}\nAuthor: {AUTHOR}\nSource licence: {SOURCE_LICENSE}\n'
+    return (f'OmniRadar {__version__}\nAuthor: {AUTHOR}\nSource licence: {SOURCE_LICENSE}\n'
             f'OS family: {platform.system()}\nArchitecture: {platform.machine()}\n'
             f'Project: {PROJECT_URL}\n\nWhat I was trying to do:\n\nSteps to reproduce:\n'
             '\nExpected result:\n\nActual result:\n\n'

@@ -1,14 +1,18 @@
-# FlightRadar24
+# OmniRadar
 
-**Your receiver. Your airspace. A native desktop view.**
+**Combining Land Air & Sea**
 
-FlightRadar24 is an independent, open-source ADS-B and Mode S desktop application by **Kieran O'Rourke**. Connect a compatible 1090 MHz receiver or aircraft-data stream, watch received aircraft on a worldwide map, inspect live broadcast details, create alerts and explore local reception statistics.
+[User guide](docs/USER-GUIDE.md) · [Connect a receiver or provider](docs/PROVIDERS.md) · [Local API](docs/API.md) · [Architecture](docs/ARCHITECTURE.md) · [Build and test](BUILDING.md)
+
+OmniRadar is an independent open-source desktop application by **Kieran O'Rourke**. Watch aircraft and vessels on one map. Connect a compatible ADS-B / Mode S source or a serial AIS receiver, inspect reports, create aircraft alerts and explore local reception statistics.
 
 The application uses **native Qt Widgets**. It opens in its own program window, with no Chrome, WebView or browser engine. Windows x64 is the tested target. Linux x86-64 support is in development; macOS is a future option.
 
-**1.0.0 source · Station pulse.** Press `Ctrl+Shift+H` in the desktop app or look above the browser map to check when reports last arrived. The five-second bars show the past minute. **Quiet input** means no accepted report for 30 seconds, not necessarily a fault. **Copy summary** omits aircraft IDs, station details, message content and credentials. [Status API and architecture](docs/STATION-PULSE.md)
+**2.0.0 source · ATC Radar is the default.** Squares mark received aircraft positions over a dark map, with direction, dotted history and compact labels. Choose **Map 3D** for a tilted ground plane and aircraft raised by reported altitude. The lines end at their geographic positions. Height is illustrative, not terrain clearance. Switching preserves centre, zoom and selection. [Reading the display](docs/USER-GUIDE.md#map). For monitoring only, not navigation or traffic control.
 
-The installer below is an earlier public build. It does not include Station pulse.
+**Station pulse.** Press `Ctrl+Shift+H` in the desktop app or look above the browser map to check when reports last arrived. The five-second bars show the past minute. **Quiet input** means no accepted report for 30 seconds, not necessarily a fault. **Copy summary** omits aircraft IDs, station details, message content and credentials. [Status API and architecture](docs/STATION-PULSE.md)
+
+The download below is an earlier public build, under its original name. It does not include the OmniRadar changes, shipping, ATC Radar, Map 3D or Station pulse.
 
 ## Download for Windows
 
@@ -77,11 +81,11 @@ Receiver filters affect display/export only. Hidden local traffic is still recei
 
 ![Aircraft silhouettes and their broadcast categories](docs/images/aircraft-symbols.png)
 
-![FlightRadar24 offline Support centre with searchable guides](docs/images/support-centre.png)
+![OmniRadar offline Support centre with searchable guides](docs/images/support-centre.png)
 
 *The native Support centre. The guide is bundled with the application and works offline.*
 
-![Prefilled dummy aircraft alert in the FlightRadar24 practice workspace](docs/images/practice-alert.png)
+![Prefilled dummy aircraft alert in the OmniRadar practice workspace](docs/images/practice-alert.png)
 
 *Synthetic practice data, not a real aircraft report. This workspace cannot send alerts, open a radio or modify the live profile.*
 
@@ -90,8 +94,8 @@ Receiver filters affect display/export only. Hidden local traffic is still recei
 Use **64-bit Python 3.12**. The source UI, help, practice and supported network/serial inputs do not require a bundled USB decoder. USB/IQ decoding, official registration/upload and a complete offline installer require separately prepared native components; see [Building](BUILDING.md).
 
 ```powershell
-git clone https://github.com/ufo8mycow14/FlightRadar24---Contributor-Windows-Linux-App.git FlightRadar24
-cd FlightRadar24
+git clone https://github.com/ufo8mycow14/FlightRadar24---Contributor-Windows-Linux-App.git OmniRadar
+cd OmniRadar
 py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt -r requirements-desktop.txt
 .\.venv\Scripts\python.exe src/launcher.py --practice
@@ -103,7 +107,7 @@ The practice workspace starts with fictional aircraft and prefilled receiver, fi
 .\.venv\Scripts\pythonw.exe src/launcher.py
 ```
 
-`pythonw.exe` avoids a persistent console window. A packaged build uses the windowed `FlightRadar24.exe`. Choose a source under **Receiver & settings**, save, then **Start receiver**. Do not use the example antenna coordinates for a real receiver.
+`pythonw.exe` avoids a persistent console window. A packaged build uses the windowed `OmniRadar.exe`. Choose a source under **Receiver & settings**, save, then **Start receiver**. Do not use the example antenna coordinates for a real receiver.
 
 Linux uses the equivalent virtual-environment commands with `python3` and `.venv/bin/python`. A graphical session and Qt system dependencies are required. Linux runtime/hardware tests remain outstanding.
 

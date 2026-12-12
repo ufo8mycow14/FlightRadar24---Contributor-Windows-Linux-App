@@ -4,6 +4,11 @@ const FrwMap=(()=>{
   let map,tiles,antenna,onSelect,stationKey=null,centred=false,rows=[],flarmTracks=[],selection='',lastConfig=null,keyData=null,keyVersion=0;
   const aircraft=new Map();
   const flarm=new Map();
+  const marine=new Map();
+  let traffic='air',vessels=[],lastFlarm=[],selectedVessel='',selectVessel=null,credited=false;
+  const rangeRings=[];
+  const viewKey='frw-airspace-view';
+  let atcRadar=true,lastRows=null,unavailable=false;
   const symbolPathCache=new Map();
   const el=id=>document.getElementById(id);
   const positioned=row=>Number.isFinite(row.latitude)&&Number.isFinite(row.longitude)&&Math.abs(row.latitude)<=90&&Math.abs(row.longitude)<=180;
@@ -39,14 +44,37 @@ const FrwMap=(()=>{
       maxZoom:19,referrerPolicy:'strict-origin-when-cross-origin',
       attribution:'&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors'
     }).addTo(map);
+    const tileStatus=el('map-tile-status');
+    tileStatus.textContent='Map tiles unavailable. Aircraft positions still update; use the range radar below for an offline view.';
     let tileFailures=0;
+    function showTileError(visible){
+      if(tileStatus.hidden!==visible)return;
+      tileStatus.hidden=!visible;
+      if(atcRadar)requestAnimationFrame(projectLayers);
+    }
     tiles.on('loading',()=>{tileFailures=0;});
-    tiles.on('tileerror',()=>{tileFailures++;el('map-tile-status').textContent='Map tiles unavailable. Aircraft positions still update; use the range radar below for an offline view.';el('map-tile-status').hidden=false;});
-    tiles.on('load',()=>{if(!tileFailures)el('map-tile-status').hidden=true;});
+    tiles.on('tileerror',()=>{tileFailures++;showTileError(true);});
+    tiles.on('load',()=>{if(!tileFailures)showTileError(false);});
     el('map-home').onclick=()=>{if(antenna)map.setView(antenna.getLatLng(),9);};
     el('map-fit').onclick=fit;
+    el('view-map').onclick=()=>setViewMode('map3d');
+    el('view-atc').onclick=()=>setViewMode('atc');
+    let savedView='atc';
+    try{savedView=localStorage.getItem(viewKey);}catch{}
+    setViewMode(savedView,false);
     map.on('moveend',projectLayers);
     new ResizeObserver(resize).observe(el('airspace-map'));
+  }
+  function setViewMode(mode,save=true){
+    atcRadar=mode!=='map3d';
+    const view=atcRadar?'atc':'map3d';
+    el('airspace-map').setAttribute('data-view',view);
+    el('view-map').setAttribute('aria-pressed',String(!atcRadar));
+    el('view-atc').setAttribute('aria-pressed',String(atcRadar));
+    el('map-view-note').textContent=atcRadar?'ATC style · For monitoring only, not navigation or traffic control':'Map 3D · Lines connect aircraft to their positions. Height is illustrative, not terrain clearance.';
+    if(save){try{localStorage.setItem(viewKey,view);}catch{}}
+    if(lastRows)update(lastRows,lastConfig,selection,lastFlarm,unavailable);
+    map.invalidateSize({pan:true,animate:false});
   }
   function visual(row,chosen){
     const actualSymbol=keyData?.symbols?.[row.symbol]?row.symbol:'unknown';
@@ -82,8 +110,49 @@ const FrwMap=(()=>{
     group.append(shape);svg.append(group);
     svg.setAttribute('width',String(size||28));svg.setAttribute('height',String(size||28));
   }
+  function radarIcon(row,chosen,state){
+    const caution=row.map_emergency!==true&&row.conflict==='yellow';
+    const warning=row.map_emergency===true?'EMERGENCY':row.conflict==='red'?'Est. conflict · red':caution?'Est. conflict · yellow':'';
+    const content=document.createElement('div');
+    content.className='atc-track'+(warning?(caution?' atc-caution':' atc-alert'):'');
+    const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
+    svg.setAttribute('viewBox','-18 -18 36 36');
+    svg.setAttribute('aria-hidden','true');
+    if(Number.isFinite(row.track)){
+      const tick=document.createElementNS(svg.namespaceURI,'line');
+      tick.setAttribute('y1','-8');tick.setAttribute('y2','-25');
+      tick.setAttribute('transform','rotate('+String(row.track%360)+')');
+      svg.append(tick);
+    }
+    const target=document.createElementNS(svg.namespaceURI,'rect');
+    target.setAttribute('x','-5');target.setAttribute('y','-5');
+    target.setAttribute('width','10');target.setAttribute('height','10');
+    svg.append(target);
+    const label=document.createElement('span');label.className='atc-label';
+    const identity=String(row.callsign||'').trim()||row.icao;
+    const source=row.source==='radarcape-http'?' · Radarcape':row.source==='fr24-api'||row.fr24_position?' · FR24':'';
+    label.textContent=String(identity).slice(0,32)+source;
+    const data=[];
+    if(row.on_ground===true)data.push('GND');
+    else if(Number.isFinite(row.altitude))data.push(Math.round(row.altitude)+' ft');
+    if(Number.isFinite(row.groundspeed))data.push(Math.round(row.groundspeed)+' kt');
+    for(const text of [data.join('  '),state.role?.tag,warning]){
+      if(text){const line=document.createElement('span');line.textContent=text;label.append(line);}
+    }
+    content.append(svg,label);
+    return L.divIcon({html:content,className:'aircraft-map-icon atc-return'+(chosen?' is-selected':''),iconSize:[36,36],iconAnchor:[18,18]});
+  }
+  function raiseTrack(content,row){
+    if(atcRadar||row.on_ground||!Number.isFinite(row.altitude)||row.altitude<=0)return;
+    const rise=Math.min(108,row.altitude/400);
+    content.style.top=`-${rise/0.8}px`;
+    const stem=document.createElement('span');
+    stem.className='altitude-stem';stem.setAttribute('aria-hidden','true');
+    stem.style.height=`${rise}px`;content.append(stem);
+  }
   function icon(row,chosen){
     const state=visual(row,chosen);
+    if(atcRadar)return radarIcon(row,chosen,state);
     const content=document.createElement('div');content.className='aircraft-marker-content';
     const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
     const info=keyData?.symbols?.[state.symbol]||keyData?.symbols?.unknown;
@@ -100,24 +169,109 @@ const FrwMap=(()=>{
     const label=document.createElement('span');label.className='aircraft-map-label';label.textContent=(row.callsign||row.icao).trim();content.append(label);
     if(state.role){const tag=document.createElement('span');tag.className='aircraft-role-tag';tag.textContent=state.role.tag;content.append(tag);}
     const iconSize=Math.max(36,(info?.size||28)+8);
+    raiseTrack(content,row);
     return L.divIcon({html:content,className:'aircraft-map-icon'+(chosen?' is-selected':''),iconSize:[iconSize,iconSize],iconAnchor:[iconSize/2,iconSize/2],popupAnchor:[0,-iconSize/2]});
   }
   function tooltipText(description){
     const label=document.createElement('span');label.textContent=description;return label;
   }
+  function bindSelection(marker,select){
+    marker.on('click',select);
+    marker.on('keydown',event=>{
+      const key=event.originalEvent;
+      if(!key||key.repeat||key.ctrlKey||key.altKey||key.metaKey||!['Enter',' '].includes(key.key))return;
+      key.preventDefault();
+      key.stopPropagation();
+      select();
+    });
+  }
   function flarmIcon(track,chosen){
     const content=document.createElement('div');content.className='aircraft-marker-content flarm-marker-content';
+    raiseTrack(content,track);
     const dot=document.createElement('span');dot.className='flarm-marker';dot.setAttribute('aria-hidden','true');content.append(dot);
     const label=document.createElement('span');label.className='aircraft-map-label';label.textContent='FLARM · '+String(track.callsign||track.registration||('Track '+String(track.id||'').slice(0,8))).slice(0,28);content.append(label);
     return L.divIcon({html:content,className:'aircraft-map-icon flarm-map-icon'+(chosen?' is-selected':''),iconSize:[36,36],iconAnchor:[18,18]});
   }
-  function update(next,config,selected,tracks=[]){
+  function plotShips(){
+    const visible=new Set(vessels.map(row=>row.mmsi));
+    if(!visible.has(selectedVessel))selectedVessel='';
+    for(const [identity,entry] of marine){
+      if(!visible.has(identity)){entry.marker.remove();marine.delete(identity);}
+    }
+    const remote=vessels.some(row=>row.data_source==='AISHub');
+    const credit='<a href="https://www.aishub.net/" target="_blank" rel="noopener noreferrer">AISHub</a>';
+    if(remote!==credited){
+      if(remote)map.attributionControl?.addAttribution(credit);
+      else map.attributionControl?.removeAttribution(credit);
+      credited=remote;
+    }
+    for(const row of vessels){
+      const identity=row.mmsi,chosen=selectedVessel===identity;
+      const title=[row.emergency,row.name||row.callsign||row.target,identity,row.data_source].filter(Boolean).join(' · ');
+      const bearing=row.heading_deg??row.course_over_ground_deg;
+      const key=[title,bearing,chosen].join('|');
+      let entry=marine.get(identity);
+      if(entry?.key===key)continue;
+      const content=document.createElement('div');
+      content.className='marine-marker'+(row.emergency?' beacon':row.data_source==='AISHub'?' partner':'')+(chosen?' chosen':'');
+      const symbol=document.createElement('span');
+      if(Number.isFinite(bearing)){
+        symbol.className='bow';symbol.style.transform=`rotate(${bearing}deg)`;
+      }
+      content.append(symbol);
+      if(row.emergency||chosen){
+        const label=document.createElement('strong');label.textContent=title;content.append(label);
+      }
+      const icon=L.divIcon({html:content,className:'marine-icon',iconSize:[44,44],iconAnchor:[22,22]});
+      if(!entry){
+        const marker=L.marker([row.latitude,row.longitude],{icon,keyboard:true,title,alt:title,riseOnHover:true}).addTo(map);
+        bindSelection(marker,()=>{selectedVessel=identity;plotShips();selectVessel?.(identity);});
+        marker.bindTooltip(tooltipText(title));
+        entry={marker};marine.set(identity,entry);
+      }else{
+        entry.marker.options.title=title;entry.marker.setIcon(icon);
+        entry.marker.setTooltipContent(tooltipText(title));
+      }
+      entry.marker.getElement?.()?.setAttribute('aria-label',title);
+      entry.marker.setZIndexOffset(row.emergency?1300:chosen?1200:50);
+      entry.key=key;
+    }
+  }
+  function setShipping(mode,tracks,onVessel){
+    traffic=['both','sea'].includes(mode)?mode:'air';
+    selectVessel=onVessel;
+    vessels=traffic==='air'?[]:tracks.filter(row=>row.position_current&&positioned(row));
+    if(map)update(lastRows||[],lastConfig,selection,lastFlarm,unavailable);
+  }
+  function focusShip(identity){
+    const row=vessels.find(item=>item.mmsi===identity);
+    if(!row)return;
+    selectedVessel=identity;plotShips();
+    map.invalidateSize({pan:true,animate:false});
+    map.panTo([row.latitude,row.longitude],{animate:false});
+  }
+  function bounds(){
+    const area=map.getBounds();
+    return [area.getNorth(),area.getSouth(),area.getWest(),area.getEast()].map(value=>value.toFixed(5)).join(',');
+  }
+  function update(next,config,selected,tracks=[],missing=false){
     if(!map)return;
-    lastConfig=config;rows=next.filter(positioned);selection=selected;
+    unavailable=missing;
+    lastConfig=config;lastRows=next;lastFlarm=tracks;selection=selected;
+    rows=traffic==='sea'?[]:next.filter(positioned);
     const now=Date.now()/1000;
-    flarmTracks=(Array.isArray(tracks)?tracks:[]).filter(row=>row&&positioned(row)&&Number.isFinite(row.expires_at)&&row.expires_at>now);
+    flarmTracks=(traffic!=='sea'&&Array.isArray(tracks)?tracks:[]).filter(row=>row&&positioned(row)&&Number.isFinite(row.expires_at)&&row.expires_at>now);
     const station=config&&Number.isFinite(config.latitude)&&Number.isFinite(config.longitude)?[config.latitude,config.longitude]:null;
     const key=station?station.join(','):'';
+    if(rangeRings.length&&(!atcRadar||key!==stationKey)){
+      for(const ring of rangeRings.splice(0))ring.remove();
+    }
+    if(atcRadar&&station&&!rangeRings.length){
+      for(let distance=50;distance<=300;distance+=50){
+        rangeRings.push(L.circle(station,{radius:distance*1852,color:'#62b9bf',opacity:.55,weight:1,
+          dashArray:'2 5',fill:false,interactive:false}).addTo(map));
+      }
+    }
     if(key!==stationKey){
       if(antenna){antenna.remove();antenna=null;}
       if(station){
@@ -126,10 +280,13 @@ const FrwMap=(()=>{
       }
       stationKey=key;
     }
-    if(!centred&&(rows.length||flarmTracks.length)){const first=rows[0]||flarmTracks[0];map.setView([first.latitude,first.longitude],9);centred=true;}
-    el('map-home').disabled=!antenna;el('map-fit').disabled=!(rows.length||flarmTracks.length);
+    if(!centred&&(rows.length||flarmTracks.length||vessels.length)){const first=rows[0]||flarmTracks[0]||vessels[0];map.setView([first.latitude,first.longitude],9);centred=true;}
+    el('map-home').disabled=!antenna;el('map-fit').disabled=!(rows.length||flarmTracks.length||vessels.length);
     el('map-summary').textContent=`${rows.length} ADS-B aircraft with a position${next.length>rows.length?` · ${next.length-rows.length} awaiting coordinates`:''}${flarmTracks.length?` · ${flarmTracks.length} nearby FLARM tracks`:''}`;
-    el('map-empty').hidden=rows.length>0||flarmTracks.length>0;
+    if(unavailable)el('map-summary').textContent='Receiver unavailable · waiting for an update';
+    if(traffic!=='air')el('map-summary').textContent=(traffic==='sea'?'':el('map-summary').textContent+' · ')+`${vessels.length} AIS positions`;
+    el('map-empty').hidden=Boolean(rows.length||flarmTracks.length||vessels.length||unavailable||traffic!=='air');
+    plotShips();
     const present=new Set(rows.map(row=>row.icao));
     for(const [icao,entry] of aircraft){if(!present.has(icao)){entry.marker.remove();entry.trail.remove();aircraft.delete(icao);}}
     for(const row of rows){
@@ -139,15 +296,31 @@ const FrwMap=(()=>{
         const state=visual(row,chosen);
         const marker=L.marker([row.latitude,row.longitude],{icon:icon(row,chosen),keyboard:true,title:state.description,alt:state.description,riseOnHover:true}).addTo(map);
         marker.bindTooltip(tooltipText(state.description),{direction:'top',offset:[0,-12]});
-        marker.on('click',()=>{onSelect(row.icao);focus(row.icao);});
+        bindSelection(marker,()=>{onSelect(row.icao);focus(row.icao);});
         const trail=L.polyline([],{color:'#087768',weight:2,opacity:.65,interactive:false}).addTo(map);
         entry={marker,trail,iconKey:''};aircraft.set(row.icao,entry);
       }
       const state=visual(row,chosen);
-      const iconKey=[keyVersion,row.callsign,row.track,row.symbol,row.firefighting_role,row.flow,row.map_emergency,row.conflict,chosen,state.colors.fill,state.colors.stroke].join('|');
-      if(iconKey!==entry.iconKey){entry.marker.setIcon(icon(row,chosen));entry.iconKey=iconKey;entry.marker.options.title=state.description;entry.marker.options.alt=state.description;entry.marker.setTooltipContent(tooltipText(state.description));}
-      entry.marker.setZIndexOffset(chosen?1000:0);
-      entry.trail.setStyle({color:state.colors.trail,weight:chosen?3:2,opacity:chosen?.95:.55});
+      const iconKey=[keyVersion,row.callsign,row.track,row.symbol,row.firefighting_role,row.flow,row.map_emergency,row.conflict,chosen,state.colors.fill,state.colors.stroke,
+        atcRadar,row.altitude,row.on_ground,...(atcRadar?[row.groundspeed,row.source,row.fr24_position]:[])].join('|');
+      if(iconKey!==entry.iconKey){
+        entry.marker.setIcon(icon(row,chosen));entry.iconKey=iconKey;
+        entry.marker.options.title=state.description;entry.marker.options.alt=state.description;
+        entry.marker.setTooltipContent(tooltipText(state.description));
+        const element=entry.marker.getElement?.();
+        if(element){
+          element.title=state.description;
+          const label=element.querySelector?.('.atc-label,.aircraft-marker-content');
+          if(label?.textContent && element.removeAttribute){
+            element.removeAttribute('aria-label');
+            element.setAttribute('aria-description',state.description);
+          }else element.setAttribute('aria-label',state.description);
+        }
+      }
+      entry.marker.setZIndexOffset(chosen?1000:atcRadar&&(row.map_emergency||row.conflict)?500:0);
+      const radarTrail=atcRadar&&!row.map_emergency&&!row.conflict;
+      entry.trail.setStyle({color:radarTrail?(chosen?'#66e8ff':'#e4b958'):state.colors.trail,
+        weight:chosen?3:2,opacity:chosen?.95:atcRadar?.8:.55,dashArray:atcRadar?'1 6':null});
       if(chosen)entry.trail.bringToFront();
     }
     const presentFlarm=new Set(flarmTracks.map(row=>'FLARM:'+String(row.id||'')));
@@ -155,21 +328,102 @@ const FrwMap=(()=>{
     for(const track of flarmTracks){
       const id='FLARM:'+String(track.id||''),chosen=id===selection;
       let entry=flarm.get(id);
-      if(!entry){const marker=L.marker([track.latitude,track.longitude],{icon:flarmIcon(track,chosen),keyboard:true,title:'Select nearby FLARM track',alt:'FLARM nearby traffic',riseOnHover:true}).addTo(map);marker.on('click',()=>{onSelect(id);focus(id);});entry={marker,iconKey:''};flarm.set(id,entry);}
-      const iconKey=[track.callsign,track.registration,chosen].join('|');
+      if(!entry){
+        const marker=L.marker([track.latitude,track.longitude],{icon:flarmIcon(track,chosen),keyboard:true,title:'Select nearby FLARM track',alt:'FLARM nearby traffic',riseOnHover:true}).addTo(map);
+        bindSelection(marker,()=>{onSelect(id);focus(id);});
+        entry={marker,iconKey:''};flarm.set(id,entry);
+      }
+      const iconKey=[track.callsign,track.registration,chosen,atcRadar,track.altitude,track.on_ground].join('|');
       if(iconKey!==entry.iconKey){entry.marker.setIcon(flarmIcon(track,chosen));entry.iconKey=iconKey;}
       entry.marker.setLatLng([track.latitude,track.longitude]);entry.marker.setZIndexOffset(chosen?1100:100);
     }
     projectLayers();
   }
+  class CollisionIndex {
+    constructor() {
+      this.cells = new Map();
+      this.width = this.height = 0;
+    }
+    add(box) {
+      const [left,top,right,bottom]=box;
+      this.width=Math.max(this.width,right-left);
+      this.height=Math.max(this.height,bottom-top);
+      const key=`${Math.floor(left/96)}:${Math.floor(top/64)}`;
+      if(!this.cells.has(key))this.cells.set(key,[]);
+      this.cells.get(key).push(box);
+    }
+    overlap(left,top,right,bottom,limit) {
+      let area=0;
+      for(let column=Math.floor((left-this.width)/96);column<=Math.floor(right/96);column++){
+        for(let row=Math.floor((top-this.height)/64);row<=Math.floor(bottom/64);row++){
+          const nearby=this.cells.get(`${column}:${row}`);
+          if(!nearby)continue;
+          for(const [west,north,east,south] of nearby){
+            if(left>=east||right<=west||top>=south||bottom<=north)continue;
+            area+=(Math.min(right,east)-Math.max(left,west))*(Math.min(bottom,south)-Math.max(top,north));
+            if(area>=limit)return area;
+          }
+        }
+      }
+      return area;
+    }
+  }
+  function placeRadarLabels(tracks){
+    const container=el('airspace-map'),frame=container.getBoundingClientRect();
+    const occupied=new CollisionIndex();
+    for(const control of container.parentElement.querySelectorAll('.airspace-view,.leaflet-control,.aircraft-map-key summary,.map-status:not([hidden])')){
+      const box=control.getBoundingClientRect();
+      occupied.add([box.left-frame.left,box.top-frame.top,box.right-frame.left,box.bottom-frame.top]);
+    }
+    for(const track of tracks){
+      const {x,y}=track.point;
+      track.outside=x<0||y<0||x>frame.width||y>frame.height;
+      if(track.outside)continue;
+      const label=track.element.querySelector('.atc-label');
+      if(!label){track.outside=true;continue;}
+      track.width=label.offsetWidth;track.height=label.offsetHeight;
+      occupied.add([x-12,y-12,x+12,y+12]);
+    }
+    for(const {element,point,width,height,outside} of tracks.sort((first,second)=>second.priority-first.priority)){
+      element.classList.toggle('atc-outside',outside);
+      if(outside)continue;
+      const {x,y}=point;
+      const offsets=[[28,-height-18],[-width-28,-height-18],[28,18],[-width-28,18],
+        [28,-height/2],[-width-28,-height/2],[-width/2,-height-28],[-width/2,28]];
+      let best,least=Infinity;
+      for(const [dx,dy] of offsets){
+        const left=Math.max(4,Math.min(x+dx,frame.width-width-4));
+        const top=Math.max(4,Math.min(y+dy,frame.height-height-4));
+        const overlap=occupied.overlap(left,top,left+width,top+height,least);
+        if(overlap<least){least=overlap;best=[left,top,left+width,top+height];}
+        if(!overlap)break;
+      }
+      occupied.add(best);
+      const [left,top,right,bottom]=best;
+      const dx=Math.max(left,Math.min(x,right))-x,dy=Math.max(top,Math.min(y,bottom))-y;
+      element.style.setProperty('--label-left',`${left-x+18}px`);
+      element.style.setProperty('--label-top',`${top-y+18}px`);
+      element.style.setProperty('--leader-angle',`${Math.atan2(dy,dx)}rad`);
+      element.style.setProperty('--leader-length',`${Math.max(0,Math.hypot(dx,dy)-8)}px`);
+    }
+  }
   function projectLayers(){
     if(!map)return;
     const centre=map.getCenter().lng;
+    const labels=[];
     const nearby=(longitude,reference)=>longitude+360*Math.round((reference-longitude)/360);
+    for(const row of vessels)marine.get(row.mmsi)?.marker.setLatLng([row.latitude,nearby(row.longitude,centre)]);
     for(const row of rows){
       const entry=aircraft.get(row.icao);if(!entry)continue;
       const longitude=nearby(row.longitude,centre);
       entry.marker.setLatLng([row.latitude,longitude]);
+      if(atcRadar){
+        const element=entry.marker.getElement?.();
+        if(element){
+          labels.push({element,point:map.latLngToContainerPoint(entry.marker.getLatLng()),
+            priority:row.icao===selection?2:row.map_emergency||row.conflict?1:0});
+        }
+      }
       const trail=(row.trail||[]).filter(point=>Number.isFinite(point[0])&&Number.isFinite(point[1])).map(point=>[point[0],point[1]]);
       if(trail.length)trail.push([row.latitude,row.longitude]);
       // Work backwards from the current marker to keep tracks continuous at the date line.
@@ -177,19 +431,25 @@ const FrwMap=(()=>{
       for(let i=trail.length-1;i>=0;i--){trail[i][1]=nearby(trail[i][1],reference);reference=trail[i][1];}
       entry.trail.setLatLngs(trail);
     }
-    if(antenna&&stationKey){const [latitude,longitude]=stationKey.split(',').map(Number);antenna.setLatLng([latitude,nearby(longitude,centre)]);}
+    if(labels.length)placeRadarLabels(labels);
+    if(antenna&&stationKey){
+      const [latitude,longitude]=stationKey.split(',').map(Number);
+      const station=[latitude,nearby(longitude,centre)];
+      antenna.setLatLng(station);
+      for(const ring of rangeRings)ring.setLatLng(station);
+    }
   }
   function focus(icao){
     const entry=aircraft.get(icao)||flarm.get(icao);if(!entry)return;
     requestAnimationFrame(()=>{map.invalidateSize({pan:true,animate:false});map.panTo(entry.marker.getLatLng());});
   }
   function fit(){
-    const pointsRows=[...rows,...flarmTracks];if(!pointsRows.length)return;
+    const pointsRows=[...rows,...flarmTracks,...vessels];if(!pointsRows.length)return;
     const longitudes=pointsRows.map(row=>(row.longitude+360)%360).sort((a,b)=>a-b);
     let gap=-1,start=longitudes[0];
     for(let i=0;i<longitudes.length;i++){const next=longitudes[(i+1)%longitudes.length]+(i===longitudes.length-1?360:0);if(next-longitudes[i]>gap){gap=next-longitudes[i];start=next%360;}}
     const points=pointsRows.map(row=>{let longitude=(row.longitude+360)%360;if(longitude<start)longitude+=360;return [row.latitude,longitude];});
-    map.closePopup();map.fitBounds(points,{padding:[55,55],maxZoom:pointsRows.length===1?9:11});
+    map.closePopup();map.fitBounds(points,{padding:[55,55],paddingTopLeft:[55,atcRadar?55:155],maxZoom:pointsRows.length===1?9:11});
   }
   function resize(){if(map&&el('airspace-map').offsetWidth&&el('airspace-map').offsetHeight)requestAnimationFrame(()=>map.invalidateSize({pan:true,animate:false,debounceMoveend:true}));}
   function renderLegend(){
@@ -216,7 +476,7 @@ const FrwMap=(()=>{
       Object.values(next.symbols).every(item=>typeof item.label==='string'&&Number.isFinite(item.size))&&
       Object.values(next.roles).every(item=>typeof item.label==='string'&&typeof item.tag==='string'&&typeof item.description==='string'&&/^#[0-9a-f]{6}$/i.test(item.fill)&&/^#[0-9a-f]{6}$/i.test(item.stroke));
     keyData=valid?next:null;keyVersion++;renderLegend();
-    if(map&&lastConfig)update(rows,lastConfig,selection,flarmTracks);
+    if(map&&lastRows)update(lastRows,lastConfig,selection,flarmTracks,unavailable);
   }
   function getVisual(row,chosen){return visual(row,chosen);}
   function drawRadarSymbol(ctx,row,x,y,chosen){
@@ -237,5 +497,5 @@ const FrwMap=(()=>{
     ctx.fill(shape);ctx.stroke(shape);ctx.restore();
     return true;
   }
-  return {init,update,focus,resize,setKey,getVisual,drawRadarSymbol};
+  return {init,update,focus,resize,setKey,getVisual,drawRadarSymbol,setShipping,focusShip,bounds,setViewMode};
 })();

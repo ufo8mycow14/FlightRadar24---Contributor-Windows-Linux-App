@@ -1,6 +1,6 @@
-# FlightRadar24 user guide
+# OmniRadar user guide
 
-Version 1.0.0 · Kieran O'Rourke
+Version 2.0.0 · Kieran O'Rourke
 
 All example aircraft, coordinates and delivery addresses are dummy data. Practice never changes your live profile.
 
@@ -12,6 +12,7 @@ All example aircraft, coordinates and delivery addresses are dummy data. Practic
 - [USB, network, serial and recording inputs](#inputs)
 - [Gain, sample rate and receiver tuning](#tuning)
 - [Antenna location, altitude and range](#location)
+- [Shipping, messages and marine weather](#shipping)
 - [Map, rings and the aircraft list](#map)
 - [Read the aircraft details panel](#details)
 - [Create and save aircraft filters](#filters)
@@ -48,12 +49,12 @@ All example aircraft, coordinates and delivery addresses are dummy data. Practic
 <a id="start"></a>
 ## Your first reception
 
-FlightRadar24 is an independent native desktop app for receiving nearby 1090 MHz ADS-B and Mode S traffic, inspecting broadcast data and optionally feeding Flightradar24. It runs in its own window.
+OmniRadar — Combining Land Air & Sea. View aircraft and vessels on one map, inspect ADS-B, Mode S and AIS reports, and choose whether to share them. The desktop runs in its own window.
 
 ### Start here
 
 1. Connect a supported RTL-SDR USB receiver and a suitable 1090 MHz antenna. Keep the antenna clear of obstructions where practical.
-2. On Windows, run the complete installer if the receiver needs its WinUSB driver. Open FlightRadar24.
+2. On Windows, run the complete installer if the receiver needs its WinUSB driver. Open OmniRadar.
 3. Choose Receiver & settings → Receiver. Set Input type to USB RTL-SDR · 1090 MHz. Scan USB receivers and select the decoder index, normally 0.
 4. Enter your own antenna coordinates and altitude if known, then Save receiver settings. The altitude field is in feet above mean sea level: metres × 3.28084.
 5. Select Start receiver. Watch accepted messages and the aircraft table in Airspace. A map marker appears only after a position has been decoded.
@@ -243,10 +244,50 @@ Enter both latitude and longitude or leave both blank. The map starts globally w
 
 Use the same accurate antenna location and altitude for the official feeder registration. MLAT also depends on timestamp quality, surrounding stations and vendor permission.
 
+<a id="shipping"></a>
+## Shipping, messages and marine weather
+
+Use Air, Air + sea or Sea to choose which traffic appears. The display choice never starts an input or grants permission to share data.
+
+### Connect a USB AIS receiver
+
+1. Select Air + sea. Open Shipping → AIS sources, then Radio sources. Stop running radio sources before editing. Create an enabled AIS serial profile. Leave sharing off for local use.
+2. Choose the receiver's data port, for example COM5 or /dev/ttyACM0. Start at 38,400 baud. If the device manual specifies 4,800 or 115,200, use that instead. Optional GPS parsing accepts valid GGA and RMC fixes and does not change your antenna location.
+3. Save the profile and start radio sources. Check input and rejection counts. Bad checksums, unmatched fragments and malformed messages do not create positions. The aircraft Start receiver button is separate.
+4. Select a vessel to inspect MMSI, name, destination, movement and timing where reported. Use Show vessel on map. Stale positions disappear after ten minutes or on disconnect. Missing coordinates are never replaced with zero.
+
+### Read separate reports
+
+Blue marks local AIS; purple marks an AISHub position. Unknown headings use squares. Beacon identities beginning with 970, 972 or 974 are flagged, not confirmed distress incidents. This display is not a navigation, distress monitoring or rescue service.
+
+Open Shipping messages and weather independently of ACARS. Filter by safety text, weather, notices, binary data, network traffic, position or identity. Select a report for UTC, channel, raw NMEA and decoded fields. Unrecognised binary applications retain a hex payload. GPS is local and is not an AIS message.
+
+Pause a list to keep reading while the map updates. Unpause to locate a current position. Use Panels to move, float or close either list. Desktop columns can be resized and reordered; browser panels can be moved in Customise layout or opened in a window.
+
+### Use a partner connection
+
+Sharing is off by default. Get an agreement, host and UDP port from the partner first. Stop radio sources, open Shipping → Sharing, choose an enabled serial AIS source and enter that partner's assigned details. Enable only the intended partner, save, then restart sources. This sends unencrypted AIVDM, including safety messages. A sent count is not proof of delivery. Before changing a port or removing a source, disable and save every partner using it. Airframes sharing is a separate setting.
+
+Only eligible AISHub contributors can use the marine API here. Obtain a key from the provider. Enter a small area or up to 20 nine-digit MMSIs separated by commas, then save. Use Request saved area or explicitly enable automatic requests. One request per minute at most. Imported traffic is display-only and never fed back. Review the provider's station location and data terms before joining.
+
 <a id="map"></a>
 ## Map, rings and the aircraft list
 
-Airspace brings the live map, aircraft table and ACARS messages together. Choose the panels and columns you want to see, or move panels to another monitor. Your layout is saved for the next session.
+Display aircraft and vessels on the same map. Choose the panels and columns you want to see, or move panels to another monitor. Your layout is saved for the next session.
+
+### Find tools and review station changes
+
+Select Find a tool or press Ctrl+K and type words such as radar, AIS or sharing. Use arrows and Enter to open a match. Browser shortcuts can be reserved by the browser, so the on-screen controls are always available.
+
+Open Station journal (Ctrl+Shift+J) for a paused reading of Station pulse and up to 24 observed changes, newest first. Times are UTC. Reception continues; reopen to refresh. The journal is held in memory and cannot reconstruct gaps between checks.
+
+### Switch between ATC Radar and Map 3D
+
+ATC Radar is the default dark geographic view. Choose Map 3D for a tilted map with aircraft silhouettes and lines down to their reported coordinates. The vertical scale is illustrative: 400 ft per pixel, capped at 108 pixels, with no lift for ground, unknown or non-positive altitudes. It does not show terrain clearance. Switch back without losing centre, zoom or selection. Each interface remembers an explicit choice locally when storage is available.
+
+Each square marks a received position. A short line shows the reported direction of travel, not a predicted route. Dots trace recent positions. Select a square or its label to open details. Cyan marks your selection. Emergency and estimated-conflict colours take priority.
+
+Labels normally show the callsign or ICAO address, then altitude or GND and ground speed when available. Desktop display units and custom or hidden labels still apply. The separate range radar is unchanged. Use this display for monitoring only, not navigation or air traffic control.
 
 ### Explore your airspace
 
@@ -799,8 +840,8 @@ The app keeps each user's settings and history outside the installation director
 
 | Setting | Example / value | Meaning |
 | --- | --- | --- |
-| Windows | %LOCALAPPDATA%\FlightRadarWindows | Established profile name retained across the app rename. |
-| Linux | User data directory for FlightRadarWindows | Follows platform data-directory selection. |
+| Windows | %LOCALAPPDATA%\OmniRadar (upgrades retain FlightRadarWindows) | Established profile name retained across the app rename. |
+| Linux | User data directory for OmniRadar (upgrades retain FlightRadarWindows) | Follows platform data-directory selection. |
 | settings.json / features.json | Receiver / filters, alerts and storage preferences | May contain private location or delivery account details. |
 | airspace.sqlite3 | Structured reception history | Close the app before making a manual backup. |
 | Protected secrets | Sharing key and alert credentials | Windows DPAPI is bound to its Windows user; copying files does not make them portable. |
@@ -854,7 +895,7 @@ Common terms used throughout the receiver, map, filters and statistics.
 <a id="about"></a>
 ## About, licence and project
 
-FlightRadar24 is an independent open-source desktop project by Kieran O'Rourke. See Support → About for the running software version.
+OmniRadar is an independent open-source desktop project by Kieran O'Rourke. See Support → About for the running software version.
 
 ### Open source
 
@@ -864,7 +905,7 @@ Dependencies retain their own licences. The official Flightradar24 feeder is pro
 
 ### Project and status
 
-Source and issue tracker: https://github.com/ufo8mycow14/FlightRadar24 . Support can copy these addresses; it never launches a browser automatically.
+Source and issue tracker: https://github.com/ufo8mycow14/FlightRadar24---Contributor-Windows-Linux-App . Support can copy these addresses; it never launches a browser automatically.
 
 This project is not affiliated with or endorsed by Flightradar24 AB. Windows x64 is the tested target; Linux execution remains unverified and macOS is deferred. Active MLAT and real external notification delivery remain separately verifiable features, not guaranteed outcomes.
 
@@ -899,7 +940,8 @@ Choose the providers that can supply regional aircraft positions and named fligh
 
 1. Open View → API Data in Windows, or API Data in the web panel. Allow the providers and request types you want. Each provider starts off. For regional positions, enter the north, south, west and east edges of the area. In Windows you can copy the current map view.
 2. Set each provider’s daily and monthly request limits, then save. Request regional positions or enter a flight callsign such as QFA12 for a named lookup. Each result shows its provider. Plane Finder returns matching live aircraft. FlightAware can also return recent or scheduled flights for the same ident.
-3. Enable automatic positions and choose an interval to refresh the area while the app runs. Named lookups are manual. Recorded I/Q playback and the practice screen make no incoming API requests. Aircraft results stay in memory in API Data. The receiver, its statistics and its sharing outputs use their own observations.
+3. Balanced routing rotates eligible providers and can fall back after a failure. Choose a specific provider for a manual request to prevent fallback. A minimum gap applies to all calls to that provider. Zero adds no delay; provider cooldowns and local caps always apply.
+4. Enable automatic positions and choose an interval to refresh the area while the app runs. Named lookups are manual. Recorded I/Q playback and the practice screen make no incoming API requests. Aircraft results stay in memory in API Data. The receiver, its statistics and its sharing outputs use their own observations.
 
 ### Accounts and allowances
 
@@ -989,7 +1031,7 @@ Configure Airframes station sharing, aircraft detail lookups and additional radi
 ### Share a supported feed
 
 1. Choose a unique station ID for each shared profile and enable Airframes sharing globally and for that profile. Start the source and wait for its first live report; Airframes creates the station from that report. Open Claim this station at https://app.airframes.io/myip from the same public internet address the feeder uses. Check station credit in your Airframes account; a local sent count cannot confirm Airframes credited the data.
-2. Documented Airframes destination routes supported by the app include ACARS JSON/UDP 5550; VDL2 JSON/UDP 5552 or JSON-lines/TCP 5553 for dumpvdl2 and JSON/UDP 5555 for vdlm2dec; HFDL JSON/TCP or UDP 5556; Inmarsat Aero L JSON/UDP 5571 and Aero C JSON/UDP 5561; aviation-only Iridium ACARS JSON-lines/TCP 5590; AIS JSON/HTTP 5599; raw AIS !AIVDM/!AIVDO NMEA/UDP 5597; and Airframes-format radiosonde JSON/UDP 5573. Iridium is available in this app as an external aviation ACARS TCP input.
+2. Documented Airframes destination routes supported by the app include ACARS JSON/UDP 5550; VDL2 JSON/UDP 5552 or JSON-lines/TCP 5553 for dumpvdl2 and JSON/UDP 5555 for vdlm2dec; HFDL JSON/TCP or UDP 5556; Inmarsat Aero L JSON/UDP 5571 and Aero C JSON/UDP 5561; aviation-only Iridium ACARS JSON-lines/TCP 5590; AIS JSON/HTTP 5599; received !AIVDM NMEA/UDP 5597 (own-vessel !AIVDO and GPS stay local); and Airframes-format radiosonde JSON/UDP 5573. Iridium is available in this app as an external aviation ACARS TCP input.
 3. AIS HTTP posts may set a stationid. Raw AIS NMEA has no station field and Airframes derives station attribution from the public IP address. Use HTTP if you need a custom station ID.
 4. Airframes does not ingest 1090 MHz ADS-B or 978 MHz UAT. Those modes can be decoded locally or used with eligible partner feeders, but they are not sent to Airframes. A locally decodable mode is not automatically an Airframes feed route.
 

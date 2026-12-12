@@ -1,7 +1,6 @@
 """Regression and feature tests for FlightRadar24 0.11.0."""
 from __future__ import annotations
 
-import copy
 import json
 import os
 from pathlib import Path
@@ -15,7 +14,6 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / 'src'), str(ROOT / 'work/desktoplibs'), str(ROOT / 'work/applibs')]
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
-from frw import __version__
 from frw.config import ConfigError, DEFAULT, Settings
 from frw.features import FILTER_DEFAULT, matches, validate_features, validate_filter
 from frw.fr24_display import merge_display_rows
@@ -28,7 +26,6 @@ try:
         QApplication,
         QComboBox,
         QDialog,
-        QFileDialog,
         QLabel,
         QLineEdit,
         QPlainTextEdit,
@@ -41,7 +38,7 @@ try:
     from frw.native_fr24 import Fr24Dialog
     from frw.native_fr24_catalog import Fr24CatalogDialog
     from frw.native_map import NativeMap, _MapCanvas
-    from frw.native_updates import UpdateDialog, UpdateManager
+    from frw.native_updates import UpdateDialog
     from frw.runtime import Receiver
     QT_AVAILABLE = True
 except ImportError:

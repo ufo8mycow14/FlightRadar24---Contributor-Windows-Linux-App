@@ -1,5 +1,24 @@
 # Changes
 
+## 2.0.0 — OmniRadar · Combining Land Air & Sea · 12 December 2026
+
+- **feat(identity)!:** Launch as OmniRadar. New installations use the new product name, executable and icon. Upgrades retain the existing installation identity, profile, credentials and single-instance protection. Scripts which start the executable by name must use `OmniRadar.exe`.
+- **feat(map)!:** Open new and legacy flat-map workspaces in ATC Radar. Switch directly to Map 3D, with a tilted ground plane, altitude stems and ground anchors. Keep selection, zoom and the independent Air / Air + sea / Sea filter. Remember the chosen view locally.
+- **feat(ais):** Read USB serial AIS at a configurable rate, validate checksums and reassemble per source and channel. Decode types 1–27, mark emergency identities and retain application payloads alongside supported weather and safety fields. Optional GPS fixes stay local.
+- **feat(shipping):** Add detachable vessel and maritime message panels with search, pause and inspection. Keep ACARS separate. Support explicitly configured, partner-assigned UDP destinations and a bounded AISHub contributor overlay, never a replay of imported traffic.
+- **feat(api):** Allow a named provider or balanced routing, per-provider minimum intervals, daily and monthly limits and saved cooldowns. Keep subscription lookups separate from receiver statistics and contributions.
+- **feat(workspace):** Add a tool finder, a session journal, clearer keyboard focus and responsive controls on desktop and web. Keep the receiver running independently of map tiles, panel visibility and provider requests.
+- **fix(reception):** Remove stale positions on contact loss, recover background polling, preserve keyboard focus across refreshes and reject malformed request bodies. Isolate serial fragments and avoid forwarding own-vessel and GPS reports.
+- **perf(history):** Index time-window queries, reuse recent reports, bound expiry scans and use a spatial grid for label placement.
+- **build(windows):** Refresh Qt, packaging and AIS dependencies, include their notices and preserve the vendor-free installer option. This source change does not replace the previous public installer.
+- **test(controls):** Exercise data isolation, request budgets, decoder vectors, projection and recovery with synthetic inputs. See the [API](docs/API.md) and [provider matrix](docs/PROVIDERS.md) for limits and prerequisites.
+
+## 1.1.0 — ATC radar overlay · 12 December 2026
+
+- **feat(map):** Switch between Map and ATC radar directly on the desktop or browser map. Keep the current position, zoom and selection, and remember the view locally without changing the receiver settings.
+- **feat(display):** Show received positions as squares on a dark map with reported track, dotted history and compact labels. Keep alerts, firefighting tags and FLARM traffic distinct. The separate range radar is unchanged.
+- **fix(ui):** Arrange the desktop map controls in multiple columns on short maps and place radar labels around controls and nearby targets.
+
 ## 1.0.0 — Station pulse · 12 December 2026
 
 - **feat(receiver):** Show a rolling minute of accepted reports and their age. Distinguish no data, a quiet input, reconnecting, recorded playback, display-only snapshots and lost status. No extra requests, service or database migration.

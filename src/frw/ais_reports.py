@@ -7,10 +7,13 @@ and decodes its original NMEA sentences.
 from __future__ import annotations
 
 from collections import OrderedDict
+from copy import deepcopy
 from dataclasses import dataclass
 import math
 import re
 import time
+
+from .ais_messages import POSITION_TYPES, decode_message
 
 
 _MAX_SENTENCE_LENGTH = 1024
@@ -18,14 +21,12 @@ _MAX_ASSEMBLIES = 256
 _MAX_VESSELS = 20_000
 _FRAGMENT_TTL = 30.0
 _VESSEL_TTL = 6 * 60 * 60
-_MMSI = re.compile(r"^[0-9]{9}$")
 _SENTENCE = re.compile(
     r"^!(?P<talker>[A-Z0-9]{2})(?P<kind>VDM|VDO),"
     r"(?P<total>[1-9]),(?P<number>[1-9]),(?P<sequence>[0-9]?),"
     r"(?P<channel>[A-Z0-9]?),(?P<payload>[0-W`-w]{1,168}),"
     r"(?P<fill>[0-5])\*(?P<checksum>[0-9A-Fa-f]{2})$"
 )
-_ASCII6 = "@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^- !\"#$%&'()*+,-./0123456789:;<=>?"
 
 
 @dataclass
@@ -40,6 +41,28 @@ def _xor_checksum(sentence: str) -> int:
     for character in sentence[1:sentence.rfind("*")]:
         checksum ^= ord(character)
     return checksum
+
+
+def gps_fix(sentence: str) -> dict[str, float | str] | None:
+    if not re.fullmatch(r'\$GP(?:GGA|RMC),[ -~]{1,240}\*[0-9a-fA-F]{2}', sentence):
+        return None
+    if _xor_checksum(sentence) != int(sentence[-2:], 16):
+        return None
+    fields = sentence[:-3].split(',')
+    gga = fields[0] == '$GPGGA'
+    if len(fields) < 7 or (fields[6] not in tuple('12345678') if gga else fields[2] != 'A'):
+        return None
+    start = 2 if gga else 3
+    latitude, north, longitude, east = fields[start:start + 4]
+    if (not re.fullmatch(r'[0-9]{4}(?:\.[0-9]+)?', latitude) or north not in ('N', 'S') or
+            not re.fullmatch(r'[0-9]{5}(?:\.[0-9]+)?', longitude) or east not in ('E', 'W')):
+        return None
+    minutes_lat, minutes_lon = float(latitude[2:]), float(longitude[3:])
+    lat, lon = int(latitude[:2]) + minutes_lat / 60, int(longitude[:3]) + minutes_lon / 60
+    if minutes_lat >= 60 or minutes_lon >= 60 or lat > 90 or lon > 180:
+        return None
+    return {'kind': fields[0][1:], 'latitude': lat if north == 'N' else -lat,
+            'longitude': lon if east == 'E' else -lon}
 
 
 def _ais_bits(payload: str, fill_bits: int) -> str:
@@ -72,32 +95,18 @@ def _signed(bits: str, start: int, width: int) -> int:
     return value - (1 << width) if value & (1 << (width - 1)) else value
 
 
-def _text(bits: str, start: int, characters: int) -> str:
-    end = start + characters * 6
-    if start < 0 or end > len(bits):
-        raise ValueError("AIS text field is incomplete.")
-    value = "".join(_ASCII6[_unsigned(bits, offset, 6)] for offset in range(start, end, 6))
-    return value.replace("@", "").strip()
-
-
-def _put_text(target: dict, key: str, value: str) -> None:
-    if value:
-        target[key] = value
-
-
 def _position(bits: str, report: dict, *, lon_at: int, lat_at: int,
               sog_at: int | None, cog_at: int | None, heading_at: int | None,
               accuracy_at: int | None, coordinate_widths=(28, 27), scale=600_000,
               sog_width=10, sog_scale=0.1, sog_unavailable=1023,
               cog_width=12, cog_scale=0.1, cog_unavailable=3600,
-              heading_width=9, heading_unavailable=511,
-              lon_unavailable=None, lat_unavailable=None) -> None:
+              heading_width=9) -> None:
     if accuracy_at is not None:
         report["position_accuracy"] = bool(_unsigned(bits, accuracy_at, 1))
     lon_width, lat_width = coordinate_widths
     lon = _signed(bits, lon_at, lon_width)
     lat = _signed(bits, lat_at, lat_width)
-    if abs(lon) < (lon_unavailable or 181 * scale) and abs(lat) < (lat_unavailable or 91 * scale):
+    if abs(lon) <= 180 * scale and abs(lat) <= 90 * scale:
         report["longitude"] = lon / scale
         report["latitude"] = lat / scale
     if sog_at is not None:
@@ -110,82 +119,33 @@ def _position(bits: str, report: dict, *, lon_at: int, lat_at: int,
             report["course_over_ground_deg"] = course * cog_scale
     if heading_at is not None:
         heading = _unsigned(bits, heading_at, heading_width)
-        if heading < heading_unavailable:
+        if heading < 360:
             report["heading_deg"] = heading
 
 
-def _decode_payload(bits: str, *, received_at: float, source_id: str) -> dict:
-    if len(bits) < 38:
-        raise ValueError("AIS message is too short to contain an identity.")
-    message_type = _unsigned(bits, 0, 6)
-    mmsi = str(_unsigned(bits, 8, 30)).zfill(9)
-    if not _MMSI.fullmatch(mmsi):
-        raise ValueError("AIS message contains an invalid MMSI.")
-    report = {
-        "mmsi": mmsi,
-        "message_type": message_type,
-        "received_at": received_at,
-        "source_id": source_id,
-        "data_source": "AIS",
-    }
-    if message_type in (1, 2, 3):
-        report["navigation_status"] = _unsigned(bits, 38, 4)
-        rot = _signed(bits, 42, 8)
-        if rot != -128:
-            report["rate_of_turn_deg_per_min"] = math.copysign((abs(rot) / 4.733) ** 2, rot) if rot else 0.0
-        _position(bits, report, lon_at=61, lat_at=89, sog_at=50, cog_at=116,
-                  heading_at=128, accuracy_at=60)
-    elif message_type in (18, 19):
-        _position(bits, report, lon_at=57, lat_at=85, sog_at=46, cog_at=112,
-                  heading_at=124, accuracy_at=56)
-        if message_type == 19:
-            _put_text(report, "name", _text(bits, 143, 20))
-            ship_type = _unsigned(bits, 263, 8)
-            if ship_type:
-                report["ship_type"] = ship_type
-    elif message_type == 27:
-        if len(bits) < 96:
-            raise ValueError("AIS long-range position message is incomplete.")
-        report["position_accuracy"] = bool(_unsigned(bits, 38, 1))
-        report["navigation_status"] = _unsigned(bits, 40, 4)
-        lon, lat = _signed(bits, 44, 18), _signed(bits, 62, 17)
-        if abs(lon) <= 180 * 600 and abs(lat) <= 90 * 600:
-            report["longitude"], report["latitude"] = lon / 600, lat / 600
-        speed, course = _unsigned(bits, 79, 6), _unsigned(bits, 85, 9)
-        if speed < 63:
-            report["speed_over_ground_knots"] = float(speed)
-        if course < 360:
-            report["course_over_ground_deg"] = float(course)
-    elif message_type == 5:
-        _put_text(report, "callsign", _text(bits, 70, 7))
-        _put_text(report, "name", _text(bits, 112, 20))
-        ship_type = _unsigned(bits, 232, 8)
-        if ship_type:
-            report["ship_type"] = ship_type
-        imo = _unsigned(bits, 40, 30)
-        if imo:
-            report["imo"] = str(imo)
-        _put_text(report, "destination", _text(bits, 302, 20))
-        draught = _unsigned(bits, 294, 8)
-        if draught:
-            report["draught_metres"] = draught / 10
-    elif message_type == 24:
-        part = _unsigned(bits, 38, 2)
-        if part == 0:
-            _put_text(report, "name", _text(bits, 40, 20))
-        elif part == 1:
-            ship_type = _unsigned(bits, 40, 8)
-            if ship_type:
-                report["ship_type"] = ship_type
-            _put_text(report, "vendor", _text(bits, 48, 3))
-            _put_text(report, "callsign", _text(bits, 90, 7))
-    elif message_type == 21:
-        ship_type = _unsigned(bits, 38, 5)
-        if ship_type:
-            report["aid_type"] = ship_type
-        _put_text(report, "name", _text(bits, 43, 20))
-        _position(bits, report, lon_at=164, lat_at=192, sog_at=None,
-                  cog_at=None, heading_at=None, accuracy_at=162)
+def _decode_payload(bits: str, originals: tuple[str, ...], received_at: float, source_id: str) -> dict:
+    report = decode_message(bits, originals, received_at, source_id)
+    kind, fields = report['message_type'], report['fields']
+    if kind in (1, 2, 3):
+        turn = _signed(bits, 42, 8)
+        if abs(turn) < 127:
+            report['rate_of_turn_deg_per_min'] = math.copysign((abs(turn) / 4.733) ** 2, turn)
+        _position(bits, report, lon_at=61, lat_at=89, sog_at=50, cog_at=116, heading_at=128, accuracy_at=60)
+    elif kind in (18, 19):
+        _position(bits, report, lon_at=57, lat_at=85, sog_at=46, cog_at=112, heading_at=124, accuracy_at=56)
+    elif kind == 27:
+        _position(bits, report, lon_at=44, lat_at=62, sog_at=79, cog_at=85, heading_at=None, accuracy_at=38,
+                  coordinate_widths=(18, 17), scale=600, sog_width=6, sog_scale=1.0, sog_unavailable=63,
+                  cog_width=9, cog_scale=1.0, cog_unavailable=360)
+    if kind in (1, 2, 3, 27):
+        report['navigation_status'] = fields['status']
+    if kind in (5, 19, 24):
+        for source, target in (('shipname', 'name'), ('callsign', 'callsign'), ('ship_type', 'ship_type'),
+                               ('destination', 'destination'), ('draught', 'draught_metres'), ('vendorid', 'vendor')):
+            if fields.get(source):
+                report[target] = fields[source]
+        if fields.get('imo'):
+            report['imo'] = str(fields['imo'])
     return report
 
 
@@ -201,6 +161,17 @@ class AISReceiver:
         self.max_vessels = max_vessels
         self._assemblies: OrderedDict[tuple, _Assembly] = OrderedDict()
         self._vessels: OrderedDict[str, dict] = OrderedDict()
+        self._next_sweep = 0.0
+
+    def reset_source(self, source_id: str) -> None:
+        for key in list(self._assemblies):
+            if key[0] == source_id:
+                self._assemblies.pop(key)
+        for row in self._vessels.values():
+            if row.get('position_source', row['source_id']) == source_id:
+                for field in ('latitude', 'longitude', 'position_received_at', 'position_source',
+                              'speed_over_ground_knots', 'course_over_ground_deg', 'heading_deg'):
+                    row.pop(field, None)
 
     def feed_nmea(self, sentence: str, source_id: str = "default",
                   received_at: float | None = None) -> list[dict]:
@@ -208,11 +179,11 @@ class AISReceiver:
         result = self.ingest_sentence(sentence, source_id, received_at)
         return [result[0]] if result and result[0] is not None else []
 
-    def ingest_sentence(self, sentence, source_id, received_at, *, stream=None):
+    def ingest_sentence(self, sentence, source_id, received_at, *, stream=None, expected=None):
         """Return (vessel, original sentences), (None, ()) while pending, or None if invalid."""
         if not isinstance(sentence, str) or len(sentence) > _MAX_SENTENCE_LENGTH:
             return None
-        sentence = sentence.strip()
+        sentence = sentence.rstrip('\r\n')
         match = _SENTENCE.fullmatch(sentence)
         if not match or _xor_checksum(sentence) != int(match["checksum"], 16):
             return None
@@ -223,11 +194,11 @@ class AISReceiver:
         if number != total and fill != 0:
             return None
         now = time.time() if received_at is None else received_at
-        if not isinstance(now, (int, float)) or not math.isfinite(now):
+        if isinstance(now, bool) or not isinstance(now, (int, float)) or not 0 <= now < 253402300799:
             return None
         self._purge(now)
         source_id = str(source_id)[:80]
-        originals = (sentence,)
+        originals: tuple[str, ...] = (sentence,)
         if total > 1:
             key = (source_id, stream, match["talker"], match["kind"], match["channel"],
                    match["sequence"], total)
@@ -235,6 +206,9 @@ class AISReceiver:
                 self._assemblies[key] = _Assembly(now, {}, 0)
             assembly = self._assemblies.get(key)
             if assembly is None:
+                return None
+            if number in assembly.fragments and assembly.fragments[number][1] != sentence:
+                self._assemblies.pop(key, None)
                 return None
             assembly.fragments[number] = (payload, sentence)
             if number == total:
@@ -251,9 +225,13 @@ class AISReceiver:
             fill = assembly.fill_bits
         try:
             bits = _ais_bits(payload, fill)
-            report = _decode_payload(bits, received_at=now, source_id=source_id)
-        except ValueError:
+            report = _decode_payload(bits, originals, now, source_id)
+        except (ValueError, OverflowError, OSError):
             return None
+        if expected is not None and expected != (report['mmsi'], report['message_type']):
+            return None
+        if report['message_type'] not in (*POSITION_TYPES, 5, 24):
+            return report, originals
         return self._merge(report, now), originals
 
     def feed_json(self, payload, source_id: str = "default",
@@ -286,22 +264,21 @@ class AISReceiver:
         stamp = received_at if received_at is not None else payload.get("rxuxtime")
         if not isinstance(stamp, (int, float)) or not math.isfinite(stamp):
             stamp = time.time()
+        expected = None
+        if xng_body is not None:
+            mmsi = xng_body.get('mmsi')
+            kind = xng_body.get('msg_type')
+            if type(mmsi) is not int or not 1 <= mmsi <= 999_999_999 or type(kind) is not int or not 1 <= kind <= 27:
+                return []
+            expected = (f'{mmsi:09d}', kind)
         results = []
         for sentence in sentences:
             if not isinstance(sentence, str):
                 return []
-            result = self.ingest_sentence(sentence, source_id, float(stamp), stream=stream)
+            result = self.ingest_sentence(sentence, source_id, float(stamp), stream=stream, expected=expected)
             if result and result[0] is not None:
                 results.append(result[0])
         if xng_body is not None:
-            mmsi = xng_body.get("mmsi")
-            msg_type = xng_body.get("msg_type")
-            if (isinstance(mmsi, bool) or not isinstance(mmsi, int) or not 1 <= mmsi <= 999_999_999
-                    or isinstance(msg_type, bool) or not isinstance(msg_type, int) or not 1 <= msg_type <= 27):
-                return []
-            matching = [row for row in results if row["mmsi"] == str(mmsi).zfill(9)]
-            if not matching:
-                return []
             details = xng_body.get("details")
             if isinstance(details, dict):
                 aliases = {
@@ -312,8 +289,8 @@ class AISReceiver:
                     "draught_m": "draught_metres", "to_bow": "to_bow", "to_stern": "to_stern",
                     "to_port": "to_port", "to_starboard": "to_starboard", "aid_type": "aid_type",
                 }
-                for row in matching:
-                    safe_details = {}
+                for row in results:
+                    safe_details: dict[str, str | int | float | bool] = {}
                     # Keep only scalar, bounded decoder details; these include
                     # xng's additional AIS application/static fields without
                     # allowing nested arbitrary objects into the vessel view.
@@ -334,6 +311,9 @@ class AISReceiver:
                                           "course_over_ground_deg", "draught_metres"):
                             if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value):
                                 row[output_key] = float(value)
+                        elif output_key == 'heading_deg':
+                            if type(value) is int and 0 <= value < 360:
+                                row[output_key] = value
                         elif output_key == "imo":
                             if isinstance(value, (int, str)) and not isinstance(value, bool):
                                 text_value = str(value)
@@ -349,20 +329,44 @@ class AISReceiver:
                         row.pop("latitude", None)
                         row.pop("longitude", None)
                     stored = self._vessels.get(row["mmsi"])
-                    if stored is not None:
+                    if stored is not None and row['message_type'] in (*POSITION_TYPES, 5, 24):
                         stored.update(row)
         return results
 
     def snapshot(self, now: float | None = None) -> list[dict]:
+        self._next_sweep = 0
         self._purge(time.time() if now is None else now)
-        return [dict(row) for row in self._vessels.values()]
+        return [deepcopy(row) for row in self._vessels.values()]
+
+    def tracks(self, now: float, limit: int = 2000) -> list[dict]:
+        self._purge(now)
+        tracks = []
+        for row in reversed(self._vessels.values()):
+            if not 0 <= now - row['last_seen'] <= self.vessel_ttl:
+                continue
+            track = {key: value for key, value in row.items() if key not in ('fields', 'raw_nmea', 'xng_details')}
+            track['position_current'] = ('latitude' in track and 'longitude' in track and
+                                         0 <= now - track.get('position_received_at', -1000) <= 600)
+            if not track['position_current']:
+                for key in ('latitude', 'longitude', 'course_over_ground_deg', 'speed_over_ground_knots', 'heading_deg'):
+                    track.pop(key, None)
+            tracks.append(track)
+            if len(tracks) >= limit:
+                break
+        return tracks
 
     def _merge(self, report: dict, now: float) -> dict:
         mmsi = report["mmsi"]
-        previous = self._vessels.get(mmsi, {})
+        previous = self._vessels.get(mmsi, {}).copy()
+        if report['message_type'] in POSITION_TYPES:
+            for key in ('speed_over_ground_knots', 'course_over_ground_deg', 'heading_deg',
+                        'rate_of_turn_deg_per_min', 'navigation_status', 'navigation_status_name',
+                        'latitude', 'longitude', 'position_received_at', 'position_source', 'altitude_metres'):
+                previous.pop(key, None)
         merged = {**previous, **report, "last_seen": now}
         if "latitude" in report and "longitude" in report:
             merged["position_received_at"] = now
+            merged['position_source'] = report['source_id']
         elif "position_received_at" in previous:
             merged["position_received_at"] = previous["position_received_at"]
         if any(key in report for key in ("name", "callsign", "ship_type", "destination")):
@@ -373,12 +377,18 @@ class AISReceiver:
         self._vessels.move_to_end(mmsi)
         while len(self._vessels) > self.max_vessels:
             self._vessels.popitem(last=False)
-        return dict(merged)
+        return deepcopy(merged)
 
     def _purge(self, now: float) -> None:
         for key, assembly in list(self._assemblies.items()):
-            if now - assembly.created > self.fragment_ttl:
+            if not 0 <= now - assembly.created <= self.fragment_ttl:
                 self._assemblies.pop(key, None)
-        for key, vessel in list(self._vessels.items()):
-            if now - vessel.get("last_seen", 0) > self.vessel_ttl:
-                self._vessels.pop(key, None)
+        if now >= self._next_sweep:
+            for identity in [identity for identity, row in self._vessels.items() if now - row['last_seen'] > self.vessel_ttl]:
+                self._vessels.pop(identity)
+            self._next_sweep = now + min(30.0, self.vessel_ttl)
+        while self._vessels:
+            oldest = next(iter(self._vessels.values()))
+            if now - oldest['last_seen'] <= self.vessel_ttl:
+                break
+            self._vessels.popitem(last=False)

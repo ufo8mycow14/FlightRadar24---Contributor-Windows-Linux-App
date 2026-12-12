@@ -13,7 +13,7 @@ class FeederDownloadTests(unittest.TestCase):
         self.temporary = tempfile.TemporaryDirectory(prefix='frw-sharing-test-')
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
-        (self.root/'FlightRadar24.exe').write_bytes(b'Unexecuted test marker')
+        (self.root/'OmniRadar.exe').write_bytes(b'Unexecuted test marker')
         (self.root/'runtime/feeder').mkdir(parents=True)
         self.destination = self.root/'runtime/feeder/fr24feed'
 
@@ -42,7 +42,7 @@ class FeederDownloadTests(unittest.TestCase):
         self.assertEqual(self.destination.read_bytes(), existing)
 
     def test_rejects_non_application_folder(self):
-        (self.root/'FlightRadar24.exe').unlink()
+        (self.root/'OmniRadar.exe').unlink()
         result = self.setup_component()
         self.assertEqual(result.returncode, 21, result.stdout+result.stderr)
         self.assertFalse(self.destination.exists())

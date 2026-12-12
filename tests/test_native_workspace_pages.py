@@ -10,7 +10,7 @@ sys.path[:0] = [str(ROOT / "src"), str(ROOT / "work/desktoplibs")]
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 try:
-    from PySide6.QtCore import QSettings, Qt
+    from PySide6.QtCore import QSettings
     from PySide6.QtWidgets import QApplication, QLabel, QMainWindow, QTabWidget
 except ImportError as exc:
     raise unittest.SkipTest("Workspace page docks require PySide6") from exc

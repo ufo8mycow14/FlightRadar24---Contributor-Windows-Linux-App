@@ -193,15 +193,15 @@ class NativeAircraftDetailsTests(unittest.TestCase):
         positions = [self.widget.extra_grid.getItemPosition(i) for i in range(self.widget.extra_grid.count())]
         self.assertEqual(len(positions), len(set(positions)))
 
-        self.widget.scroll.verticalScrollBar().setValue(300)
+        self.widget.scroll_area.verticalScrollBar().setValue(300)
         self.app.processEvents()
-        old_scroll = self.widget.scroll.verticalScrollBar().value()
+        old_scroll = self.widget.scroll_area.verticalScrollBar().value()
         self.widget.set_detail({**detail, "altitude_baro": 12100})
         self.app.processEvents()
-        self.assertEqual(self.widget.scroll.verticalScrollBar().value(), old_scroll)
+        self.assertEqual(self.widget.scroll_area.verticalScrollBar().value(), old_scroll)
         self.widget.set_detail({**detail, "icao": "A00011"})
         self.app.processEvents()
-        self.assertEqual(self.widget.scroll.verticalScrollBar().value(), 0)
+        self.assertEqual(self.widget.scroll_area.verticalScrollBar().value(), 0)
 
         closed = []
         self.widget.closed.connect(lambda: closed.append(True))
@@ -221,7 +221,7 @@ class NativeAircraftDetailsTests(unittest.TestCase):
         self.assertFalse(chart.grab().toImage().isNull())
         self.widget.resize(360, 820)
         self.app.processEvents()
-        self.assertEqual(self.widget.scroll.horizontalScrollBar().maximum(), 0)
+        self.assertEqual(self.widget.scroll_area.horizontalScrollBar().maximum(), 0)
 
     def test_received_markup_like_text_stays_literal_plain_text(self):
         detail = self.detail()
@@ -302,8 +302,8 @@ class NativeAircraftDetailsTests(unittest.TestCase):
             self.widget.resize(width, 900)
             self.app.processEvents()
             self.assertEqual(self.widget.width(), width)
-            self.assertEqual(self.widget.content.width(), self.widget.scroll.viewport().width())
-            self.assertEqual(self.widget.scroll.horizontalScrollBar().maximum(), 0)
+            self.assertEqual(self.widget.content.width(), self.widget.scroll_area.viewport().width())
+            self.assertEqual(self.widget.scroll_area.horizontalScrollBar().maximum(), 0)
             self.assertLess(self.widget.summary.mapTo(self.widget, QPoint()).y() + self.widget.summary.height(), 700)
             for section in (*self.widget.sections.values(), self.widget.extra_section):
                 section.toggle.setChecked(True)

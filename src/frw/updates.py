@@ -48,7 +48,7 @@ class _Redirects(urllib.request.HTTPRedirectHandler):
 def _open(url):
     if not _trusted_url(url):
         raise ValueError('Untrusted update address.')
-    request = urllib.request.Request(url, headers={'User-Agent': f'FlightRadar24-update-check/{__version__}',
+    request = urllib.request.Request(url, headers={'User-Agent': f'OmniRadar-update-check/{__version__}',
                                                    'Accept': 'application/vnd.github+json'})
     return urllib.request.build_opener(_Redirects()).open(request, timeout=20)
 
@@ -66,13 +66,15 @@ def parse_release(data, current_version):
     if not isinstance(data, dict) or data.get('draft') is not False or data.get('prerelease') is not False:
         raise ValueError('GitHub did not return a published stable release.')
     tag = data.get('tag_name')
+    if not isinstance(tag, str):
+        raise ValueError('Unexpected release tag.')
     newer = version_tuple(tag)
     if newer <= version_tuple(current_version):
         return None
     version = tag.removeprefix('v')
     if tag != 'v' + version:
         raise ValueError('Unexpected release tag.')
-    name = f'FlightRadar24-{version}-Windows-x64-Setup.exe'
+    name = f'OmniRadar-{version}-Windows-x64-Setup.exe'
     matches = [a for a in data.get('assets', []) if isinstance(a, dict) and a.get('name') == name]
     if len(matches) != 1:
         raise ValueError('The release has no unique Windows installer yet. Check again after publication finishes.')
@@ -117,7 +119,7 @@ def download_release(release, directory, progress=None):
         raise ValueError('Invalid release download.')
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
-    target = directory / f'FlightRadar24-{release.version}-Windows-x64-Setup.exe'
+    target = directory / f'OmniRadar-{release.version}-Windows-x64-Setup.exe'
     if target.is_file():
         try:
             verify_installer(target, release)
@@ -176,11 +178,14 @@ class UpdatePreferences:
     def due(self, now=None):
         now = time.time() if now is None else now
         stamp = self.value['last_check']
+        if not isinstance(stamp, (float, int)) or not math.isfinite(stamp):
+            stamp = 0
         return self.value['check_automatically'] and (stamp <= 0 or stamp > now or now-stamp >= CHECK_INTERVAL)
 
 
-def installation_supported():
-    return os.name == 'nt' and getattr(sys, 'frozen', False) and Path(sys.executable).name.lower() == 'flightradar24.exe'
+def installation_supported() -> bool:
+    return (sys.platform == 'win32' and bool(getattr(sys, 'frozen', False))
+            and Path(sys.executable).name.lower() == 'omniradar.exe')
 
 
 def prepare_update(release, installer, profile, resume_receiver):

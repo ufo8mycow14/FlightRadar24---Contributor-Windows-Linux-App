@@ -6,7 +6,6 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
-import sqlite3
 import sys
 import tempfile
 import time
@@ -33,9 +32,9 @@ from frw.config import DEFAULT
 from frw.control import Controller
 from frw.display import DISPLAY_DEFAULT, aircraft_hover_html, validate_display
 
-try:
-    import PySide6
-except ImportError:
+from importlib.util import find_spec
+
+if find_spec('PySide6') is None:
     QT_AVAILABLE = False
 else:
     from PySide6.QtCore import QCoreApplication, QEvent, QPointF, Qt
