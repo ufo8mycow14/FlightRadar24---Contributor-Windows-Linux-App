@@ -266,7 +266,7 @@ const FrwMap=(()=>{
       if(!visible.has(identity)){entry.marker.remove();marine.delete(identity);}
     }
     const remote=vessels.some(row=>row.data_source==='AISHub');
-    const credit='<a href="https://www.aishub.net/" target="_blank" rel="noopener noreferrer">AISHub</a>';
+    const credit='<a href="https://www.aishub.net/" target="_blank" rel="noopener noreferrer">Data: AISHub contributors</a>';
     if(remote!==credited){
       if(remote)map.attributionControl?.addAttribution(credit);
       else map.attributionControl?.removeAttribution(credit);

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from collections.abc import Iterable, Iterator
 import csv
 from dataclasses import dataclass
 import gzip
@@ -10,12 +11,13 @@ import json
 import math
 from pathlib import Path
 import re
+from typing import Any
 
 MAX_BYTES = 12 * 1024 * 1024
 MAX_POINTS = 150000
 BUNDLED = Path(__file__).parent / 'data/waypoints-worldwide.json'
 _IDENT_RE = re.compile(r'[A-Z0-9_-]{1,16}')
-_BUNDLED_CACHE = None
+_BUNDLED_CACHE: tuple[tuple[str, int, int, int, int], WaypointCatalog] | None = None
 
 
 @dataclass(frozen=True)
@@ -25,7 +27,7 @@ class Waypoint:
     longitude: float
 
 
-def validate_points(rows):
+def validate_points(rows: Iterable[Iterable[str | float]]) -> tuple[Waypoint, ...]:
     points: list[Waypoint] = []
     seen: set[Waypoint] = set()
     max_points = MAX_POINTS
@@ -61,7 +63,7 @@ def validate_points(rows):
     return tuple(points)
 
 
-def read_bounded(path):
+def read_bounded(path: Path | str) -> str:
     path = Path(path)
     opener = gzip.open if path.suffix.lower() == '.gz' else open
     with opener(path, 'rb') as stream:
@@ -71,7 +73,7 @@ def read_bounded(path):
     return raw.decode('utf-8-sig')
 
 
-def import_points(path):
+def import_points(path: Path | str) -> tuple[Waypoint, ...]:
     """CSV: ident,latitude,longitude; or X-Plane/FlightGear fix.dat (600/1101/1200)."""
     text = read_bounded(path)
     lines = [line.strip() for line in text.splitlines() if line.strip()]
@@ -82,10 +84,10 @@ def import_points(path):
         for line in lines[2:]:
             if line == '99':
                 break
-            fields = line.split()
-            if len(fields) < 3:
+            parts = line.split()
+            if len(parts) < 3:
                 raise ValueError('Incomplete waypoint record in fix file.')
-            rows.append((fields[2], fields[0], fields[1]))
+            rows.append((parts[2], parts[0], parts[1]))
         return validate_points(rows)
     reader = csv.DictReader(io.StringIO(text))
     fields = {str(f).strip().lower(): f for f in reader.fieldnames or []}
@@ -98,19 +100,19 @@ def import_points(path):
 
 
 class WaypointCatalog:
-    def __init__(self, document):
+    def __init__(self, document: dict[str, Any]) -> None:
         self.points = validate_points(document['points'])
         self.title = str(document.get('title', 'Imported waypoints'))[:120]
         self.cycle = str(document.get('cycle', 'Unspecified / unverified'))[:80]
         self.source = str(document.get('source', 'Local file'))[:256]
         self.historical = document.get('historical') is True
-        grouped = defaultdict(list)
+        grouped: defaultdict[tuple[int, int], list[Waypoint]] = defaultdict(list)
         floor = math.floor
         for point in self.points:
             grouped[(floor(point.latitude / 5), floor(((point.longitude + 180) % 360 - 180) / 5))].append(point)
         self.bins = {key: tuple(items) for key, items in grouped.items()}
 
-    def visible(self, west, south, east, north):
+    def visible(self, west: float, south: float, east: float, north: float) -> Iterator[Waypoint]:
         """Bounds may be unwrapped across the dateline; each waypoint is returned once."""
         longitudes = {((x + 36) % 72) - 36 for x in range(math.floor(west / 5), math.floor(east / 5) + 1)}
         for y in range(max(-18, math.floor(south / 5)), min(18, math.floor(north / 5)) + 1):
@@ -121,15 +123,15 @@ class WaypointCatalog:
                         yield point
 
     @property
-    def caption(self):
+    def caption(self) -> str:
         prefix = 'Historical reference' if self.historical else 'Imported reference'
         return f'{prefix} · {self.cycle}'
 
-    def nearby(self, latitude, longitude, radius_nm):
+    def nearby(self, latitude: float, longitude: float, radius_nm: float) -> Iterator[Waypoint]:
         lat_radius = radius_nm / 60
         lat_reach = lat_radius + 0.25
         if abs(latitude) + lat_radius >= 90:
-            lon_reach = 180
+            lon_reach = 180.0
         else:
             farthest_latitude = math.copysign(abs(latitude) + lat_radius, latitude)
             lon_reach = min(180, radius_nm / (60 * math.cos(math.radians(farthest_latitude))) + 0.25)
@@ -137,10 +139,11 @@ class WaypointCatalog:
         yield from self.visible(longitude - lon_reach, south, longitude + lon_reach, north)
 
 
-def directional_waypoint(catalog, latitude, longitude, track_degrees, *,
-                         max_distance_nm=100, approach_switch_nm=6, minimum_ahead_nm=1.5):
+def directional_waypoint(catalog: WaypointCatalog, latitude: float, longitude: float, track_degrees: float | None, *,
+                         max_distance_nm: float = 100, approach_switch_nm: float = 6,
+                         minimum_ahead_nm: float = 1.5) -> Waypoint | None:
     """Return a forward corridor fix; this is a direction hint, never a filed route."""
-    if (not all(isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+    if (track_degrees is None or not all(isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
                 for v in (latitude, longitude, track_degrees)) or
             not -90 <= latitude <= 90 or not -180 <= longitude <= 180 or
             not 0 <= track_degrees < 360):
@@ -190,10 +193,10 @@ def _bundled_catalog() -> WaypointCatalog:
 
 
 class WaypointStore:
-    def __init__(self, directory):
+    def __init__(self, directory: str | Path) -> None:
         self.path = Path(directory) / 'waypoints.json'
-        self.document = {'selected': 'bundled'}
-        self._imported_catalog = None
+        self.document: dict[str, Any] = {'selected': 'bundled'}
+        self._imported_catalog: WaypointCatalog | None = None
         self.error = ''
         try:
             if self.path.exists():
@@ -210,14 +213,14 @@ class WaypointStore:
         except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
             self.error = 'Saved waypoint data could not be read; using the historical reference. ' + str(error)
 
-    def catalog(self):
+    def catalog(self) -> WaypointCatalog:
         if self.document['selected'] == 'imported':
             if self._imported_catalog is None:
                 self._imported_catalog = WaypointCatalog(self.document['imported'])
             return self._imported_catalog
         return _bundled_catalog()
 
-    def save(self, document):
+    def save(self, document: dict[str, Any]) -> None:
         raw = json.dumps(document, ensure_ascii=True)
         if len(raw.encode('utf-8')) > MAX_BYTES:
             raise ValueError('Imported waypoint data exceeds the storage limit.')
@@ -229,7 +232,7 @@ class WaypointStore:
             self._imported_catalog = None
         self.document, self.error = document, ''
 
-    def import_file(self, path, cycle=''):
+    def import_file(self, path: str | Path, cycle: str = '') -> WaypointCatalog:
         points = import_points(path)
         document = {'title': 'Imported waypoints', 'cycle': cycle.strip()[:80] or 'Unspecified / unverified',
                     'source': Path(path).name[:256], 'historical': False,
@@ -237,11 +240,11 @@ class WaypointStore:
         self.save({'selected': 'imported', 'imported': document})
         return self.catalog()
 
-    def use_bundled(self):
+    def use_bundled(self) -> WaypointCatalog:
         self.save({**self.document, 'selected': 'bundled'})
         return self.catalog()
 
-    def use_imported(self):
+    def use_imported(self) -> WaypointCatalog:
         if 'imported' not in self.document:
             raise ValueError('Import a waypoint file first.')
         self.save({**self.document, 'selected': 'imported'})

@@ -121,6 +121,12 @@ body:has(#page-overview:not([hidden])) #acars-widget > .panel-heading .workspace
 .map-wrap .leaflet-control-attribution a:focus-visible { outline: 2px solid var(--sun); outline-offset: -1px; }
 .map-wrap .airspace-view { left: 68px; }
 .map-wrap { container-type: inline-size; }
+@container (max-width: 410px) {
+  .map-wrap .leaflet-bottom.leaflet-left { bottom: 40px; }
+  .map-wrap .leaflet-bottom.leaflet-right { max-width: 100%; }
+  .map-wrap .leaflet-container .leaflet-control-attribution { max-width: 100%; }
+  .map-wrap .leaflet-control-attribution a { white-space: nowrap; }
+}
 .map-wrap .airspace-view { max-width: calc(100% - 76px); }
 .map-wrap .airspace-view button { min-width: 0; white-space: normal; line-height: 1.15; }
 @container (max-width: 415px) {

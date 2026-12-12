@@ -1,7 +1,11 @@
 """Local, bounded ACARS message feed shared by the desktop and web views."""
 from __future__ import annotations
 
+import math
 import re
+from typing import Any, TypeGuard
+
+Record = dict[str, Any]
 
 FEED_PROTOCOLS = frozenset({
     "acars", "vdl2", "hfdl", "jaero", "inmarsat_acars", "aero", "aero_l",
@@ -23,7 +27,7 @@ _PROTOCOL_NAMES = {
 }
 
 
-def _message_summary(row: dict, label: object) -> str:
+def _message_summary(row: Record, label: object) -> str:
     raw_text = row.get("_raw_text")
     if isinstance(label, str) and isinstance(raw_text, str):
         if label == "Q2":
@@ -37,8 +41,9 @@ def _message_summary(row: dict, label: object) -> str:
                         f"destination {match[3]}.")
     if label == "Q0" and not raw_text:
         return "ACARS link test."
-    if not raw_text and isinstance(row.get("text"), str) and row["text"]:
-        return row["text"]
+    fallback = row.get("text")
+    if not raw_text and isinstance(fallback, str) and fallback:
+        return fallback
     return "ACARS message." if not raw_text else ""
 
 
@@ -46,7 +51,7 @@ def _valid_hhmm(value: str) -> bool:
     return int(value[:2]) < 24 and int(value[2:]) < 60
 
 
-def _native_acars_body(protocol: str, decoder: dict) -> dict | None:
+def _native_acars_body(protocol: str, decoder: Record) -> Record | None:
     if protocol == "vdl2":
         carrier = decoder.get("vdl2")
         avlc = carrier.get("avlc") if isinstance(carrier, dict) else None
@@ -64,7 +69,7 @@ def _native_acars_body(protocol: str, decoder: dict) -> dict | None:
     return body if isinstance(body, dict) else None
 
 
-def _decoder_fields(row: dict, decoder: dict) -> dict:
+def _decoder_fields(row: Record, decoder: Record) -> Record:
     payload = row.get("decoder_payload")
     if isinstance(payload, dict):
         return payload
@@ -73,7 +78,7 @@ def _decoder_fields(row: dict, decoder: dict) -> dict:
     return decoder
 
 
-def _is_acars_message(protocol: str, row: dict, decoder: dict, payload: dict) -> bool:
+def _is_acars_message(protocol: str, row: Record, decoder: Record, payload: Record) -> bool:
     if protocol == "acars":
         return True
     if payload.get("type") == "acars" or payload.get("xng_body_type") == "acars":
@@ -85,7 +90,7 @@ def _is_acars_message(protocol: str, row: dict, decoder: dict, payload: dict) ->
     return bool(payload.get("label") and (payload.get("text") or payload.get("message")))
 
 
-def _is_link_test(row: dict, payload: dict) -> bool:
+def _is_link_test(row: Record, payload: Record) -> bool:
     for key in ("link_test", "is_link_test"):
         if payload.get(key) is True:
             return True
@@ -97,7 +102,7 @@ def _is_link_test(row: dict, payload: dict) -> bool:
     return isinstance(message_type, str) and message_type.strip().casefold() in _LINK_TEST_KINDS
 
 
-def _raw_message_text(row: dict, protocol: str, payload: dict, decoder: dict) -> str:
+def _raw_message_text(row: Record, protocol: str, payload: Record, decoder: Record) -> str:
     source_text = row.get("raw_message_text")
     if isinstance(source_text, str):
         return source_text
@@ -112,12 +117,19 @@ def _raw_message_text(row: dict, protocol: str, payload: dict, decoder: dict) ->
             if isinstance(value, str):
                 return value
     details = payload.get("details")
-    if isinstance(details, dict) and isinstance(details.get("text"), str):
-        return details["text"]
-    return ""
+    text = details.get("text") if isinstance(details, dict) else None
+    return text if isinstance(text, str) else ""
 
 
-def build_acars_feed(snapshot: dict, *, limit: int = FEED_LIMIT) -> dict:
+def _supported(row: object) -> TypeGuard[Record]:
+    return isinstance(row, dict) and isinstance(row.get("protocol"), str) and row["protocol"] in FEED_PROTOCOLS
+
+
+def _valid_time(value: object) -> TypeGuard[int | float]:
+    return type(value) is int or isinstance(value, float) and math.isfinite(value)
+
+
+def build_acars_feed(snapshot: Record, *, limit: int = FEED_LIMIT) -> Record:
     """Select recent ACARS-carrier records and expose display-safe source status."""
     rows = snapshot.get("messages", []) if isinstance(snapshot, dict) else []
     profiles = snapshot.get("profiles", []) if isinstance(snapshot, dict) else []
@@ -128,7 +140,7 @@ def build_acars_feed(snapshot: dict, *, limit: int = FEED_LIMIT) -> dict:
     sources = []
     source_names = {}
     for profile in profiles:
-        if not isinstance(profile, dict) or profile.get("protocol") not in FEED_PROTOCOLS:
+        if not _supported(profile):
             continue
         source_id = profile.get("id")
         if not isinstance(source_id, str):
@@ -143,14 +155,14 @@ def build_acars_feed(snapshot: dict, *, limit: int = FEED_LIMIT) -> dict:
 
     messages = []
     for row in rows:
-        if not isinstance(row, dict) or row.get("protocol") not in FEED_PROTOCOLS:
+        if not _supported(row):
             continue
         source_id = row.get("profile_id")
         if not isinstance(source_id, str):
             continue
         event_id = row.get("id")
         timestamp = row.get("received_at")
-        if not isinstance(event_id, str) or not isinstance(timestamp, (int, float)) or isinstance(timestamp, bool):
+        if not isinstance(event_id, str) or not _valid_time(timestamp):
             continue
         decoder = row.get("decoder_data")
         decoder = decoder if isinstance(decoder, dict) else {}
@@ -161,7 +173,7 @@ def build_acars_feed(snapshot: dict, *, limit: int = FEED_LIMIT) -> dict:
         label = row.get("message_type") or payload.get("label")
         summary = _message_summary({**row, "_raw_text": raw_text}, label)
         decoder_timestamp = row.get("timestamp")
-        if not isinstance(decoder_timestamp, (int, float)) or isinstance(decoder_timestamp, bool):
+        if not _valid_time(decoder_timestamp):
             decoder_timestamp = None
         messages.append({
             "id": f"{source_id}:{event_id}",

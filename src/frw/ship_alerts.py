@@ -140,11 +140,10 @@ class ShipAlerts:
             self._active.pop(key, None)
             return
         if not repeat:
-            previous = self._active.pop(key, None)
-            self._active[key] = now
-            if len(self._active) > 20000:
-                self._active.popitem(last=False)
+            previous = self._active.get(key)
             if previous is not None and 0 <= now - previous < 600:
+                self._active[key] = now
+                self._active.move_to_end(key)
                 return
         if key in self._last and 0 <= now - self._last[key] < self._settings['cooldown']:
             return
@@ -153,6 +152,11 @@ class ShipAlerts:
         if len(self._recent) >= 20:
             self._suppressed += 1
             return
+        if not repeat:
+            self._active[key] = now
+            self._active.move_to_end(key)
+            if len(self._active) > 20000:
+                self._active.popitem(last=False)
         self._recent.append(now)
         self._last[key] = now
         self._last.move_to_end(key)

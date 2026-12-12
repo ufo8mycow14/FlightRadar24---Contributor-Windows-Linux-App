@@ -7,14 +7,17 @@ import json
 import platform
 import re
 from pathlib import Path
+from typing import Any
 from . import AUTHOR, PROJECT_URL, SOURCE_LICENSE, __version__
 from .config import DEFAULT
 
 
-_HELP_CACHE = None
+Topic = dict[str, Any]
+HelpIndex = tuple[tuple[Topic, ...], tuple[tuple[Topic, str, str], ...], dict[str, Topic]]
+_HELP_CACHE: tuple[tuple[int, int], HelpIndex] | None = None
 
 
-def _load_help():
+def _load_help() -> HelpIndex:
     global _HELP_CACHE
     path = Path(__file__).with_name('data') / 'help.json'
     stat = path.stat()
@@ -32,12 +35,12 @@ def _load_help():
     return bundle
 
 
-def topics():
+def topics() -> list[Topic]:
     parsed, _, _ = _load_help()
     return copy.deepcopy(list(parsed))
 
 
-def search_topics(query='', category='All topics'):
+def search_topics(query: str = '', category: str = 'All topics') -> list[Topic]:
     words = re.findall(r'\w+', query.casefold())
     _, indexed, _ = _load_help()
     results = []
@@ -50,9 +53,9 @@ def search_topics(query='', category='All topics'):
     return [topic for score, topic in sorted(results, key=lambda pair: -pair[0])]
 
 
-def article_html(topic):
+def article_html(topic: Topic) -> str:
     esc = html.escape
-    parts = [f'<p style="color:#79dbc8">{esc(topic["category"].upper())} · FLIGHTRADAR24 {__version__}</p>',
+    parts = [f'<p style="color:#79dbc8">{esc(topic["category"].upper())} · OmniRadar {__version__}</p>',
              f'<h1>{esc(topic["title"])}</h1>', f'<p>{esc(topic["summary"])}</p>']
     for section in topic['sections']:
         parts.append(f'<h2>{esc(section["heading"])}</h2>')
@@ -72,7 +75,7 @@ def article_html(topic):
     return ''.join(parts)
 
 
-def guide_markdown(selected=None):
+def guide_markdown(selected: list[Topic] | None = None) -> str:
     chosen = selected or topics()
     lines = ['# OmniRadar user guide', '', f'Version {__version__} · {AUTHOR}', '',
              'All example aircraft, coordinates and delivery addresses are dummy data. Practice never changes your live profile.', '']
@@ -95,7 +98,7 @@ def guide_markdown(selected=None):
     return '\n'.join(lines)
 
 
-def support_summary():
+def support_summary() -> str:
     # Deliberate allowlist: no usernames, paths, hostnames, aircraft, location,
     # settings, credentials, logs or automatic submission.
     return (f'OmniRadar {__version__}\nAuthor: {AUTHOR}\nSource licence: {SOURCE_LICENSE}\n'
@@ -105,13 +108,13 @@ def support_summary():
             'Remove personal data and secrets before posting. Diagnostics are optional and should be reviewed.\n')
 
 
-def example_receiver():
+def example_receiver() -> dict[str, Any]:
     # Arbitrary point in the Atlantic, deliberately unrelated to any user's antenna.
     return {**copy.deepcopy(DEFAULT), 'latitude': 0.0, 'longitude': -30.0,
             'altitude_ft': 100.0, 'feed_enabled': False, 'autostart_receiver': False}
 
 
-def example_aircraft():
+def example_aircraft() -> list[dict[str, Any]]:
     base = dict(altitude=6500, groundspeed=145, track=75, vertical_rate=320,
                 squawk='1200', latitude=.1, longitude=-30.1, seen=0, seen_pos=0,
                 position_valid=True, on_ground=False, data_source='ADS-B', wake_vortex='Light',

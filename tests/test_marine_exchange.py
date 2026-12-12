@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+from http.client import IncompleteRead
 import json
 import os
 from pathlib import Path
@@ -6,10 +7,11 @@ import tempfile
 import threading
 import unittest
 from unittest.mock import MagicMock, patch
+from urllib.error import HTTPError
 
 from frw.config import ConfigError, Settings, protect
 from frw.control import Controller
-from frw.marine_exchange import MarineExchange, _position, fetch_aishub
+from frw.marine_exchange import MarineExchange, _position, _send, fetch_aishub
 from frw.runtime import Receiver
 from frw.ship_panel import describe_tracks
 from test_ais_reports import _class_a
@@ -80,6 +82,85 @@ class ExchangeTests(unittest.TestCase):
         self.assertFalse(exchange.settings()['destinations'])
         with self.assertRaises(ConfigError):
             exchange.configure({'interval_seconds': 59}, set())
+
+    def test_damaged_cooldown_does_not_break_settings_or_restore_partner_state(self):
+        exchange = MarineExchange(self.directory, clock=lambda: self.now)
+        for field, value in (('retry', 'nan'), ('retry', 'inf'), ('retry', -1), ('retry', True),
+                             ('last_positions', 'nan'), ('last_positions', -1), ('last_positions', False)):
+            with self.subTest(field=field, value=value):
+                data = dict(settings={**exchange._settings, 'api_key': 'private',
+                                      'destinations': {'AISHub': self.target}}, retry=self.now + 60)
+                data[field] = value
+                raw = json.dumps(data).encode()
+                stored = protect(raw) if os.name == 'nt' else raw
+                exchange._path.write_bytes(stored)
+                restored = MarineExchange(self.directory, clock=lambda: self.now)
+                settings = restored.settings()
+                self.assertTrue(settings['blocked'])
+                self.assertFalse(settings['has_key'])
+                self.assertFalse(settings['destinations'])
+                self.assertEqual(settings['retry_seconds'], 0)
+                self.assertNotIn('private', json.dumps(settings))
+                restored.start()
+                self.assertIsNone(restored._worker)
+                restored.request(automatic=True)
+                with self.assertRaises(ConfigError):
+                    restored.configure({}, set())
+                self.assertEqual(exchange._path.read_bytes(), stored)
+
+    def test_interrupted_body_resets_status_and_persists_backoff(self):
+        service = MarineExchange(self.directory, clock=lambda: self.now)
+        service.configure({'api_key': 'private', 'mmsi': '987654321'}, set())
+        with patch('frw.marine_exchange.build_opener') as opener, patch('threading.excepthook') as escaped:
+            response = opener.return_value.open.return_value.__enter__.return_value
+            response.read.side_effect = IncompleteRead(b'private')
+            for station in (None, '42'):
+                service.request(station_id=station)
+                service._reader.join(2)
+                escaped.assert_not_called()
+                settings = service.settings()
+                self.assertFalse(settings['request_pending'])
+                self.assertNotIn('private', json.dumps(settings))
+                self.assertNotIn('…', settings['message'])
+                self.assertEqual(settings['retry_seconds'], 300)
+                service = MarineExchange(self.directory, clock=lambda: self.now)
+                self.assertEqual(service.settings()['retry_seconds'], 300)
+                self.now += 300
+
+    def test_http_backoff_never_shortens_the_local_reservation_or_echoes_keys(self):
+        service = MarineExchange(self.directory, clock=lambda: self.now)
+        service.configure({'api_key': 'private', 'mmsi': '987654321'}, set())
+        with patch('frw.marine_exchange.build_opener') as opener:
+            for code, header, wait in ((429, '2', 60), (429, '120', 120), (503, 'unknown', 300),
+                                       (429, '9999999', 86400), (403, '1', 86400), (401, None, 86400)):
+                with self.subTest(code=code, header=header):
+                    headers = {'Retry-After': header} if header else {}
+                    error = HTTPError('https://example.invalid/?key=private', code, 'private', headers, None)
+                    opener.return_value.open.side_effect = error
+                    service.request()
+                    service._reader.join(2)
+                    self.assertTrue(error.closed)
+                    self.assertNotIn('private', json.dumps(service.settings()))
+                    self.assertEqual(service.settings()['retry_seconds'], wait)
+                    self.now += wait
+
+    def test_assigned_udp_output_checks_all_addresses_before_sending_complete_sentences(self):
+        import socket
+        address = (socket.AF_INET, socket.SOCK_DGRAM, 17, '', ('8.8.8.8', 10110))
+        local = (*address[:4], ('127.0.0.1', 10110))
+        with patch('frw.marine_exchange.socket.getaddrinfo') as resolve, patch('frw.marine_exchange.socket.socket') as factory:
+            for addresses in ([], [address, local], [local, address]):
+                resolve.return_value = addresses
+                with self.assertRaises((ConfigError, OSError)):
+                    _send('assigned.example.org', 10110, (_class_a(),))
+                factory.assert_not_called()
+            resolve.return_value = [address]
+            sentences = (_class_a(), _class_a(123456789))
+            _send('assigned.example.org', 10110, sentences)
+            transport = factory.return_value.__enter__.return_value
+            self.assertEqual([item.args for item in transport.sendto.call_args_list],
+                             [((line + '\r\n').encode('ascii'), address[4]) for line in sentences])
+            factory.return_value.__exit__.assert_called_once()
 
     def test_cooldown_credentials_source_precedence_and_expiry(self):
         calls = []

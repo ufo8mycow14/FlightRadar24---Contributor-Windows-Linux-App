@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QKeyEvent
 from PySide6.QtWidgets import QDockWidget, QMainWindow, QWidget
 
 
@@ -10,17 +11,14 @@ class WorkspaceDock(QDockWidget):
     fullscreenChanged = Signal(bool)
     dockRequested = Signal()
 
-    def __init__(self, title: str, parent: QMainWindow):
-        super().__init__(title, parent)
-
-    def toggle_fullscreen(self):
+    def toggle_fullscreen(self) -> None:
         if self.isFullScreen():
             self.showNormal()
         elif self.isFloating():
             self.showFullScreen()
         self.fullscreenChanged.emit(self.isFullScreen())
 
-    def keyPressEvent(self, event):
+    def keyPressEvent(self, event: QKeyEvent) -> None:
         if event.key() == Qt.Key.Key_Escape and self.isFullScreen():
             self.showNormal()
             self.fullscreenChanged.emit(False)

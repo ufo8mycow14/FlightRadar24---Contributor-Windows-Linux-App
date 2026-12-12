@@ -125,6 +125,22 @@ class ShipAlertTests(unittest.TestCase):
         self.assertEqual(result['suppressed'], 3)
         self.assertTrue(all(event['quiet'] for event in result['events']))
 
+    def test_suppressed_beacon_retries_on_new_report_after_capacity_recovers(self):
+        self.configure(enabled=True, cooldown=30, weather=True)
+        with patch('time.time', return_value=1000) as clock:
+            for index in range(20):
+                self.alerts.observe(dict(received_at=1000, data_source='AIS', mmsi=str(123456789+index),
+                                         category='Weather', message_type=8, title='Observation'))
+            self.send(_class_a(970123456))
+            self.assertEqual(self.alerts.snapshot()['suppressed'], 1)
+            clock.return_value += 61
+            self.assertEqual(len(self.alerts.snapshot()['events']), 20)
+            self.send(_class_a(970123456))
+            self.send(_class_a(970123456))
+            events = self.alerts.snapshot()['events']
+            self.assertEqual(len(events), 21)
+            self.assertEqual(events[-1]['rule'], 'Beacon')
+
     def test_selected_details_are_local_and_labeled(self):
         self.send(_class_a())
         self.send(_type5())

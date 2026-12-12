@@ -1,3 +1,4 @@
+import json
 import unittest
 from pathlib import Path
 import sys
@@ -17,6 +18,16 @@ class AcarsFeedTests(unittest.TestCase):
         normalized = normalize_decoder_message(protocol, payload, source_id=source_id)
         profile = {"id": source_id, "protocol": protocol, "station_id": ""}
         return RadioSources._normalized_event(profile, normalized, timestamp)
+
+    def test_malformed_sources_and_nonfinite_times_do_not_hide_valid_messages(self):
+        valid = dict(id='01', profile_id='test', protocol='acars', received_at=10, text='Valid', timestamp=float('inf'))
+        feed = build_acars_feed(dict(profiles=[dict(protocol=[])], messages=[
+            dict(valid, protocol={}), dict(valid, received_at=float('nan')), dict(valid, received_at=True), valid]))
+        self.assertEqual(feed['total'], 1)
+        self.assertFalse(feed['sources'])
+        self.assertEqual(feed['messages'][0]['summary'], 'Valid')
+        self.assertIsNone(feed['messages'][0]['timestamp'])
+        json.dumps(feed, allow_nan=False)
 
     def test_selects_recent_acars_carriers_and_keeps_exact_text(self):
         snapshot = {

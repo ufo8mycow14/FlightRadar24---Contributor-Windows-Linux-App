@@ -1,6 +1,6 @@
 # OmniRadar user guide
 
-Version 2.3.0 · Kieran O'Rourke
+Version 2.3.1 · Kieran O'Rourke
 
 All example aircraft, coordinates and delivery addresses are dummy data. Practice never changes your live profile.
 
@@ -271,7 +271,8 @@ Pause a list to keep reading while the map updates. Unpause to locate a current 
 
 1. Select a local vessel and choose Watch ship, or open Settings → Ship alerts. Enter up to 100 nine-digit MMSIs separated by commas. You can also watch a radius around your saved receiver, a speed threshold, beacon identities, safety messages, waterway notices or marine weather.
 2. Choose desktop notifications or a chime if wanted. Set a cooldown per vessel and condition, enable ship alerts and save. Test locally does not send a message. The native app handles desktop and sound requests. Quiet hours silence those channels.
-3. The receiver and local AIS source must be running to receive new reports. Imported positions, playback and own-vessel messages do not trigger alerts. Acknowledge displayed alerts to mark them read. Up to 50 events stay in this session. Aircraft alerts remain separate.
+3. The station limits ship alerts to 20 events per minute. A suppressed alert is not queued. A fresh matching report can raise it when the limit and cooldown allow. Do not rely on this monitor for emergency notification.
+4. The receiver and local AIS source must be running to receive new reports. Imported positions, playback and own-vessel messages do not trigger alerts. Acknowledge displayed alerts to mark them read. Up to 50 events stay in this session. Aircraft alerts remain separate.
 
 ### Use a partner connection
 

@@ -26,7 +26,10 @@ class HelpContentTests(unittest.TestCase):
         self.assertGreaterEqual(len(ids),25)
         for topic in data:
             self.assertTrue(set(topic['related']) <= ids)
-            self.assertIn('<h1>',article_html(topic))
+            rendered = article_html(topic)
+            self.assertIn('<h1>', rendered)
+            self.assertIn(f'OmniRadar {__version__}', rendered)
+            self.assertNotIn(f'FLIGHTRADAR24 {__version__}', rendered)
         self.assertEqual((ROOT/'docs/USER-GUIDE.md').read_text(encoding='utf-8'),guide_markdown())
 
     def test_html_escapes_content_and_summary_is_allowlisted(self):

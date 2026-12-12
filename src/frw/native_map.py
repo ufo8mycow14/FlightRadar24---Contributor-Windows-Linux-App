@@ -2,12 +2,16 @@
 from __future__ import annotations
 
 from collections import OrderedDict
+from collections.abc import Sequence
 import html
 import math
+from pathlib import Path
 import time
+from typing import Any, TypeGuard
 
-from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, QUrl, Signal, QTimer
-from PySide6.QtGui import QColor, QFont, QIcon, QImage, QPainter, QPainterPath, QPen, QPixmap, QPolygonF
+from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, Qt, QUrl, Signal, QTimer
+from PySide6.QtGui import (QColor, QFont, QHelpEvent, QIcon, QImage, QKeyEvent, QMouseEvent, QPainter,
+                           QPainterPath, QPaintEvent, QPen, QPixmap, QPolygonF, QResizeEvent, QWheelEvent)
 from PySide6.QtNetwork import QNetworkAccessManager, QNetworkDiskCache, QNetworkReply, QNetworkRequest
 from PySide6.QtWidgets import QButtonGroup, QComboBox, QHBoxLayout, QLabel, QPushButton, QToolTip, QVBoxLayout, QWidget
 
@@ -17,10 +21,13 @@ from .spatial import Bounds, CollisionIndex
 from .aircraft_symbols import FIREFIGHTING_ROLES, aircraft_symbol, firefighting_role, symbol_radius
 from .native_symbols import draw_aircraft_symbol
 from .native_sea_radar import draw_ais_symbol, draw_scope
-from .waypoints import directional_waypoint
+from .waypoints import Waypoint, WaypointCatalog, directional_waypoint
 from .display import (DISPLAY_DEFAULT, aircraft_hover_html, destination_point, is_emergency,
                       map_label_lines, north_offset_deg, radar_label_lines)
 
+TileKey = tuple[int, int, int]
+Coordinates = tuple[float, float]
+MapRow = dict[str, Any]
 TILE_SIZE = 256
 MAX_LATITUDE = 85.05112878
 RADAR_PALETTE = [QColor(8 + shade // 4, 16 + shade // 3, 30 + shade * 2 // 5).rgb()
@@ -32,27 +39,32 @@ SEA_DESCRIPTION = ('North up · approximate nautical-mile rings from map centre.
                    'short lines show reported course. AIS only, not radar echoes or navigation guidance.')
 
 
-def _number(value):
+def _number(value: object) -> TypeGuard[float]:
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
 
-def _position(latitude, longitude):
+def _position(latitude: object, longitude: object) -> bool:
     return (_number(latitude) and _number(longitude) and -90 <= latitude <= 90
             and -180 <= longitude <= 180)
 
 
-def _project(latitude, longitude):
+def _project(latitude: float, longitude: float) -> Coordinates:
     """Return normalized Web Mercator coordinates, allowing unwrapped longitude."""
     latitude = max(-MAX_LATITUDE, min(MAX_LATITUDE, latitude))
     rad = math.radians(latitude)
     return (longitude + 180) / 360, (1 - math.asinh(math.tan(rad)) / math.pi) / 2
 
 
-def _nearby(value, reference):
+def _nearby(value: float, reference: float) -> float:
     return value + round(reference - value)
 
 
-def _map_button_icon(kind):
+def _obstacle(widget: QWidget, margin: int) -> Bounds:
+    area = widget.geometry().adjusted(-margin, -margin, margin, margin)
+    return area.left(), area.top(), area.right(), area.bottom()
+
+
+def _map_button_icon(kind: str) -> QIcon:
     pixmap = QPixmap(20, 20)
     pixmap.fill(Qt.GlobalColor.transparent)
     painter = QPainter(pixmap)
@@ -77,14 +89,15 @@ def _map_button_icon(kind):
     return QIcon(pixmap)
 
 
-def _plane(painter, point, heading, selected=False, emergency=False, flash_on=False,
-           conflict='', symbol='unknown', flow='', firefighting_role=None):
+def _plane(painter: QPainter, point: QPointF, heading: object, selected: bool = False,
+           emergency: bool = False, flash_on: bool = False, conflict: str = '', symbol: str = 'unknown',
+           flow: str = '', firefighting_role: str | None = None) -> None:
     draw_aircraft_symbol(painter, point, float(heading) if _number(heading) else 0,
                          symbol, selected, emergency, flash_on, conflict, flow=flow,
                          firefighting_role=firefighting_role)
 
 
-def _distance_bearing(origin, destination):
+def _distance_bearing(origin: Coordinates, destination: Coordinates) -> tuple[float, float]:
     a, b = map(math.radians, (origin[0], destination[0]))
     dlat = b - a
     dlon = math.radians(destination[1] - origin[1])
@@ -99,7 +112,7 @@ class _MapCanvas(QWidget):
     aircraftSelected = Signal(str)
     vesselSelected = Signal(str)
 
-    def __init__(self, parent=None, cache_dir=None):
+    def __init__(self, parent: QWidget | None = None, cache_dir: str | Path | None = None) -> None:
         super().__init__(parent)
         self.setMinimumSize(300, 260)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
@@ -107,33 +120,33 @@ class _MapCanvas(QWidget):
         self.setMouseTracking(True)
         self.zoom = 2
         self.center = QPointF(.5, .5)
-        self.rows = []
-        self.flarm_tracks = []
+        self.rows: list[MapRow] = []
+        self.flarm_tracks: list[MapRow] = []
         self.traffic_mode = 'air'
-        self.ships = []
+        self.ships: list[MapRow] = []
         self.selected_ship = ''
-        self._ship_markers = []
-        self.conflicts = {}
-        self._ring_cache_key = None
+        self._ship_markers: list[tuple[str, QPointF]] = []
+        self.conflicts: dict[str, dict[str, Any]] = {}
+        self._ring_cache_key: tuple[Coordinates, bool] | None = None
         self._ring_cache: tuple[tuple[int, float, tuple[tuple[float, float], ...]], ...] = ()
         self._hover_icao = ''
         self._guide_hover_icao = ''
-        self._hover_point = None
-        self._hover_waypoint = None
-        self.waypoint_catalog = None
-        self._waypoint_markers = []
+        self._hover_point: QPointF | None = None
+        self._hover_waypoint: Waypoint | None = None
+        self.waypoint_catalog: WaypointCatalog | None = None
+        self._waypoint_markers: list[tuple[Waypoint, QPointF, QRectF]] = []
         self._waypoint_count = 0
-        self.airports = []
-        self.airport_path_layers = {}
+        self.airports: list[MapRow] = []
+        self.airport_path_layers: dict[str, MapRow] = {}
         self.station: tuple[float, float] | None = None
         self.selected = ''
         self.banner_left = 10
         self.banner_top = 52
-        self.radar_obstacles = []
+        self.radar_obstacles: list[Bounds] = []
         self.bottom_reserved = 0
         self.display = dict(DISPLAY_DEFAULT)
         self.view_mode = 'atc'
-        self._radar_tiles = OrderedDict()
+        self._radar_tiles: OrderedDict[tuple[int, bool], QPixmap] = OrderedDict()
         self._flash_on = False
         self._flash_timer = QTimer(self)
         self._flash_timer.setInterval(600)
@@ -142,14 +155,14 @@ class _MapCanvas(QWidget):
         self._guide_expiry_timer = QTimer(self)
         self._guide_expiry_timer.setSingleShot(True)
         self._guide_expiry_timer.timeout.connect(self.update)
-        self._tiles = OrderedDict()
-        self._failed = {}
-        self._inflight = {}
-        self._needed = []
-        self._markers = []
-        self._marker_radii = {}
-        self._press = None
-        self._last_drag = None
+        self._tiles: OrderedDict[TileKey, QPixmap] = OrderedDict()
+        self._failed: dict[TileKey, float] = {}
+        self._inflight: dict[TileKey, QNetworkReply] = {}
+        self._needed: list[TileKey] = []
+        self._markers: list[tuple[str, QPointF, QRectF]] = []
+        self._marker_radii: dict[str, float] = {}
+        self._press: QPointF | None = None
+        self._last_drag: QPointF | None = None
         self._dragged = False
         self._network = QNetworkAccessManager(self)
         if cache_dir is not None:
@@ -160,8 +173,8 @@ class _MapCanvas(QWidget):
         self._tile_problem = False
 
     @property
-    def world_size(self):
-        return TILE_SIZE * 2 ** self.zoom
+    def world_size(self) -> int:
+        return TILE_SIZE << self.zoom
 
     @property
     def ground_scale(self) -> float:
@@ -182,7 +195,7 @@ class _MapCanvas(QWidget):
     def _centre_latitude(self) -> float:
         return math.degrees(math.atan(math.sinh(math.pi * (1 - 2 * self.center.y()))))
 
-    def _elevated(self, painter, point, row):
+    def _elevated(self, painter: QPainter, point: QPointF, row: MapRow) -> QPointF:
         altitude = row.get('altitude')
         if self.radar_view or row.get('on_ground') or not _number(altitude) or altitude <= 0:
             return point
@@ -198,20 +211,20 @@ class _MapCanvas(QWidget):
         painter.restore()
         return target
 
-    def _screen(self, latitude, longitude):
+    def _screen(self, latitude: float, longitude: float) -> QPointF:
         x, y = _project(latitude, longitude)
         x = _nearby(x, self.center.x())
         return QPointF(self.width() / 2 + (x - self.center.x()) * self.world_size,
                        self.height() / 2 + (y - self.center.y()) * self.world_size * self.ground_scale)
 
-    def set_center(self, latitude, longitude, zoom=None):
+    def set_center(self, latitude: float, longitude: float, zoom: int | None = None) -> None:
         if zoom is not None:
             self.zoom = max(0, min(18, int(zoom)))
         x, y = _project(latitude, longitude)
         self.center = QPointF(x % 1, max(0, min(1, y)))
         self.update()
 
-    def zoom_at(self, delta, point=None):
+    def zoom_at(self, delta: int, point: QPointF | None = None) -> None:
         self._hide_hover()
         zoom = max(0, min(18, self.zoom + delta))
         if zoom == self.zoom:
@@ -225,15 +238,15 @@ class _MapCanvas(QWidget):
         self.center = QPointF(center.x() % 1, max(0, min(1, center.y())))
         self.update()
 
-    def _tile_key(self, z, x, y):
+    def _tile_key(self, z: int, x: int, y: int) -> TileKey:
         return (z, x, y)
 
     @staticmethod
-    def _tile_url(key):
+    def _tile_url(key: TileKey) -> tuple[str, bytes]:
         z, x, y = key
         return f'https://tile.openstreetmap.org/{z}/{x}/{y}.png', b'image/png'
 
-    def _pump_tiles(self):
+    def _pump_tiles(self) -> None:
         now = time.monotonic()
         for key in self._needed:
             if len(self._inflight) >= 6:
@@ -252,8 +265,7 @@ class _MapCanvas(QWidget):
             self._inflight[key] = reply
             reply.finished.connect(lambda key=key, reply=reply: self._tile_finished(key, reply))
 
-    def _tile_finished(self, key, reply):
-        from PySide6.QtGui import QPixmap
+    def _tile_finished(self, key: TileKey, reply: QNetworkReply) -> None:
         self._inflight.pop(key, None)
         pixmap = QPixmap()
         ok = reply.error() == QNetworkReply.NetworkError.NoError and pixmap.loadFromData(reply.readAll())
@@ -273,7 +285,7 @@ class _MapCanvas(QWidget):
         self.update()
         self._pump_tiles()
 
-    def _tick_flash(self):
+    def _tick_flash(self) -> None:
         flashing = self.display.get('emergency_flash', True)
         active = any((flashing and is_emergency(row)) or
                      (self.display.get('conflict_flash', True) and
@@ -286,14 +298,14 @@ class _MapCanvas(QWidget):
             self._flash_on = False
             self.update()
 
-    def _emergency_flash_on(self):
+    def _emergency_flash_on(self) -> bool:
         # Steady red when flashing is switched off in Display preferences.
         return self._flash_on if self.display.get('emergency_flash', True) else True
 
-    def _warning_style(self, row):
+    def _warning_style(self, row: MapRow) -> tuple[str, bool]:
         if is_emergency(row):
             return 'red', self._emergency_flash_on()
-        alert = self.conflicts.get(row.get('icao'), {}) if self.display.get('conflict_enabled', True) else {}
+        alert = self.conflicts.get(row.get('icao', ''), {}) if self.display.get('conflict_enabled', True) else {}
         level = alert.get('level', '')
         return level, (self._flash_on if self.display.get('conflict_flash', True) else True)
 
@@ -336,7 +348,7 @@ class _MapCanvas(QWidget):
         bl, bt, _, _ = best_tuple
         return QRectF(bl, bt, width, height), best_tuple
 
-    def _radar_tile(self, tile):
+    def _radar_tile(self, tile: QPixmap) -> QPixmap:
         key = (tile.cacheKey(), self.sea_radar)
         if key not in self._radar_tiles:
             image = tile.toImage().convertToFormat(QImage.Format.Format_Grayscale8)
@@ -349,7 +361,7 @@ class _MapCanvas(QWidget):
         return self._radar_tiles[key]
 
     @staticmethod
-    def _radar_target(painter, point, track, colour, chosen):
+    def _radar_target(painter: QPainter, point: QPointF, track: object, colour: str, chosen: bool) -> None:
         painter.save()
         painter.translate(point)
         painter.setBrush(QColor('#091320'))
@@ -366,7 +378,8 @@ class _MapCanvas(QWidget):
         painter.restore()
 
     @staticmethod
-    def _radar_label(painter, point, box, lines, colour, line_height, emphasized):
+    def _radar_label(painter: QPainter, point: QPointF, box: QRectF, lines: list[str], colour: str,
+                     line_height: float, emphasized: bool) -> None:
         painter.save()
         anchor = QPointF(max(box.left(), min(point.x(), box.right())),
                          max(box.top(), min(point.y(), box.bottom())))
@@ -385,7 +398,7 @@ class _MapCanvas(QWidget):
                              Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, line)
         painter.restore()
 
-    def paintEvent(self, event):
+    def paintEvent(self, event: QPaintEvent) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.fillRect(self.rect(), QColor('#03191c' if self.sea_radar else '#091220' if self.radar_view else '#dbe8ed'))
@@ -543,7 +556,7 @@ class _MapCanvas(QWidget):
                                                  occupied, marker_bounds)
                 occupied.append(box_tuple)
                 if self.radar_view:
-                    self._radar_label(painter, point, box, lines, radar_colour, line_height, chosen or level)
+                    self._radar_label(painter, point, box, lines, radar_colour, line_height, chosen or bool(level))
                     self._markers.append((icao_str, point, box))
                     continue
                 edge = ('#c62f3b' if level == 'red' else '#a58300' if level == 'yellow' else
@@ -656,7 +669,7 @@ class _MapCanvas(QWidget):
                 painter.drawText(label, Qt.AlignmentFlag.AlignCenter, text)
         painter.restore()
 
-    def _draw_airport_paths(self, painter):
+    def _draw_airport_paths(self, painter: QPainter) -> None:
         if not self.display.get('airport_paths', False) or not self.airport_path_layers:
             return
         world = self.world_size
@@ -665,7 +678,7 @@ class _MapCanvas(QWidget):
         painter.save()
         view_rect = QRectF(self.rect()).adjusted(-80, -80, 80, 80)
 
-        def to_poly(coords):
+        def to_poly(coords: Sequence[Coordinates]) -> list[QPointF]:
             pts: list[QPointF] = []
             if not coords:
                 return pts
@@ -721,8 +734,8 @@ class _MapCanvas(QWidget):
                 if not tracks:
                     continue
                 painter.setPen(pens[kind])
-                for coords in tracks:
-                    poly = to_poly(coords)
+                for path_points in tracks:
+                    poly = to_poly(path_points)
                     if len(poly) >= 2:
                         painter.drawPolyline(QPolygonF(poly))
 
@@ -735,7 +748,8 @@ class _MapCanvas(QWidget):
 
             for pair in data.get('runways') or ():
                 coords = pair.get('coords')
-                if not (isinstance(coords, list) and len(coords) == 4):
+                if not (isinstance(coords, list) and len(coords) == 4 and
+                        _position(coords[0], coords[1]) and _position(coords[2], coords[3])):
                     continue
                 p1 = self._screen(coords[0], coords[1])
                 p2 = self._screen(coords[2], coords[3])
@@ -795,7 +809,7 @@ class _MapCanvas(QWidget):
                     painter.drawLine(tip, right_wing)
         painter.restore()
 
-    def _draw_waypoints(self, painter):
+    def _draw_waypoints(self, painter: QPainter) -> None:
         self._waypoint_markers = []
         self._waypoint_count = 0
         catalog = self.waypoint_catalog
@@ -804,7 +818,8 @@ class _MapCanvas(QWidget):
         half_x = (self.width()/2+40)/self.world_size
         half_y = (self.height()/2+40)/(self.world_size * self.ground_scale)
         west, east = (self.center.x()-half_x)*360-180, (self.center.x()+half_x)*360-180
-        latitude = lambda y: math.degrees(math.atan(math.sinh(math.pi*(1-2*max(0,min(1,y))))))
+        def latitude(offset: float) -> float:
+            return math.degrees(math.atan(math.sinh(math.pi * (1 - 2 * max(0, min(1, offset))))))
         south, north = latitude(self.center.y()+half_y), latitude(self.center.y()-half_y)
         painter.save()
         painter.setFont(QFont('Segoe UI', 8))
@@ -848,7 +863,7 @@ class _MapCanvas(QWidget):
             self._waypoint_markers.append((waypoint,point,box))
         painter.restore()
 
-    def _hit_waypoint(self, position):
+    def _hit_waypoint(self, position: QPointF) -> Waypoint | None:
         if not self.display.get('aviation_waypoints',False):
             return None
         for waypoint, point, box in reversed(self._waypoint_markers):
@@ -857,7 +872,7 @@ class _MapCanvas(QWidget):
                 return waypoint
         return None
 
-    def _draw_waypoint_guide(self, painter):
+    def _draw_waypoint_guide(self, painter: QPainter) -> None:
         if not self.display.get('aviation_waypoints', False) or self.waypoint_catalog is None:
             self._guide_expiry_timer.stop()
             return
@@ -914,7 +929,7 @@ class _MapCanvas(QWidget):
             painter.drawText(label_box, Qt.AlignmentFlag.AlignCenter, label)
         painter.restore()
 
-    def _draw_range_rings(self, painter):
+    def _draw_range_rings(self, painter: QPainter) -> None:
         """Dotted 50-unit range rings around the antenna, replacing the old radar box."""
         metric = self.display.get('units') == 'metric'
         steps = range(50, 501, 50) if metric else range(50, 301, 50)
@@ -926,7 +941,7 @@ class _MapCanvas(QWidget):
         painter.save()
         ring_font = QFont('Segoe UI', 8)
         painter.setFont(ring_font)
-        cache_key = (self.station, metric)
+        cache_key = (station, metric)
         if self._ring_cache_key != cache_key:
             self._ring_cache_key = cache_key
             cached = []
@@ -972,7 +987,7 @@ class _MapCanvas(QWidget):
                 painter.drawText(QRectF(point.x() - 10, point.y() - 10, 20, 20), Qt.AlignmentFlag.AlignCenter, label)
         painter.restore()
 
-    def _draw_compass(self, painter):
+    def _draw_compass(self, painter: QPainter) -> None:
         """Compass rose whose N follows the chosen true/magnetic reference."""
         if not self.display.get('cardinals', True):
             return
@@ -1000,7 +1015,7 @@ class _MapCanvas(QWidget):
                          Qt.AlignmentFlag.AlignCenter, 'MAG' if self.display.get('north_reference') == 'magnetic' else 'TRUE')
         painter.restore()
 
-    def _banner(self, painter, text, y):
+    def _banner(self, painter: QPainter, text: str, y: float) -> None:
         width = self.width() - self.banner_left - 10
         if width < 300:
             return
@@ -1008,7 +1023,7 @@ class _MapCanvas(QWidget):
         painter.fillRect(box, QColor(255, 255, 255, 225))
         painter.drawText(box.adjusted(8, 0, -8, 0), Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap, text)
 
-    def _scale_bar_spec(self):
+    def _scale_bar_spec(self) -> tuple[float, str] | None:
         latitude = self._centre_latitude()
         metres_per_pixel = 40075016.686 * math.cos(math.radians(latitude)) / self.world_size
         desired_m = 110 * metres_per_pixel
@@ -1027,13 +1042,14 @@ class _MapCanvas(QWidget):
         label = f'{distance_nm:g} NM'
         return width, label
 
-    def _draw_scale(self, painter):
+    def _draw_scale(self, painter: QPainter) -> None:
         spec = self._scale_bar_spec()
         if spec is None:
             return
         width, label = spec
         attribution = getattr(self.parent(), 'attribution', None)
-        y = self.height() - self.bottom_reserved - (48 if attribution is not None and attribution.parent() is self else 13)
+        credit_height = attribution.height() if attribution is not None and attribution.parent() is self else 0
+        y = self.height() - self.bottom_reserved - credit_height - 13
         x = self.width() - width - 22
         painter.fillRect(QRectF(x - 6, y - 24, max(90, width + 12), 30), QColor(255, 255, 255, 220))
         painter.setPen(QPen(QColor('#203f4b'), 2))
@@ -1042,13 +1058,13 @@ class _MapCanvas(QWidget):
         painter.drawLine(QPointF(x + width, y - 5), QPointF(x + width, y))
         painter.drawText(QRectF(x, y - 23, width + 10, 18), label)
 
-    def resizeEvent(self, event):
+    def resizeEvent(self, event: QResizeEvent) -> None:
         super().resizeEvent(event)
         parent = self.parent()
         if parent is not None and hasattr(parent, '_position_overlays'):
             parent._position_overlays()
 
-    def mousePressEvent(self, event):
+    def mousePressEvent(self, event: QMouseEvent) -> None:
         self._hide_hover()
         if event.button() == Qt.MouseButton.LeftButton:
             self.setFocus()
@@ -1060,8 +1076,8 @@ class _MapCanvas(QWidget):
         else:
             super().mousePressEvent(event)
 
-    def mouseMoveEvent(self, event):
-        if self._press is not None:
+    def mouseMoveEvent(self, event: QMouseEvent) -> None:
+        if self._press is not None and self._last_drag is not None:
             if (event.position() - self._press).manhattanLength() > 4:
                 self._dragged = True
             if self._dragged:
@@ -1086,20 +1102,20 @@ class _MapCanvas(QWidget):
                 self.update()
             super().mouseMoveEvent(event)
 
-    def _hit_aircraft(self, position):
+    def _hit_aircraft(self, position: QPointF) -> str:
         for icao, point, box in reversed(self._markers):
             delta = position - point
             if delta.x() ** 2 + delta.y() ** 2 <= self._marker_radii.get(icao, 20) ** 2 or box.contains(position):
                 return icao
         return ''
 
-    def _hide_tooltip(self):
+    def _hide_tooltip(self) -> None:
         if self._hover_icao or self._hover_waypoint:
             QToolTip.hideText()
         self._hover_icao = ''
         self._hover_waypoint = None
 
-    def _hide_hover(self, update=True):
+    def _hide_hover(self, update: bool = True) -> None:
         guide_changed = bool(self._guide_hover_icao)
         self._hide_tooltip()
         self._hover_point = None
@@ -1107,7 +1123,7 @@ class _MapCanvas(QWidget):
         if update and guide_changed:
             self.update()
 
-    def _refresh_hover(self):
+    def _refresh_hover(self) -> None:
         if self._press is not None or self._hover_point is None:
             self._hide_tooltip()
             return
@@ -1144,19 +1160,19 @@ class _MapCanvas(QWidget):
         QToolTip.showText(self.mapToGlobal(self._hover_point.toPoint()),
                          aircraft_hover_html(hover_row, self.display, self.station, alert), self)
 
-    def event(self, event):
-        if event.type() == QEvent.Type.ToolTip:
+    def event(self, event: QEvent) -> bool:
+        if event.type() == QEvent.Type.ToolTip and isinstance(event, QHelpEvent):
             self._hover_point = QPointF(event.pos())
             self._refresh_hover()
             event.accept()
             return True
         return super().event(event)
 
-    def leaveEvent(self, event):
+    def leaveEvent(self, event: QEvent) -> None:
         self._hide_hover()
         super().leaveEvent(event)
 
-    def mouseReleaseEvent(self, event):
+    def mouseReleaseEvent(self, event: QMouseEvent) -> None:
         if event.button() == Qt.MouseButton.LeftButton and self._press is not None:
             if not self._dragged:
                 icao = self._hit_aircraft(event.position())
@@ -1173,7 +1189,7 @@ class _MapCanvas(QWidget):
         else:
             super().mouseReleaseEvent(event)
 
-    def mouseDoubleClickEvent(self, event):
+    def mouseDoubleClickEvent(self, event: QMouseEvent) -> None:
         if event.button() == Qt.MouseButton.LeftButton:
             self.setFocus()
             # The first click already selected any aircraft. Do not reuse its
@@ -1186,11 +1202,11 @@ class _MapCanvas(QWidget):
         else:
             super().mouseDoubleClickEvent(event)
 
-    def wheelEvent(self, event):
+    def wheelEvent(self, event: QWheelEvent) -> None:
         self.zoom_at(1 if event.angleDelta().y() > 0 else -1, event.position())
         event.accept()
 
-    def keyPressEvent(self, event):
+    def keyPressEvent(self, event: QKeyEvent) -> None:
         key = event.key()
         if key in (Qt.Key.Key_Plus, Qt.Key.Key_Equal):
             self.zoom_at(1)
@@ -1220,12 +1236,12 @@ class NativeMap(QWidget):
     aircraftListToggled = Signal(bool)
     aircraftKeyRequested = Signal()
 
-    def __init__(self, parent=None, cache_dir=None):
+    def __init__(self, parent: QWidget | None = None, cache_dir: str | Path | None = None) -> None:
         super().__init__(parent)
         self._centered = False
         self.air_view = 'atc'
         self._station: tuple[float, float] | None = None
-        self._overlays = []          # (widget, anchor) registered by the window
+        self._overlays: list[tuple[QWidget, str]] = []
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
@@ -1289,7 +1305,7 @@ class NativeMap(QWidget):
         self.ship_button = QPushButton('SHIPS')
         self.ship_button.setCheckable(True)
         self.key_button = QPushButton('KEY')
-        self._control_buttons = []
+        self._control_buttons: list[QPushButton] = []
         for button, label in ((self.zoom_in, 'Zoom in (+)'), (self.zoom_out, 'Zoom out (−)'),
                               (self.home_button, 'Centre on antenna (Home)'), (self.fit_button, 'Fit visible traffic (0)'),
                               (self.waypoint_button, 'Show or hide aviation waypoints'),
@@ -1308,6 +1324,9 @@ class NativeMap(QWidget):
         self._controls = controls
         self.attribution = QLabel('© <a style="color: #9fd1ff" href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>', self.canvas)
         self.attribution.setObjectName('mapChip')
+        self.attribution.setTextFormat(Qt.TextFormat.RichText)
+        self.attribution.setWordWrap(True)
+        self.attribution.setTextInteractionFlags(Qt.TextInteractionFlag.TextBrowserInteraction)
         self.attribution.setOpenExternalLinks(True)
         self.zoom_out.clicked.connect(lambda: self.canvas.zoom_at(-1))
         self.zoom_in.clicked.connect(lambda: self.canvas.zoom_at(1))
@@ -1328,7 +1347,7 @@ class NativeMap(QWidget):
         for widget in (self.summary, self._controls, self.attribution, self.view_switch):
             widget.show(); widget.raise_()
 
-    def set_atc_radar(self, enabled: bool):
+    def set_atc_radar(self, enabled: bool) -> None:
         self.set_view('atc' if enabled else 'map3d')
 
     def set_view(self, mode: str) -> None:
@@ -1349,7 +1368,7 @@ class NativeMap(QWidget):
             self.canvas._radar_tiles.clear()
         self.canvas.update()
 
-    def add_overlay(self, widget, anchor='left'):
+    def add_overlay(self, widget: QWidget, anchor: str = 'left') -> None:
         """Attach a window-owned panel over the map ('left' list or 'bottom' status strip)."""
         widget.setParent(self.canvas)
         self._overlays.append((widget, anchor))
@@ -1358,20 +1377,20 @@ class NativeMap(QWidget):
         widget.show(); widget.raise_()
         self._position_overlays()
 
-    def eventFilter(self, watched, event):
-        if event.type() == QEvent.Type.LayoutRequest and not watched.isHidden():
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+        if event.type() == QEvent.Type.LayoutRequest and isinstance(watched, QWidget) and not watched.isHidden():
             self._position_overlays()
         return super().eventFilter(watched, event)
 
-    def refresh_overlays(self):
+    def refresh_overlays(self) -> None:
         self._position_overlays()
 
-    def remove_overlay(self, widget):
+    def remove_overlay(self, widget: QWidget) -> None:
         """Release layout ownership before a panel moves to another window."""
         self._overlays = [(panel, anchor) for panel, anchor in self._overlays if panel is not widget]
         self._position_overlays()
 
-    def _position_overlays(self):
+    def _position_overlays(self) -> None:
         width, height = self.canvas.width(), self.canvas.height()
         if width <= 0 or height <= 0:
             return
@@ -1461,7 +1480,11 @@ class NativeMap(QWidget):
                 widget.move(free_x + max(0, (free_width - widget.width()) // 2), top_cursor)
         self.canvas.banner_top = top_cursor
         usable_height = height - bottom_reserved
-        footer = 78 if self.attribution.parent() is self.canvas else 42
+        footer = 42
+        if self.attribution.parent() is self.canvas:
+            self.attribution.setMaximumWidth(width - 16)
+            self.attribution.adjustSize()
+            footer = max(78, self.attribution.height() + 42)
         available = max(84, usable_height - 92 - footer)
         button_width, button_height, gap = (44, 44, 4) if available >= 186 else (36, 26, 2)
         controls = [button for button in self._control_buttons if self.canvas.traffic_mode != 'sea' or
@@ -1480,7 +1503,7 @@ class NativeMap(QWidget):
                                        (width - 135, usable_height - footer, width, usable_height)]
         for widget in (self.view_switch, self.summary, self._controls, self.waypoint_info):
             if not widget.isHidden():
-                self.canvas.radar_obstacles.append(widget.geometry().adjusted(-3, -3, 3, 3).getCoords())
+                self.canvas.radar_obstacles.append(_obstacle(widget, 3))
         for widget, anchor in self._overlays:
             if anchor == 'weather-bottom-right' and not widget.isHidden():
                 widget.adjustSize()
@@ -1490,21 +1513,22 @@ class NativeMap(QWidget):
                 else:
                     wx = max(10, width - widget.width() - 12)
                 widget.move(wx, wy)
-                self.canvas.radar_obstacles.append(widget.geometry().adjusted(-4, -4, 4, 4).getCoords())
+                self.canvas.radar_obstacles.append(_obstacle(widget, 4))
         if self.attribution.parent() is self.canvas:
-            self.attribution.adjustSize()
             self.attribution.move(width - self.attribution.width() - 8,
                                   height - bottom_reserved - self.attribution.height() - 6)
+            self.canvas.radar_obstacles.append(_obstacle(self.attribution, 3))
             self.attribution.raise_()
         self.summary.raise_(); self._controls.raise_(); self.view_switch.raise_()
         for widget, _anchor in self._overlays:
             widget.raise_()
 
-    def resizeEvent(self, event):
+    def resizeEvent(self, event: QResizeEvent) -> None:
         super().resizeEvent(event)
         self._position_overlays()
 
-    def update_aircraft(self, rows, config, selected='', conflicts=None):
+    def update_aircraft(self, rows: Sequence[MapRow] | None, config: MapRow | None, selected: str = '',
+                        conflicts: MapRow | None = None) -> None:
         rows = list(rows or [])
         self.canvas.rows = [row for row in rows if _position(row.get('latitude'), row.get('longitude'))]
         self.canvas.selected = selected or ''
@@ -1543,7 +1567,7 @@ class NativeMap(QWidget):
         self._traffic_summary()
         self.canvas.update()
 
-    def set_flarm_tracks(self, tracks, selected=''):
+    def set_flarm_tracks(self, tracks: Sequence[MapRow] | None, selected: str = '') -> None:
         now = time.time()
         self.canvas.flarm_tracks = [dict(track) for track in (tracks or [])
                                     if isinstance(track, dict)
@@ -1555,7 +1579,7 @@ class NativeMap(QWidget):
         self._traffic_summary()
         self.canvas.update()
 
-    def _traffic_summary(self):
+    def _traffic_summary(self) -> None:
         mode = self.canvas.traffic_mode
         parts = [] if mode == 'sea' else [getattr(self, '_air_summary', 'Waiting for aircraft')]
         if mode != 'air':
@@ -1571,7 +1595,7 @@ class NativeMap(QWidget):
         self.fit_button.setEnabled(bool((mode != 'sea' and (self.canvas.rows or self.canvas.flarm_tracks)) or
                                         (mode != 'air' and self.canvas.ships)))
 
-    def set_shipping(self, mode: str, tracks: list[dict]) -> None:
+    def set_shipping(self, mode: str, tracks: list[MapRow]) -> None:
         if self.canvas.traffic_mode != mode:
             was_sea = self.canvas.traffic_mode == 'sea'
             self.canvas.traffic_mode = mode
@@ -1599,13 +1623,16 @@ class NativeMap(QWidget):
         self._update_attribution()
         self.canvas.update()
 
-    def _update_attribution(self):
+    def _update_attribution(self) -> None:
         base = '© <a style="color: #9fd1ff" href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>'
         if any(row.get('data_source') == 'AISHub' for row in self.canvas.ships):
-            base += ' · <a style="color: #9fd1ff" href="https://www.aishub.net/">AISHub</a>'
-        self.attribution.setText(base)
+            base += '<br><a style="color: #9fd1ff" href="https://www.aishub.net/">Data: AISHub contributors</a>'
+        if base != self.attribution.text():
+            self.attribution.setText(base)
+            if self.attribution.parent() is self.canvas:
+                self._position_overlays()
 
-    def set_display(self, display):
+    def set_display(self, display: MapRow | None) -> None:
         before = self.canvas.display.get('aviation_waypoints',False)
         self.canvas.display = {**DISPLAY_DEFAULT, **(display or {}), 'map_style': 'road'}
         enabled = bool(self.canvas.display.get('aviation_waypoints', False))
@@ -1619,15 +1646,15 @@ class NativeMap(QWidget):
         self._position_overlays()
         self.canvas.update()
 
-    def set_airports(self, airports):
+    def set_airports(self, airports: Sequence[MapRow] | None) -> None:
         self.canvas.airports = list(airports or [])
         self.canvas.update()
 
-    def set_airport_path_layers(self, layers):
+    def set_airport_path_layers(self, layers: dict[str, MapRow] | None) -> None:
         self.canvas.airport_path_layers = dict(layers or {})
         self.canvas.update()
 
-    def set_waypoint_catalog(self, catalog):
+    def set_waypoint_catalog(self, catalog: WaypointCatalog) -> None:
         self.canvas._hide_hover()
         self.canvas.waypoint_catalog = catalog
         self.canvas._waypoint_markers = []
@@ -1636,7 +1663,7 @@ class NativeMap(QWidget):
         self.waypoint_button.setToolTip('Show or hide aviation waypoints\n'+catalog.caption+'\nSettings → Aviation waypoint data to change source')
         self.canvas.update()
 
-    def center_home(self):
+    def center_home(self) -> None:
         if self._station is not None:
             self.canvas.set_center(*self._station, zoom=9)
 
@@ -1667,7 +1694,7 @@ class NativeMap(QWidget):
                 east = min(180.0, round(west + 0.01, 3))
         return north, south, west, east
 
-    def focus_aircraft(self, icao):
+    def focus_aircraft(self, icao: str) -> None:
         if self.canvas.traffic_mode == 'sea':
             return
         for row in self.canvas.rows:
@@ -1680,7 +1707,7 @@ class NativeMap(QWidget):
             if track:
                 self.canvas.set_center(track['latitude'], track['longitude'])
 
-    def fit_aircraft(self):
+    def fit_aircraft(self) -> None:
         rows = [] if self.canvas.traffic_mode == 'sea' else self.canvas.rows + self.canvas.flarm_tracks
         rows = rows + self.canvas.ships
         if not rows:
@@ -1712,15 +1739,17 @@ class NativeMap(QWidget):
 class _RadarCanvas(QWidget):
     aircraftSelected = Signal(str)
 
-    def __init__(self, parent=None):
+    def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setMinimumSize(240, 240)
         self.setAccessibleName('Offline range radar showing received aircraft positions')
-        self.rows, self.station, self.selected, self.range_nm = [], None, '', 200.0
-        self._markers = []
-        self._marker_radii = {}
+        self.rows: list[MapRow] = []
+        self.station: Coordinates | None = None
+        self.selected, self.range_nm = '', 200.0
+        self._markers: list[tuple[str, QPointF]] = []
+        self._marker_radii: dict[str, float] = {}
 
-    def paintEvent(self, event):
+    def paintEvent(self, event: QPaintEvent) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.fillRect(self.rect(), QColor('#102b3b'))
@@ -1742,9 +1771,10 @@ class _RadarCanvas(QWidget):
             painter.drawText(center + QPointF(x - 3, y), text)
         self._markers = []
         self._marker_radii = {}
-        if self.station is not None:
-            def point(latitude, longitude):
-                distance, bearing = _distance_bearing(self.station, (latitude, longitude))
+        station = self.station
+        if station is not None:
+            def point(latitude: float, longitude: float) -> tuple[QPointF, float]:
+                distance, bearing = _distance_bearing(station, (latitude, longitude))
                 return center + QPointF(math.sin(bearing), -math.cos(bearing)) * (distance / self.range_nm * radius), distance
             clip = QPainterPath()
             clip.addEllipse(center, radius, radius)
@@ -1794,7 +1824,7 @@ class _RadarCanvas(QWidget):
             painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, 'Set your antenna location\nor wait for an aircraft position')
         painter.end()
 
-    def mouseReleaseEvent(self, event):
+    def mouseReleaseEvent(self, event: QMouseEvent) -> None:
         if event.button() == Qt.MouseButton.LeftButton:
             for icao, point in reversed(self._markers):
                 delta = event.position() - point
@@ -1807,7 +1837,7 @@ class _RadarCanvas(QWidget):
 class RangeRadar(QWidget):
     aircraftSelected = Signal(str)
 
-    def __init__(self, parent=None):
+    def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -1827,7 +1857,7 @@ class RangeRadar(QWidget):
         self.range_control.currentIndexChanged.connect(lambda: self.set_range(self.range_control.currentData()))
         self.canvas.aircraftSelected.connect(self.aircraftSelected.emit)
 
-    def set_range(self, nm):
+    def set_range(self, nm: float) -> None:
         if _number(nm) and nm > 0:
             self.canvas.range_nm = float(nm)
             index = next((i for i in range(self.range_control.count())
@@ -1840,7 +1870,7 @@ class RangeRadar(QWidget):
             self.range_control.blockSignals(was_blocked)
             self.canvas.update()
 
-    def update_aircraft(self, rows, config, selected=''):
+    def update_aircraft(self, rows: Sequence[MapRow] | None, config: MapRow | None, selected: str = '') -> None:
         self.canvas.rows = [row for row in rows or [] if _position(row.get('latitude'), row.get('longitude'))]
         config = config or {}
         antenna = _position(config.get('latitude'), config.get('longitude'))

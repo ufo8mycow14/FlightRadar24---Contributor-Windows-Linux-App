@@ -1,5 +1,6 @@
 """Typed local settings and per-user sharing-key storage."""
 from __future__ import annotations
+from collections.abc import Mapping
 import copy, ctypes, json, math, os, platform, re
 import sys
 from pathlib import Path
@@ -36,7 +37,7 @@ PI24_DECODERS = ('/usr/lib/fr24/dump1090', '/usr/bin/dump1090-mutability', '/usr
 
 class ConfigError(ValueError): pass
 
-def validate(config):
+def validate(config: object) -> dict[str, Any]:
     if not isinstance(config, dict): raise ConfigError('Settings must be an object.')
     unknown = set(config) - set(DEFAULT)
     if unknown: raise ConfigError('Unknown settings: ' + ', '.join(sorted(unknown)))
@@ -116,7 +117,7 @@ def validate(config):
         if k.casefold()=='fr24key': raise ConfigError('Store the sharing key in its protected field.')
     return c
 
-def parse_ini(text):
+def parse_ini(text: str) -> dict[str, str]:
     if not isinstance(text,str) or len(text)>65536: raise ConfigError('INI file must be smaller than 64 KB.')
     result={}
     for n,line in enumerate(text.splitlines(),1):
@@ -133,7 +134,7 @@ def parse_ini(text):
         result[k]=v
     return result
 
-def format_ini(values):
+def format_ini(values: Mapping[str, object]) -> str:
     lines=[]
     for k,v in values.items():
         if not re.fullmatch(r'[A-Za-z0-9_-]{1,64}',k):raise ConfigError('Invalid INI key.')
@@ -142,7 +143,7 @@ def format_ini(values):
         lines.append(f'{k}="{v}"')
     return '\n'.join(lines)+'\n'
 
-def parse_pi24_ini(text):
+def parse_pi24_ini(text: str) -> dict[str, Any]:
     """Parse supported Pi24 settings without returning or storing its key."""
     parsed = parse_ini(text)
     if parsed.get('receiver', 'dvbt').lower() != 'dvbt':
@@ -152,7 +153,7 @@ def parse_pi24_ini(text):
     unknown = set(parsed) - allowed
     if unknown: raise ConfigError('Unsupported Flightradar24 settings: ' + ', '.join(sorted(unknown)))
     values: dict[str, str | bool | int] = copy.deepcopy(DEFAULT['pi24'])
-    result = {'pi24': values}
+    result: dict[str, Any] = {'pi24': values}
     for key in ('bs', 'raw', 'mpx'):
         if key in parsed:
             if parsed[key].lower() not in ('yes', 'no'): raise ConfigError(f'Invalid Flightradar24 {key} setting.')
@@ -170,7 +171,7 @@ def parse_pi24_ini(text):
     validate({**DEFAULT, 'feed_mode': 'direct-usb', 'receiver': 'usb', **result})
     return result
 
-def pi24_profile_values(config):
+def pi24_profile_values(config: dict[str, Any]) -> dict[str, str | int]:
     """Settings for a Pi24 configuration file, independent of the active receiver."""
     c = validate(config)
     vendor = c['pi24']
@@ -183,7 +184,7 @@ def pi24_profile_values(config):
         'mlat-without-gps': 'yes' if c['mlat_without_gps'] else 'no',
     }
 
-def protect(data: bytes, decrypt=False):
+def protect(data: bytes, decrypt: bool = False) -> bytes:
     if sys.platform != 'win32': raise ConfigError('Sharing-key storage requires Windows DPAPI.')
     class Blob(ctypes.Structure): _fields_=[('size',ctypes.c_uint32),('data',ctypes.POINTER(ctypes.c_ubyte))]
     buf=ctypes.create_string_buffer(data);src=Blob(len(data),ctypes.cast(buf,ctypes.POINTER(ctypes.c_ubyte)));dst=Blob()
@@ -193,24 +194,24 @@ def protect(data: bytes, decrypt=False):
     finally:ctypes.windll.kernel32.LocalFree(dst.data)
 
 class Settings:
-    def __init__(self,directory:Path):
+    def __init__(self, directory: Path) -> None:
         self.directory=Path(directory);directory.mkdir(parents=True,exist_ok=True)
         if os.name != 'nt':
             try: os.chmod(directory,0o700)
             except OSError: pass
         self.path=directory/'settings.json';self.key_path=directory/('sharing-key.dpapi' if os.name=='nt' else 'sharing-key')
         self.value=validate(json.loads(self.path.read_text(encoding='utf-8')) if self.path.exists() else {})
-    def save(self,c):
+    def save(self, c: dict[str, Any]) -> None:
         c=validate(c);p=self.path.with_suffix('.tmp')
         fd=os.open(p,os.O_WRONLY|os.O_CREAT|os.O_TRUNC,0o600)
         with os.fdopen(fd,'w',encoding='utf-8') as stream: stream.write(json.dumps(c,indent=2))
         if os.name != 'nt': os.chmod(p,0o600)
         os.replace(p,self.path);self.value=c
-    def key(self):
+    def key(self) -> str:
         if not self.key_path.exists(): return ''
         raw = self.key_path.read_bytes()
         return (protect(raw,True) if os.name=='nt' else raw).decode('ascii')
-    def save_key(self,value):
+    def save_key(self, value: str) -> None:
         if not isinstance(value,str) or (value and not re.fullmatch(r'[A-Fa-f0-9]{16}',value)):
             raise ConfigError('A Flightradar24 sharing key must contain 16 hexadecimal characters.')
         if value:
@@ -226,4 +227,5 @@ class Settings:
             if os.name != 'nt': os.chmod(p,0o600)
             os.replace(p,self.key_path)
         elif self.key_path.exists():self.key_path.unlink()
-    def public(self):return {**copy.deepcopy(self.value),'has_key':self.key_path.exists(),'key_storage':key_storage_description()}
+    def public(self) -> dict[str, Any]:
+        return {**copy.deepcopy(self.value), 'has_key': self.key_path.exists(), 'key_storage': key_storage_description()}

@@ -41,7 +41,12 @@ const storage = new Map();
 let views = 0;
 const scopePane = new Element('div');
 const events = {};
+const credits = new Set();
 const map = {
+  attributionControl: {
+    addAttribution(value) { credits.add(value); },
+    removeAttribution(value) { credits.delete(value); },
+  },
   setView() { views++; return this; },
   on(name, callback) { events[name] = callback; },
   getPane() { return scopePane; },
@@ -62,7 +67,7 @@ function overlay(options = {}) {
     handlers: {},
     on(name, handler) { this.handlers[name] = handler; },
     setTooltipContent(value) { this.tooltip = value; },
-    setLatLng() {},
+    setLatLng(point) { this.point = point; },
     setLatLngs(points) { this.points = points; },
     setStyle(style) { this.style = style; },
     setZIndexOffset() {},
@@ -311,6 +316,14 @@ ids.get('view-marine').onclick();
 assert.equal(storage.get('frw-airspace-view'), 'marine');
 assert.equal(rings.size, 0);
 assert.equal(views,initialViews, 'marine view preserves zoom and centre');
+assert.equal(credits.size,0);
+frwMap.setShipping('both',[{...vessel, data_source:'AISHub'}]);
+assert.equal(credits.size,1);
+assert.match([...credits][0],/Data: AISHub contributors/);
+frwMap.setShipping('both',[{...vessel, data_source:'AISHub',latitude:1.25,longitude:2.75}]);
+assert.deepEqual(Array.from(vesselMarker.point),[1.25,2.75]);
+frwMap.setShipping('both',[{...vessel, position_current:false}]);
+assert.equal(credits.size,0);
 
 const app = fs.readFileSync('src/frw/web/app.js', 'utf8');
 assert.match(app, /api\('aircraft-key'\)/, 'the browser requests the authenticated server aircraft key');

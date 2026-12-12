@@ -1,15 +1,15 @@
 """Keyboard alternative to dragging workspace docks and their title bars."""
 from PySide6.QtCore import QRect, Qt
-from PySide6.QtGui import QGuiApplication
+from PySide6.QtGui import QAction, QGuiApplication
 from PySide6.QtWidgets import (
-    QComboBox, QDialog, QDialogButtonBox, QDockWidget, QFormLayout, QLabel,
+    QComboBox, QDialog, QDialogButtonBox, QDockWidget, QFormLayout, QLabel, QMainWindow, QMenu,
 )
 
 
-def install_panel_arrangement(menu, window):
+def install_panel_arrangement(menu: QMenu, window: QMainWindow) -> QAction:
     action = menu.addAction('Arrange panel…')
 
-    def choose():
+    def choose() -> None:
         docks = sorted(window.findChildren(QDockWidget, options=Qt.FindChildOption.FindDirectChildrenOnly),
                        key=lambda dock: dock.windowTitle().casefold())
         if not docks:
@@ -40,7 +40,7 @@ def install_panel_arrangement(menu, window):
         buttons.rejected.connect(dialog.reject)
         form.addRow(buttons)
 
-        def update_target():
+        def update_target() -> None:
             mode = placement.currentData()
             target.clear()
             if mode == 'float':

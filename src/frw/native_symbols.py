@@ -10,28 +10,28 @@ from .aircraft_symbols import FIREFIGHTING_ROLES, SYMBOLS
 
 
 @lru_cache(maxsize=len(SYMBOLS))
-def symbol_path(symbol):
+def symbol_path(symbol: str) -> QPainterPath:
     """Silhouette coordinates occupy a 32-unit disc; nose is at the top."""
-    shapes = []
+    shapes: list[QPainterPath] = []
 
-    def polygon(points):
+    def polygon(points: list[tuple[float, float]]) -> None:
         path = QPainterPath()
         path.addPolygon(QPolygonF([QPointF(*p) for p in points]))
         path.closeSubpath()
         shapes.append(path)
 
-    def ellipse(x, y, w, h):
+    def ellipse(x: float, y: float, w: float, h: float) -> None:
         path = QPainterPath()
         path.addEllipse(QRectF(x, y, w, h))
         shapes.append(path)
 
-    def body(width=2, nose=-15, tail=13):
+    def body(width: float = 2, nose: float = -15, tail: float = 13) -> None:
         polygon([(0, nose), (width, nose+4), (width, tail-3), (0, tail), (-width, tail-3), (-width, nose+4)])
 
-    def wings(span, leading, tip, trailing):
+    def wings(span: float, leading: float, tip: float, trailing: float) -> None:
         polygon([(0, leading), (span, tip), (span, tip+2), (0, trailing), (-span, tip+2), (-span, tip)])
 
-    def tail(span=6):
+    def tail(span: float = 6) -> None:
         wings(span, 8, 11, 12)
 
     if symbol == 'light':
@@ -99,9 +99,9 @@ def symbol_path(symbol):
     return result
 
 
-def draw_aircraft_symbol(painter, point, heading=0, symbol='unknown', selected=False,
-                         emergency=False, flash_on=False, conflict='', flow='',
-                         firefighting_role=None):
+def draw_aircraft_symbol(painter: QPainter, point: QPointF, heading: float = 0, symbol: str = 'unknown',
+                         selected: bool = False, emergency: bool = False, flash_on: bool = False,
+                         conflict: str = '', flow: str = '', firefighting_role: str | None = None) -> None:
     painter.save()
     painter.translate(point)
     # Lighter-than-air, parachutists and obstacles have no directional silhouette.
@@ -144,7 +144,7 @@ def draw_aircraft_symbol(painter, point, heading=0, symbol='unknown', selected=F
 
 
 class AircraftSymbolGuide(QDialog):
-    def __init__(self, parent=None):
+    def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setWindowTitle('Aircraft symbol guide')
         self.setMinimumSize(540, 380)

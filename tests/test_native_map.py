@@ -166,6 +166,20 @@ class NativeMapTests(unittest.TestCase):
             self.assertLess(ring_scale(width, height, latitude, world * 2)[1], step)
         self.assertLess(ring_scale(900, 600, 60, 131072)[1], ring_scale(900, 600, 0, 131072)[1])
 
+    def test_provider_credit_follows_visible_positions_and_can_be_focused(self):
+        ship = dict(mmsi='123456789', latitude=0, longitude=0, position_current=True, data_source='AISHub')
+        self.map.resize(300, 260)
+        self.map.set_shipping('sea', [ship])
+        self.app.processEvents()
+        credit = self.map.attribution
+        self.assertIn('Data: AISHub contributors', credit.text())
+        self.assertTrue(credit.textInteractionFlags() & Qt.TextInteractionFlag.LinksAccessibleByKeyboard)
+        self.assertTrue(self.map.canvas.rect().contains(credit.geometry()))
+        self.assertFalse(self.map._controls.geometry().intersects(credit.geometry()))
+        self.map.set_shipping('sea', [dict(ship, position_current=False)])
+        self.assertNotIn('AISHub', credit.text())
+        self.assertIn('OpenStreetMap contributors', credit.text())
+
     def test_view_switch_and_controls_fit_short_maps(self):
         self.map.set_atc_radar(True)
         for width, height in ((480, 420), (300, 260), (1050, 620)):

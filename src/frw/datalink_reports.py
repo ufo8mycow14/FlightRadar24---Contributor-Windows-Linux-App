@@ -95,15 +95,15 @@ def _aircraft_icao(value: Any) -> str | None:
     return None
 
 
-def _registration(value: Any) -> str | None:
+def _registration(value: object) -> str | None:
     if not isinstance(value, str):
         return None
-    value = value.strip().upper()
+    registration = value.strip().upper()
     # acarsdec commonly prefixes an aircraft registration with a period.
-    if value.startswith("."):
-        value = value[1:]
-    if _REGISTRATION.fullmatch(value):
-        return value
+    if registration.startswith("."):
+        registration = registration[1:]
+    if _REGISTRATION.fullmatch(registration):
+        return registration
     return None
 
 
@@ -362,17 +362,14 @@ def _native_payload(protocol: str, value: Mapping[str, Any]) -> dict[str, Any] |
     if protocol == "acars":
         allowed = set(_ACARS_PAYLOAD_KEYS) | {"timestamp", "channel", "station_id"}
         native = {key: value[key] for key in allowed if key in value}
-        return _filtered_native_value(native)
-    if protocol == "vdl2" and isinstance(value.get("vdl2"), Mapping):
-        native = {key: value[key] for key in ("timestamp", "vdl2") if key in value}
-        return _filtered_native_value(native)
-    if protocol == "hfdl" and isinstance(value.get("hfdl"), Mapping):
-        native = {key: value[key] for key in ("timestamp", "hfdl") if key in value}
-        return _filtered_native_value(native)
-    if protocol in {"jaero", "aero", "aero_l", "aero_c"} and isinstance(value.get("isu"), Mapping):
+    elif protocol in {"vdl2", "hfdl"} and isinstance(value.get(protocol), Mapping):
+        native = {key: value[key] for key in ("timestamp", protocol) if key in value}
+    elif protocol in {"jaero", "aero", "aero_l", "aero_c"} and isinstance(value.get("isu"), Mapping):
         native = {key: value[key] for key in ("t", "isu", "app") if key in value}
-        return _filtered_native_value(native)
-    return None
+    else:
+        return None
+    filtered = _filtered_native_value(native)
+    return filtered if isinstance(filtered, dict) else None
 
 
 def _native_display_fields(protocol: str, value: Mapping[str, Any]) -> dict[str, Any]:

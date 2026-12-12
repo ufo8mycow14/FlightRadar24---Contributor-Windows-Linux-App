@@ -5,6 +5,7 @@ from collections.abc import Callable
 from contextlib import closing
 from copy import deepcopy
 from datetime import datetime, timezone
+from http.client import HTTPException
 import ipaddress
 import json
 import math
@@ -116,6 +117,12 @@ def _send(host: str, port: int, lines: tuple[str, ...]) -> None:
 
 def _utc(value: str) -> datetime:
     return datetime.strptime(value, '%Y-%m-%d %H:%M:%S GMT').replace(tzinfo=timezone.utc)
+
+
+def _saved_time(value: object) -> float:
+    if isinstance(value, bool) or not isinstance(value, (float, int)) or not 0 <= value < 253402300800:
+        raise ValueError('Invalid marine request timestamp.')
+    return float(value)
 
 
 def _whole(value: object, lower: int, upper: int) -> int | None:
@@ -278,17 +285,16 @@ class MarineExchange:
             try:
                 raw = self._path.read_bytes()
                 data = json.loads(protect(raw, True) if os.name == 'nt' else raw)
-                self._retry = float(data['retry'])
-                if not math.isfinite(self._retry):
-                    raise ValueError
-                if data.get('last_positions') is not None:
-                    self._last_positions = float(data['last_positions'])
-                    if not math.isfinite(self._last_positions):
-                        raise ValueError
+                retry = _saved_time(data['retry'])
+                last_positions = data.get('last_positions')
+                if last_positions is not None:
+                    last_positions = _saved_time(last_positions)
                 saved = data['settings']
                 if not isinstance(saved, dict):
                     raise ValueError
                 self._settings = _validated({'imo': '', 'max_age_minutes': 10, **saved})
+                self._retry = retry
+                self._last_positions = last_positions
             except (OSError, ValueError, TypeError, KeyError, RecursionError, OverflowError):
                 self._blocked = True
                 self._message = 'Marine settings could not be unlocked. Nothing will be sent.'
@@ -464,7 +470,7 @@ class MarineExchange:
                 if error.code in (401, 403):
                     delay = 86400
                 message = f'AISHub HTTP {error.code}. Check access and request limits.'
-        except (ValueError, OSError, TypeError, RecursionError, OverflowError):
+        except (ValueError, OSError, HTTPException, TypeError, RecursionError, OverflowError):
             message = ('No matching station update from AISHub. Check the ID and access.' if station_id else
                        'No usable AISHub response. Check the connection, key and vessel filters.')
             delay = 300

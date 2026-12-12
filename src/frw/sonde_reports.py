@@ -18,13 +18,13 @@ _GPS_WEEK_MS = 604_800_000
 _TEXT_CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 
 
-def _text(value: Any, limit: int = 64) -> str | None:
+def _text(value: object, limit: int = 64) -> str | None:
     if not isinstance(value, str):
         return None
-    value = value.strip()
-    if not value or len(value) > limit or _TEXT_CONTROL.search(value):
+    text = value.strip()
+    if not text or len(text) > limit or _TEXT_CONTROL.search(text):
         return None
-    return value
+    return text
 
 
 def _number(value: Any, low: float, high: float) -> float | None:

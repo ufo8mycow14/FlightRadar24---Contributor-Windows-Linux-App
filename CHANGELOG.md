@@ -1,5 +1,14 @@
 # Changes
 
+## 2.3.1 — Alert recovery and map clarity · 12 December 2026
+
+- **fix(alerts):** Do not mark a suppressed first sighting as delivered. A new matching AIS report can raise the alert once capacity and its cooldown allow. Keep repeat notifications bounded.
+- **fix(sharing):** Reject a damaged marine schedule before restoring any partner settings. Report incomplete provider replies without exposing their contents, keep unexpired fixes and persist the retry delay. Reject late stream clients as the local broadcaster closes.
+- **fix(display):** Keep full contributor credits on the map while provider vessels are visible. Wrap the native credit, separate the scale from attribution on narrow displays, correct the OmniRadar help heading and ignore malformed ACARS timestamps.
+- **perf(tracks):** Compute the sort value once per track, including distance and bearing. Preserve missing and tied entries and handle mixed numeric and text fields.
+- **refactor(types):** Type map geometry, symbols, waypoint imports, dock controls, message feeds, settings, streams and help data. Validate runway endpoints before projecting them.
+- **test(receiver):** Add recovery, throttling, address selection, keyboard credit, moving vessel and sorting checks. Include the ship alert suite in the portable test runner.
+
 ## 2.3.0 — Ship reports and contributor controls · 12 December 2026
 
 - **feat(shipping):** Show observed wind, waves, current, tidal windows and waterway notices in searchable marine messages and local alerts. Keep raw binary payloads and distinguish unavailable values from zero.

@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from PySide6.QtCore import QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QPainter
+from PySide6.QtGui import QColor, QPainter, QPaintEvent, QResizeEvent
 from PySide6.QtWidgets import (QApplication, QDialog, QFrame, QGridLayout, QHBoxLayout,
                                QLabel, QPushButton, QScrollArea, QSizePolicy, QVBoxLayout, QWidget)
 
@@ -10,7 +10,7 @@ from .reception import Reception
 
 
 class ToolbarLabel(QLabel):
-    def paintEvent(self, event):
+    def paintEvent(self, event: QPaintEvent) -> None:
         bounds = self.contentsRect()
         if self.fontMetrics().horizontalAdvance(self.text()) <= bounds.width():
             super().paintEvent(event)
@@ -31,7 +31,7 @@ def pulse_colour(state: str) -> str:
 
 
 class PulseChart(QWidget):
-    def __init__(self, parent=None):
+    def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.counts: list[int | None] = []
         self.setAccessibleName('Accepted reports per five seconds, oldest to newest')
@@ -47,7 +47,7 @@ class PulseChart(QWidget):
         self.setToolTip(f'Five-second counts, oldest first: {values}' if values else 'No report history available')
         self.update()
 
-    def paintEvent(self, event):
+    def paintEvent(self, event: QPaintEvent) -> None:
         painter = QPainter(self)
         painter.setPen(Qt.PenStyle.NoPen)
         peak = max((count or 0 for count in self.counts), default=0) or 1
@@ -77,7 +77,7 @@ class PulseDialog(QDialog):
     performanceRequested = Signal()
     journalRequested = Signal()
 
-    def __init__(self, parent=None):
+    def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setWindowTitle('Station pulse')
         self.resize(570, 455)
@@ -148,7 +148,7 @@ class PulseDialog(QDialog):
         self.action_row = actions
         self.update_pulse(None)
 
-    def resizeEvent(self, event):
+    def resizeEvent(self, event: QResizeEvent) -> None:
         super().resizeEvent(event)
         vertical = self.width() < sum(button.sizeHint().width() for button in self.action_buttons) + 95
         self.action_row.setDirection(QHBoxLayout.Direction.TopToBottom if vertical else QHBoxLayout.Direction.LeftToRight)

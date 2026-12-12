@@ -3,7 +3,7 @@ from __future__ import annotations
 import copy, os, sys, tempfile, time, unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / 'src'), str(ROOT / 'work/desktoplibs'), str(ROOT / 'work/applibs')]
@@ -97,6 +97,17 @@ class DisplayFormattingTests(unittest.TestCase):
         self.assertTrue(quick_match({'callsign': 'QFA123'}, 'qfa'))
         self.assertTrue(quick_match({'icao': '7C1234'}, '7c12'))
         self.assertFalse(quick_match({'callsign': 'QFA123'}, 'vir'))
+
+    def test_range_sort_projects_once_and_keeps_missing_and_equal_entries_stable(self):
+        rows = [dict(icao='A', latitude=1, longitude=0), dict(icao='B'),
+                dict(icao='C', latitude=1, longitude=0), dict(icao='D', latitude=0, longitude=0)]
+        for key in ('distance', 'bearing'):
+            with patch('frw.display.distance_bearing', wraps=distance_bearing) as project:
+                result = sort_rows(iter(rows), key, reverse=True, station=(0, 0))
+                self.assertEqual(project.call_count, len(rows))
+                self.assertEqual([row['icao'] for row in result], ['A', 'C', 'D', 'B'])
+        mixed = [dict(squawk=value) for value in ('7700', None, 1234, '', '1234')]
+        self.assertEqual([row['squawk'] for row in sort_rows(mixed, 'squawk')], [1234, '1234', '7700', None, ''])
 
     def test_search_and_sort_plane_finder_metadata(self):
         rows = [

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import struct
+from pathlib import Path
 
 from PySide6.QtCore import QByteArray, QBuffer, QPointF, Qt
 from PySide6.QtGui import QColor, QIcon, QImage, QImageWriter, QPainter, QPainterPath, QPen, QPixmap
@@ -45,7 +46,7 @@ def create_app_icon() -> QIcon:
     return icon
 
 
-def write_windows_icon(path) -> None:
+def write_windows_icon(path: str | Path) -> None:
     images = []
     for size in (16, 24, 32, 48, 64, 128, 256):
         image = _render(size)
@@ -62,7 +63,6 @@ def write_windows_icon(path) -> None:
         entries.append(struct.pack('<BBBBHHII', size % 256, size % 256, 0, 0, 1, 32, len(data), offset))
         payloads.append(data)
         offset += len(data)
-    path = str(path)
     with open(path, 'wb') as stream:
         stream.write(struct.pack('<HHH', 0, 1, len(images)))
         stream.writelines(entries)

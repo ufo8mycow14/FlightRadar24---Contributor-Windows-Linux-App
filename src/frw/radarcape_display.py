@@ -11,7 +11,8 @@ import time
 _ICAO = re.compile(r"^[0-9A-F]{6}$")
 
 
-def merge_radarcape_display_rows(local_rows, snapshot, now=None, ttl=60):
+def merge_radarcape_display_rows(local_rows: list[dict[str, Any]], snapshot: object, now: float | None = None,
+                                  ttl: float = 60) -> list[dict[str, Any]]:
     """Copy local rows and append fresh, unmatched Radarcape aircraft."""
     now = time.time() if now is None else now
     if not isinstance(now, (int, float)) or not math.isfinite(now):

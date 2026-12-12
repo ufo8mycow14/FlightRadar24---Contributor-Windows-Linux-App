@@ -20,7 +20,7 @@ names += ['test_desktop_detached_details', 'test_native_detail_layout', 'test_se
 names += ['test_airframes_catalog', 'test_airframes_control', 'test_airframes_lookup',
           'test_airframes_service', 'test_airframes_upload', 'test_native_airframes',
           'test_radio_decoders', 'test_radio_sources', 'test_datalink_reports', 'test_acars_feed',
-          'test_ais_reports', 'test_marine_exchange', 'test_native_marine', 'test_sonde_reports']
+          'test_ais_reports', 'test_marine_exchange', 'test_native_marine', 'test_ship_alerts', 'test_sonde_reports']
 names += ['test_aircraft_photos', 'test_receiver_metrics', 'test_receiver_hardware',
           'test_native_receiver_performance', 'test_native_receiver_views', 'test_native_receiver_dialog',
           'test_native_acars', 'test_native_aircraft_columns', 'test_native_workspace_pages',
