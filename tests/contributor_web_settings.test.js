@@ -106,7 +106,72 @@ statusContext.renderContributorStream();
 assert.equal($('contributor-status').textContent, 'Could not open feeder output: port already in use.');
 assert.equal(prevented, true);
 
+async function checkMarineDrafts() {
+  const nodes = new Map();
+  const makeNode = id => ({
+    id, children: [], value: '', checked: false,
+    setAttribute(name, value) { this[name] = value; },
+    append(...items) { this.children.push(...items); },
+    replaceChildren(...items) { this.children = items; },
+    insertBefore() {}, closest() { return this; }, focus() {},
+    click() { this.onclick(); },
+  });
+  const byId = id => {
+    if (!nodes.has(id)) nodes.set(id, makeNode(id));
+    return nodes.get(id);
+  };
+  const controls = {
+    byId, document: {createElement: makeNode, querySelector: byId},
+    MutationObserver: class { observe() {} },
+  };
+  const start = workspace.indexOf('function tabs(');
+  const end = workspace.indexOf('let loadAlerts', start);
+  assert.ok(start >= 0 && end > start);
+  vm.runInNewContext(workspace.slice(start, end), controls);
+  const stored = {partners: {AISHub: 'First', VesselFinder: 'Second'}, destinations: {}, counts: {}, revision: 0};
+  const writes = [];
+  const choose = controls.connections(async (route, changes) => {
+    if (route === 'marine') return {profiles: []};
+    assert.equal(route, 'marine/settings');
+    if (changes) {
+      writes.push(changes);
+      stored.destinations = changes.destinations;
+    }
+    return stored;
+  }, {}, () => {});
+  choose(5);
+  await new Promise(resolve => setImmediate(resolve));
+  const [hub, other] = byId('partner-tabs').children;
+  const host = byId('marine-host'), enabled = byId('marine-enabled');
+  host.value = 'first.example.test';
+  enabled.checked = true;
+  hub.click();
+  assert.equal(host.value, 'first.example.test');
+  assert.equal(enabled.checked, true);
+  other.click();
+  assert.equal(host.value, '');
+  assert.equal(enabled.checked, false);
+  host.value = 'second.example.test';
+  other.onkeydown({key: 'End', preventDefault() {}});
+  assert.equal(host.value, 'second.example.test');
+  hub.click();
+  assert.equal(host.value, 'first.example.test');
+  host.value = '';
+  enabled.checked = false;
+  hub.onkeydown({key: 'Home', preventDefault() {}});
+  assert.equal(host.value, '');
+  assert.equal(enabled.checked, false);
+  assert.equal(writes.length, 0);
+  other.click();
+  byId('marine-form').onsubmit({preventDefault() {}});
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(writes.length, 1);
+  assert.deepEqual(Object.keys(writes[0].destinations), ['VesselFinder']);
+  assert.equal(host.value, 'second.example.test');
+}
+
 (async () => {
+  await checkMarineDrafts();
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(calls.length, 1);
   assert.equal(calls[0][0], 'settings');

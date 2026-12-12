@@ -139,26 +139,27 @@ class ShipAlerts:
         if not detail:
             self._active.pop(key, None)
             return
+        tick = time.monotonic()
         if not repeat:
             previous = self._active.get(key)
-            if previous is not None and 0 <= now - previous < 600:
-                self._active[key] = now
+            if previous is not None and tick - previous < 600:
+                self._active[key] = tick
                 self._active.move_to_end(key)
                 return
-        if key in self._last and 0 <= now - self._last[key] < self._settings['cooldown']:
+        if key in self._last and tick - self._last[key] < self._settings['cooldown']:
             return
-        while self._recent and now - self._recent[0] >= 60:
+        while self._recent and tick - self._recent[0] >= 60:
             self._recent.popleft()
         if len(self._recent) >= 20:
             self._suppressed += 1
             return
         if not repeat:
-            self._active[key] = now
+            self._active[key] = tick
             self._active.move_to_end(key)
             if len(self._active) > 20000:
                 self._active.popitem(last=False)
-        self._recent.append(now)
-        self._last[key] = now
+        self._recent.append(tick)
+        self._last[key] = tick
         self._last.move_to_end(key)
         if len(self._last) > 20000:
             self._last.popitem(last=False)

@@ -170,8 +170,12 @@ const OmniConsole = (() => {
     const draft = () => ({host:field('host').value.trim(), enabled:field('enabled').checked,
       source:field('source').value, port:Number(field('port').value)});
     function partner(name) {
-      if (current && current !== name) drafts.set(current, draft());
+      if (current === name) return;
+      if (current) drafts.set(current, draft());
       current = name;
+      showPartner(name);
+    }
+    function showPartner(name) {
       const target = drafts.get(name) || saved.destinations[name];
       field('save').textContent = `Save ${name}`;
       byId('aishub-fields').hidden = field('request').hidden = name !== 'AISHub';
@@ -215,7 +219,7 @@ const OmniConsole = (() => {
           field('station-id').value = '';
           tabs(byId('partner-tabs'), Object.keys(saved.partners).map(name => [name, 'marine-options']), partner);
         } else {
-          drafts.delete(current); partner(current);
+          drafts.delete(current); showPartner(current);
           if (current !== 'AISHub') return;
         }
         field('key').value = '';

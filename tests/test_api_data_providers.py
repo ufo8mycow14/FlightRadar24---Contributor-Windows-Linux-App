@@ -7,6 +7,7 @@ import tempfile
 import unittest
 from datetime import datetime, timezone
 from email.message import Message
+from http.client import IncompleteRead
 from pathlib import Path
 from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlsplit
@@ -330,6 +331,47 @@ class ProviderTests(unittest.TestCase):
                       credentials={'api_key': 'test-key'})
         self.assertEqual(caught.exception.status, 429)
         self.assertEqual(caught.exception.retry_after, 90)
+
+    def test_invalid_reservation_values_stop_before_usage_request(self):
+        now = datetime(2026, 12, 7, tzinfo=timezone.utc).timestamp()
+        for created_at, cost in ((now, True), (10 ** 380, 50), (10 ** 21, 50), (now, 1)):
+            with self.subTest(created_at=created_at, cost=cost), tempfile.TemporaryDirectory() as directory:
+                ledger = Path(directory) / 'api-data-flightaware-reservations.json'
+                entry = {'created_at': created_at, 'month': '2026-12-01', 'cost_mills': cost}
+                content = json.dumps({'reservations': [entry]})
+                ledger.write_text(content, encoding='utf-8')
+                opener = Opener([self.usage(), Response({'flights': []})])
+                api = ApiDataProviders(directory, opener=opener, clock=lambda: now)
+                with self.assertRaisesRegex(ProviderError, 'allowance state is invalid'):
+                    api.fetch('flightaware', 'positions', bounds='-30,-35,130,140', ident='',
+                              credentials={'api_key': 'test-key'})
+                self.assertFalse(opener.requests)
+                self.assertEqual(ledger.read_text(encoding='utf-8'), content)
+
+    def test_flightaware_usage_rejects_excessive_exponent(self):
+        opener = Opener([self.usage('1e999999')])
+        with self.assertRaisesRegex(ProviderError, 'invalid usage'):
+            ApiDataProviders(opener=opener).fetch('flightaware', 'positions', bounds='-30,-35,130,140',
+                                                 ident='', credentials={'api_key': 'test-key'})
+        self.assertEqual(len(opener.requests), 1)
+
+    def test_incomplete_response_is_a_sanitised_provider_failure(self):
+        opener = Opener([IncompleteRead(b'partial-test-body', 100)])
+        with self.assertRaisesRegex(ProviderError, 'could not be reached') as caught:
+            ApiDataProviders(opener=opener).fetch('opensky', 'positions', bounds='-30,-35,130,140',
+                                                 ident='', credentials={})
+        self.assertNotIn('partial', str(caught.exception))
+
+    def test_oversized_measurement_does_not_lose_other_positions(self):
+        opener = Opener([Response({'states': [
+            ['abc123', 'FLT123', '', 98, 99, 138.6, -34.9, 10 ** 380, False, 100, 270],
+            ['def123', 'FLT456', '', 88, 89, 138.5, -34.8, 1000, False, 120, 215],
+        ]})])
+        rows, _ = ApiDataProviders(opener=opener).fetch('opensky', 'positions', bounds='-30,-35,130,140',
+                                                      ident='', credentials={})
+        self.assertEqual([row['icao'] for row in rows], ['abc123', 'def123'])
+        self.assertNotIn('altitude', rows[0])
+        self.assertEqual(rows[1]['altitude'], 3281)
 
     def test_flightaware_corrupt_reservation_ledger_fails_closed(self):
         now = datetime(2026, 12, 7, tzinfo=timezone.utc).timestamp()

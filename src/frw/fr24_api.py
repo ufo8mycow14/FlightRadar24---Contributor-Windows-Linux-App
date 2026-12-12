@@ -13,9 +13,11 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from .api_data_providers import _NoRedirectHandler
 from .config import ConfigError, protect
 from .fr24_catalog import ENDPOINTS
 
@@ -33,12 +35,10 @@ ROUTE_PARAMETERS = {endpoint.path: frozenset(key for key, _, _ in endpoint.field
                     for endpoint in ENDPOINTS if '{' not in endpoint.path}
 
 
-class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, request, fp, code, message, headers, new_url):
-        return None
+Transport = Callable[[str, str, dict[str, Any]], object]
 
 
-def _retry_after_seconds(value):
+def _retry_after_seconds(value: str | None) -> int | None:
     if isinstance(value, str) and value.isascii() and value.isdigit():
         return min(86400, int(value[:10]))
     if not value:
@@ -79,14 +79,14 @@ def validate_api_settings(settings: dict[str, Any]) -> dict[str, Any]:
     return value
 
 
-def _validate_token(token):
+def _validate_token(token: object) -> str:
     if not isinstance(token, str) or len(token) > 4096 or any(ord(char) < 33 or ord(char) > 126 for char in token):
         raise ConfigError('Enter a valid API token.')
     return token
 
 
 class Fr24Overlay:
-    def __init__(self, profile_dir):
+    def __init__(self, profile_dir: Path | str) -> None:
         self.profile_dir = Path(profile_dir)
         self.profile_dir.mkdir(parents=True, exist_ok=True)
         self._settings_path = self.profile_dir / 'fr24-api-settings.json'
@@ -99,12 +99,12 @@ class Fr24Overlay:
             self._settings_status = 'API disabled: token unavailable'
         elif self._settings['enabled']:
             self._settings_status = 'API ready'
-        self._records = []
-        self._received_at = None
+        self._records: list[dict[str, Any]] = []
+        self._received_at: float | None = None
         self._status = self._settings_status
         self._next_due = 0.0
         self._generation = 0
-        self._worker = None
+        self._worker: threading.Thread | None = None
         self._closed = False
         self._failures = 0
         self._rate_limit_failures = 0
@@ -113,7 +113,7 @@ class Fr24Overlay:
         self._last_usage_at = -math.inf
         self._network_lock = threading.Lock()
 
-    def _read_settings(self):
+    def _read_settings(self) -> dict[str, Any]:
         try:
             raw = json.loads(self._settings_path.read_text(encoding='utf-8'))
         except FileNotFoundError:
@@ -127,7 +127,7 @@ class Fr24Overlay:
             self._settings_status = 'API settings are invalid; review API settings'
             return dict(DEFAULT_API_SETTINGS)
 
-    def _token(self):
+    def _token(self) -> str:
         if not self._token_path.exists():
             return ''
         try:
@@ -136,7 +136,7 @@ class Fr24Overlay:
         except (OSError, UnicodeError, ValueError):
             return ''
 
-    def preferences(self):
+    def preferences(self) -> dict[str, Any]:
         with self._lock:
             result = copy.deepcopy(self._settings)
             try:
@@ -145,7 +145,7 @@ class Fr24Overlay:
                 result['has_token'] = False
             return result
 
-    def configure(self, settings, token=None):
+    def configure(self, settings: dict[str, Any], token: str | None = None) -> None:
         value = validate_api_settings(settings)
         if token is not None:
             token = _validate_token(token)
@@ -179,7 +179,7 @@ class Fr24Overlay:
             self._settings_status = self._status
 
     @staticmethod
-    def _write_private(path, payload):
+    def _write_private(path: Path, payload: bytes) -> None:
         descriptor, temporary = tempfile.mkstemp(dir=path.parent, prefix=path.name + '.')
         try:
             with os.fdopen(descriptor, 'wb') as stream:
@@ -188,7 +188,7 @@ class Fr24Overlay:
         finally:
             Path(temporary).unlink(missing_ok=True)
 
-    def tick(self):
+    def tick(self) -> None:
         with self._lock:
             if self._closed or not self._settings['enabled'] or self._worker is not None and self._worker.is_alive():
                 return
@@ -206,7 +206,7 @@ class Fr24Overlay:
             self._worker = worker
             worker.start()
 
-    def _fetch_worker(self, generation, settings, token):
+    def _fetch_worker(self, generation: int, settings: dict[str, Any], token: str) -> None:
         failure = None
         try:
             records = self._request(settings, token, lambda secret, path, params:
@@ -235,7 +235,8 @@ class Fr24Overlay:
             self._status = status
 
     @staticmethod
-    def _request(settings, token, transport=None):
+    def _request(settings: dict[str, Any], token: str,
+                 transport: Transport | None = None) -> list[dict[str, Any]]:
         path = '/live/flight-positions/' + settings['endpoint']
         request = transport or Fr24Overlay._request_json
         payload = request(token, path, {'bounds': settings['bounds'], 'limit': settings['limit']})
@@ -245,7 +246,7 @@ class Fr24Overlay:
             raise ValueError('Unexpected API response format')
         return payload
 
-    def request_json(self, path, params):
+    def request_json(self, path: str, params: dict[str, Any]) -> object:
         with self._lock:
             generation = self._generation
             token = self._token()
@@ -258,7 +259,7 @@ class Fr24Overlay:
         except Exception as error:
             raise ConfigError(self._safe_error(error)) from None
 
-    def _provider_request(self, token, path, params, generation):
+    def _provider_request(self, token: str, path: str, params: dict[str, Any], generation: int) -> object:
         with self._network_lock:
             with self._lock:
                 now = time.monotonic()
@@ -295,7 +296,7 @@ class Fr24Overlay:
                 raise
 
     @staticmethod
-    def _request_json(token, path, params):
+    def _request_json(token: str, path: str, params: dict[str, Any]) -> object:
         if not isinstance(path, str):
             raise ConfigError('Unsupported API endpoint or parameter.')
         allowed = ROUTE_PARAMETERS.get(path)
@@ -322,7 +323,7 @@ class Fr24Overlay:
         return json.loads(body.decode('utf-8'))
 
     @staticmethod
-    def _safe_error(error):
+    def _safe_error(error: Exception) -> str:
         if isinstance(error, urllib.error.HTTPError):
             if error.code == 401:
                 return 'API authentication failed (401). Check the API token.'
@@ -343,7 +344,7 @@ class Fr24Overlay:
             return 'API request was held by its rate or lifecycle guard.'
         return 'API returned an invalid response.'
 
-    def snapshot(self):
+    def snapshot(self) -> dict[str, Any]:
         with self._lock:
             if self._received_at is not None and time.time() - self._received_at > max(90, self._settings['interval_seconds'] * 3):
                 self._records = []
@@ -352,7 +353,7 @@ class Fr24Overlay:
                     self._status = 'API data expired · ' + self._status
             return {'records': copy.deepcopy(self._records), 'received_at': self._received_at, 'status': self._status, 'enabled': self._settings['enabled']}
 
-    def close(self):
+    def close(self) -> None:
         with self._lock:
             self._closed = True
             self._generation += 1

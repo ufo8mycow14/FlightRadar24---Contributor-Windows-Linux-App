@@ -57,6 +57,8 @@ class AirframesRouteTests(unittest.TestCase):
         self.assertEqual(route_for("aero_c").port, 5561)
         self.assertEqual(route_for("ais", transport="http").port, 5599)
         self.assertEqual(route_for("ais", transport="nmea").port, 5597)
+        self.assertEqual(route_for("ais", transport="udp"), route_for("ais_nmea"))
+        self.assertEqual(route_for("ais_nmea", transport="UDP").port, 5597)
         self.assertEqual(route_for("sonde").port, 5573)
 
     def test_adsb_and_undocumented_routes_are_not_advertised(self):
@@ -126,6 +128,15 @@ class AirframesRouteTests(unittest.TestCase):
     def test_ais_http_rejects_unwrapped_json_records(self):
         with self.assertRaisesRegex(ValueError, "AIS-catcher batch envelope"):
             encode_payload("ais_json", {"class": "AIS", "type": 1}, station_id="XX-KSEA-AIS")
+
+    def test_ais_http_rejects_non_received_sentences_and_incomplete_batches(self):
+        for messages in ([], [None], [{'own_vessel': True}], [{'nmea': []}], [{'nmea': ['!AIVDO,1']}],
+                         [{'nmea': ['$GPRMC,1']}], [{'nmea': ['!AIVDM,broken*00']}]):
+            with self.subTest(messages=messages), self.assertRaises(ValueError):
+                encode_payload('ais_json', {'protocol': 'jsonaiscatcher', 'receiver': {}, 'msgs': messages},
+                               station_id='TEST')
+        with self.assertRaises(ValueError):
+            encode_payload('ais_json', [{'class': 'AIS'}], station_id='TEST')
 
     def test_ais_raw_nmea_requires_complete_valid_sentence(self):
         sentence = _nmea_sentence()

@@ -74,7 +74,7 @@ class ShipAlertTests(unittest.TestCase):
             self.configure(enabled=True, radius_nm=5)
         self.receiver.settings.value.update(latitude=0, longitude=0)
         self.configure(enabled=True, radius_nm=5, speed_knots=12, cooldown=30, sound=True)
-        with patch('time.time', return_value=1000) as clock:
+        with patch('time.time', return_value=1000) as clock, patch('frw.ship_alerts.time', time=clock, monotonic=clock):
             self.send(_class_a(latitude_raw=1, longitude_raw=1))
             self.send(_class_a(latitude_raw=1, longitude_raw=1))
             self.assertEqual([event['rule'] for event in self.alerts.snapshot()['events']], ['Range', 'Speed'])
@@ -87,7 +87,7 @@ class ShipAlertTests(unittest.TestCase):
     def test_message_cooldown_and_acknowledgement_preserve_later_events(self):
         self.configure(enabled=True, cooldown=60, notices=True, weather=True)
         message = _frame(14, '00' + _sixbit('TEST', 4))
-        with patch('time.time', return_value=1000) as clock:
+        with patch('time.time', return_value=1000) as clock, patch('frw.ship_alerts.time', time=clock, monotonic=clock):
             self.send(message)
             self.send(message)
             clock.return_value = 1061
@@ -127,7 +127,7 @@ class ShipAlertTests(unittest.TestCase):
 
     def test_suppressed_beacon_retries_on_new_report_after_capacity_recovers(self):
         self.configure(enabled=True, cooldown=30, weather=True)
-        with patch('time.time', return_value=1000) as clock:
+        with patch('time.time', return_value=1000) as clock, patch('frw.ship_alerts.time', time=clock, monotonic=clock):
             for index in range(20):
                 self.alerts.observe(dict(received_at=1000, data_source='AIS', mmsi=str(123456789+index),
                                          category='Weather', message_type=8, title='Observation'))
@@ -140,6 +140,35 @@ class ShipAlertTests(unittest.TestCase):
             events = self.alerts.snapshot()['events']
             self.assertEqual(len(events), 21)
             self.assertEqual(events[-1]['rule'], 'Beacon')
+
+    def test_clock_correction_cannot_freeze_full_ship_alert_window(self):
+        self.configure(enabled=True, weather=True)
+        with patch('frw.ship_alerts.time') as clock:
+            clock.time.return_value = 5000
+            clock.monotonic.return_value = 50
+            for index in range(20):
+                self.alerts.observe(dict(received_at=5000, data_source='AIS', mmsi=str(123456789 + index),
+                                         category='Weather', message_type=8, title='Test'))
+            clock.time.return_value = 1400
+            beacon = dict(received_at=1400, data_source='AIS', mmsi='970123456', emergency='AIS-SART',
+                          category='Position', message_type=1)
+            clock.monotonic.return_value = 109
+            self.alerts.observe(beacon)
+            self.assertEqual(self.alerts.snapshot()['suppressed'], 1)
+            clock.monotonic.return_value = 110
+            self.alerts.observe(beacon)
+            event = self.alerts.snapshot()['events'][-1]
+            self.assertEqual((event['rule'], event['received_at']), ('Beacon', 1400))
+
+    def test_forward_clock_adjustment_cannot_bypass_safety_cooldown(self):
+        self.configure(enabled=True, cooldown=60)
+        with patch('frw.ship_alerts.time') as clock:
+            for elapsed, utc in ((20, 1000), (21, 4600), (80, 4659)):
+                clock.monotonic.return_value = elapsed
+                clock.time.return_value = utc
+                self.alerts.observe(dict(received_at=utc, data_source='AIS', mmsi='123456789',
+                                         category='Safety', message_type=14, title='Test'))
+        self.assertEqual([event['received_at'] for event in self.alerts.snapshot()['events']], [1000, 4659])
 
     def test_selected_details_are_local_and_labeled(self):
         self.send(_class_a())

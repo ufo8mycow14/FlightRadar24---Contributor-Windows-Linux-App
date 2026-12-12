@@ -5,12 +5,17 @@ contain an executable path, shell fragment, or arbitrary command-line options.
 """
 from __future__ import annotations
 
+from collections.abc import Mapping
 import math
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
+from typing import Any
+
+
+Bundle = str | Path | None
 
 
 XNG_ID = "xng"
@@ -105,7 +110,7 @@ class RadioDecoderError(ValueError):
     """A profile cannot be represented safely by the installed decoder."""
 
 
-def decoder_catalog() -> list[dict]:
+def decoder_catalog() -> list[dict[str, Any]]:
     """Return the stable catalogue contract used by radio source settings."""
     catalog = [{
         "id": XNG_ID,
@@ -143,8 +148,10 @@ def decoder_catalog() -> list[dict]:
     return catalog
 
 
-def xng_executable(bundle) -> Path:
+def xng_executable(bundle: Bundle) -> Path:
     """Resolve xng from a trusted bundle root without accepting profile paths."""
+    if bundle is None:
+        raise RadioDecoderError('The decoder runtime directory is unavailable.')
     root = Path(bundle).resolve()
     candidates = (root / "decoder" / "xng" / ("xng.exe" if os.name == "nt" else "xng"),
                   root / "decoder" / ("xng.exe" if os.name == "nt" else "xng"),
@@ -155,8 +162,11 @@ def xng_executable(bundle) -> Path:
     raise RadioDecoderError("The optional xng decoder is not installed in this package.")
 
 
-def decoder_environment(profile, bundle, base_env=None) -> dict[str, str]:
+def decoder_environment(profile: dict[str, Any], bundle: Bundle,
+                        base_env: Mapping[str, str] | None = None) -> dict[str, str]:
     """Build a child-only environment for the bundled SoapySDR RTL backend."""
+    if bundle is None:
+        raise RadioDecoderError('The decoder runtime directory is unavailable.')
     env = dict(os.environ if base_env is None else base_env)
     executable = xng_executable(bundle)
     library = executable.parent / "soapy" / "Library"
@@ -180,16 +190,16 @@ def decoder_environment(profile, bundle, base_env=None) -> dict[str, str]:
     return env
 
 
-def _stable_driver_path(bundle):
+def _stable_driver_path(bundle: Bundle) -> Path:
     return (xng_executable(bundle).parent / "soapy" / "Library" / "lib" / "SoapySDR"
             / "modules0.8" / _STABLE_DRIVER_NAME)
 
 
-def _stable_driver_manifest(bundle):
+def _stable_driver_manifest(bundle: Bundle) -> Path:
     return xng_executable(bundle).parent / "soapy" / "rtlsdr-stable-provenance.json"
 
 
-def stable_backend_available(bundle) -> bool:
+def stable_backend_available(bundle: Bundle) -> bool:
     """Return true only when the exact separately pinned backend is packaged."""
     if not _STABLE_DRIVER_SHA256:
         return False
@@ -216,7 +226,7 @@ def stable_backend_available(bundle) -> bool:
         return False
 
 
-def resolve_device_key(device_key, inventory):
+def resolve_device_key(device_key: object, inventory: object) -> str:
     """Validate an exact stable key against the current receiver inventory."""
     if not isinstance(device_key, str) or not _DEVICE_KEY.fullmatch(device_key):
         raise RadioDecoderError("The selected stable tuner key is invalid. Rescan devices.")
@@ -229,7 +239,7 @@ def resolve_device_key(device_key, inventory):
     return device_key
 
 
-def _sdr_selector(profile, bundle):
+def _sdr_selector(profile: dict[str, Any], bundle: Bundle) -> str:
     device_key = profile.get("device_key")
     if device_key not in (None, ""):
         if not isinstance(device_key, str) or not _DEVICE_KEY.fullmatch(device_key):
@@ -260,7 +270,7 @@ def _sdr_selector(profile, bundle):
     raise RadioDecoderError("Choose a tuner with a unique serial number for xng.")
 
 
-def resolve_device_serial(device_index, inventory):
+def resolve_device_serial(device_index: object, inventory: object) -> str:
     """Resolve the UI's current numeric selection to one unique RTL serial.
 
     `inventory` must be the same fresh, trusted device inventory used by the
@@ -283,11 +293,11 @@ def resolve_device_serial(device_index, inventory):
     return serial
 
 
-def _mhz(value):
+def _mhz(value: int) -> str:
     return f"{value / 1_000_000:.6f}".rstrip("0").rstrip(".")
 
 
-def _frequencies(profile):
+def _frequencies(profile: dict[str, Any]) -> tuple[int, int, list[int], float | None]:
     center = profile.get("frequency_hz")
     if type(center) is not int or not 100_000 <= center <= 2_000_000_000:
         raise RadioDecoderError("Enter the centre frequency in Hz for this radio mode.")
@@ -318,7 +328,7 @@ def _frequencies(profile):
     return center, rate, channels, gain
 
 
-def resolve_decoder(profile, bundle, port=None) -> list[str]:
+def resolve_decoder(profile: dict[str, Any], bundle: Bundle, port: int | None = None) -> list[str]:
     """Build argv for one xng mode, with JSON records on stdout.
 
     `port` is accepted to match the radio source resolver contract. JSON stdout

@@ -19,7 +19,7 @@ In **API Data**, choose eligible operations, provider spacing and daily/monthly 
 
 ## Marine
 
-Open **Settings → Data sharing → Marine** for individual partner tabs. On Windows you can also jump to a partner by name. Save the selected partner before changing stations. **Discard edits** reloads all destinations. Changes to a shared serial source require stopping the sources and disabling any partner using it first.
+Open **Settings → Data sharing → Marine** for individual partner tabs. On Windows you can also jump to a partner by name. Use Left and Right on the tabs or, in the browser, Home and End. Drafts stay separate while you switch partners. **Save** applies only to the selected partner. **Discard edits** reloads all destinations. Changes to a shared serial source require stopping the sources and disabling any partner using it first.
 
 For local reception choose **Air + sea** or **Sea**, then **Shipping → AIS sources**. Configure a serial AIS profile, usually 38,400 baud. A physical USB serial device and driver are required. Optional GGA/RMC fixes and own-vessel VDO stay local. Radio reception does not require a contributor account.
 
@@ -29,14 +29,14 @@ Before changing the serial port, disabling the source or deleting it, stop the s
 
 | Partner | What to confirm before enabling |
 | --- | --- |
-| [AISHub](https://www.aishub.net/join-us) | Check the station requirements and public location terms. Eligible contributors can request an [API key](https://www.aishub.net/api). |
+| [AISHub](https://www.aishub.net/join-us) | Check station coverage and public location terms. Registration alone does not qualify for [API access](https://www.aishub.net/api). |
 | [VesselFinder](https://stations.vesselfinder.com/become-partner) | Confirm the assigned feed. A Premium website account is not proof of API access. |
 | MyShipTracking | Obtain current partner instructions, station assignment and endpoint. |
-| MarineTraffic | Obtain a current assignment from the network or Kpler; do not reuse another station's port. |
+| MarineTraffic | Use a current station assignment. A contributor stream of your own data is not a network-wide REST key. Do not feed a return stream back to a provider. |
 | [ShipXplorer](https://www.shipxplorer.com/addcoverage) | Confirm NMEA over UDP and the assigned endpoint in the coverage process. |
-| PocketMariner / Boat Beacon | Ask for current receiver terms and transport. |
+| [PocketMariner / Boat Beacon](https://pocketmariner.com/ais-ship-tracking/cover-your-area/set-up-and-ais-shore-station/) | Confirm the UDP destination or request a dedicated station port. A station web view is not a contributor API contract. |
 | FleetMon | Confirm current service and station arrangements before using a historical destination. |
-| [aprs.fi](https://aprs.fi/page/api) | A named-object lookup API is not a contributor marine-area feed. Confirm separate feed acceptance. |
+| [aprs.fi](https://aprs.fi/page/ais_feeding) | Its published submission instructions require an account and an upload URL, not raw NMEA over UDP. Leave the slot off unless explicitly assigned a compatible UDP relay. Its [lookup API](https://aprs.fi/page/api) is separate. |
 | Shiptracker.live, CruiseMapper, VesselsValue | No verified self-service receiver or contributor API contract here. Keep disabled pending confirmation. |
 | Spire Maritime, Kpler | Ask the current partner network about station provisioning. Do not assume a commercial feed is included. |
 

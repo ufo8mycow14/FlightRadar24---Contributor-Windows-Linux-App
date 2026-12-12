@@ -8,8 +8,10 @@ ICAO address or a unique, exact callsign match.
 from __future__ import annotations
 
 from collections import OrderedDict, deque
-from collections.abc import Callable, Iterable
-from typing import Any
+from collections.abc import Callable, Hashable, Iterable
+from datetime import datetime, timezone
+from functools import partial
+from typing import TYPE_CHECKING, Any, IO, Protocol, TypeGuard
 import copy
 import ipaddress
 import json
@@ -23,6 +25,21 @@ import subprocess
 import threading
 import time
 import uuid
+
+if TYPE_CHECKING:
+    from .ais_reports import AISReceiver as _AISReceiver
+
+Record = dict[str, Any]
+DeviceInventory = list[Record] | tuple[Record, ...] | Record
+
+
+class SerialStream(Protocol):
+    def read(self, size: int, /) -> bytes: ...
+    def close(self) -> None: ...
+
+
+class MessageNormalizer(Protocol):
+    def __call__(self, protocol: str, value: Record, *, source_id: str) -> Record | None: ...
 
 
 MAX_PROFILES = 8
@@ -59,7 +76,7 @@ class RadioSourceError(ValueError):
     """A profile could not be accepted or started safely."""
 
 
-def _device_keys(value):
+def _device_keys(value: object) -> set[str]:
     values: Iterable[object]
     if isinstance(value, dict):
         values = (value.get("index"), value.get("serial"), value.get("key"))
@@ -71,14 +88,14 @@ def _device_keys(value):
             if item is not None and str(item).strip()}
 
 
-def _reserved_device_keys(values):
-    result = set()
+def _reserved_device_keys(values: Iterable[object]) -> set[str]:
+    result: set[str] = set()
     for value in values:
         result.update(_device_keys(value))
     return result
 
 
-def _non_live_payload(payload):
+def _non_live_payload(payload: object) -> bool:
     """Reject sensitive or non-live material before display or sharing."""
     source = payload.get("source") if isinstance(payload, dict) else None
     if isinstance(source, dict):
@@ -86,7 +103,7 @@ def _non_live_payload(payload):
         if isinstance(sdr, dict) and str(sdr.get("driver", "")).casefold() in {
                 "file", "iq-file", "playback", "recording"}:
             return True
-    def inspect(value, depth=0):
+    def inspect(value: object, depth: int = 0) -> bool:
         if depth > 12:
             return True
         if isinstance(value, dict):
@@ -106,12 +123,12 @@ def _non_live_payload(payload):
     return inspect(payload)
 
 
-def _number(value, low, high):
+def _number(value: object, low: float, high: float) -> TypeGuard[int | float]:
     return (isinstance(value, (int, float)) and not isinstance(value, bool)
-            and math.isfinite(value) and low <= value <= high)
+            and low <= value <= high and math.isfinite(value))
 
 
-def _host(value):
+def _host(value: object) -> str:
     if not isinstance(value, str) or not value or value.strip() != value or len(value) > 253:
         raise RadioSourceError("Enter a valid source host.")
     try:
@@ -126,13 +143,13 @@ def _host(value):
 class _LineFramer:
     """Bounded newline framing that drops an oversized record through its delimiter."""
 
-    def __init__(self, consume, reject):
+    def __init__(self, consume: Callable[[bytes], None], reject: Callable[[], None]) -> None:
         self.consume = consume
         self.reject = reject
         self.buffer = bytearray()
         self.discarding = False
 
-    def feed(self, data):
+    def feed(self, data: bytes) -> None:
         remaining = data
         while remaining:
             part, delimiter, remaining = remaining.partition(b"\n")
@@ -150,7 +167,7 @@ class _LineFramer:
                 self.consume(bytes(self.buffer).rstrip(b"\r"))
                 self.buffer.clear()
 
-    def finish_datagram(self):
+    def finish_datagram(self) -> None:
         if self.discarding:
             return
         if len(self.buffer) > MAX_LINE_BYTES:
@@ -161,7 +178,7 @@ class _LineFramer:
         self.discarding = False
 
 
-def validate_profile(value):
+def validate_profile(value: object) -> Record:
     """Validate and normalize one portable, credential-free source profile."""
     if not isinstance(value, dict):
         raise RadioSourceError("A radio source profile must be an object.")
@@ -270,7 +287,8 @@ def validate_profile(value):
             "gain": gain, "channels": list(channels)}
 
 
-def normalize_record(protocol, payload, *, profile_id, station_id, now=None):
+def normalize_record(protocol: str, payload: object, *, profile_id: str, station_id: str,
+                     now: float | None = None) -> Record | None:
     """Return a bounded normalized display event or None for malformed input."""
     if protocol not in PROTOCOLS or not isinstance(payload, dict):
         return None
@@ -298,7 +316,7 @@ def normalize_record(protocol, payload, *, profile_id, station_id, now=None):
         "flight": ("flight", "flight_id", "callsign"),
         "frequency": ("frequency", "freq", "frequency_khz"),
     }
-    event = {"id": uuid.uuid4().hex, "profile_id": profile_id,
+    event: Record = {"id": uuid.uuid4().hex, "profile_id": profile_id,
              "protocol": protocol, "station_id": station_id, "received_at": stamp}
     if protocol in ("adsb", "uat") and outer is not payload:
         frequency = outer.get("frequency_hz")
@@ -382,6 +400,18 @@ def normalize_record(protocol, payload, *, profile_id, station_id, now=None):
     return event if len(event) > 5 or allowed_native else None
 
 
+def _ais_batch(rows: list[dict[str, Any]], observed: float, timestamp: float) -> dict[str, Any] | None:
+    messages = []
+    for row in rows:
+        sentences = row.get('raw_nmea', '').splitlines()
+        if row.get('own_vessel') or not sentences or not all(line.startswith('!AIVDM,') for line in sentences):
+            return None
+        messages.append({'class': 'AIS', 'type': row['message_type'], 'mmsi': int(row['mmsi']),
+                         'channel': row['channel'], 'rxuxtime': int(observed), 'nmea': sentences})
+    return {'protocol': 'jsonaiscatcher', 'encodetime': datetime.fromtimestamp(timestamp, timezone.utc).strftime('%Y%m%d%H%M%S'),
+            'receiver': {'description': 'OmniRadar'}, 'msgs': messages}
+
+
 class RadioSources:
     """Persisted source profiles and bounded concurrent JSONL/network readers.
 
@@ -389,11 +419,21 @@ class RadioSources:
     decoder catalogue. No shell or command text from a profile is executed.
     """
 
-    def __init__(self, directory, *, bundle=None, share=None, sharing_enabled=None,
-                 reserved_devices=None, device_inventory=None, device_key_supported=None,
-                 decoder_catalog=None, decoder_resolver=None, socket_factory=None,
-                 popen_factory=None, message_normalizer=None, ais_receiver=None,
-                 serial_factory=None, marine_output=None, ship_alert=None):
+    def __init__(self, directory: str | Path, *, bundle: str | Path | None = None,
+                 share: Callable[[Record], object] | None = None,
+                 sharing_enabled: Callable[[], bool] | None = None,
+                 reserved_devices: Callable[[], Iterable[object]] | None = None,
+                 device_inventory: Callable[[], DeviceInventory] | None = None,
+                 device_key_supported: Callable[[], bool] | None = None,
+                 decoder_catalog: Callable[[], list[Record]] | None = None,
+                 decoder_resolver: Callable[[Record, Path | None], list[str]] | None = None,
+                 socket_factory: Callable[[int, int], socket.socket] | None = None,
+                 popen_factory: Callable[..., subprocess.Popen[bytes]] | None = None,
+                 message_normalizer: MessageNormalizer | None = None,
+                 ais_receiver: _AISReceiver | None = None,
+                 serial_factory: Callable[[str, int], SerialStream] | None = None,
+                 marine_output: Callable[[str, tuple[str, ...]], None] | None = None,
+                 ship_alert: Callable[[Record], None] | None = None) -> None:
         self.path = Path(directory) / "radio-sources.sqlite3"
         self.share = share
         self.sharing_enabled = sharing_enabled or (lambda: False)
@@ -425,29 +465,31 @@ class RadioSources:
         self.popen_factory = popen_factory or subprocess.Popen
         self._lock = threading.RLock()
         self._lifecycle_lock = threading.RLock()
-        self._profiles = {}
-        self._workers = {}
+        self._profiles: dict[str, Record] = {}
+        self._workers: dict[str, _ProfileWorker] = {}
         self._events: deque[dict[str, Any]] = deque(maxlen=MAX_MESSAGES)
         self._marine_events: deque[dict[str, Any]] = deque(maxlen=MAX_MESSAGES)
-        self._identities = OrderedDict()
+        self._identities: OrderedDict[str, Record] = OrderedDict()
         self._selection_revision = 0
         self._initialize()
         self._load()
     @staticmethod
-    def _open_serial(port, baudrate):
+    def _open_serial(port: str, baudrate: int) -> SerialStream:
         try:
             import serial
         except ImportError as error:
             raise RadioSourceError("Serial input requires the installed pyserial package.") from error
-        return serial.Serial(port=port, baudrate=baudrate, timeout=0.5)
-    def _default_device_key_support(self):
+        stream: SerialStream = serial.Serial(port=port, baudrate=baudrate, timeout=0.5)
+        return stream
+
+    def _default_device_key_support(self) -> bool:
         try:
             from .radio_decoders import stable_backend_available
             return bool(stable_backend_available(self.bundle))
         except (ImportError, OSError, ValueError):
             return False
 
-    def _initialize(self):
+    def _initialize(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         connection = sqlite3.connect(self.path, timeout=5)
         try:
@@ -458,7 +500,7 @@ class RadioSources:
         finally:
             connection.close()
 
-    def _load(self):
+    def _load(self) -> None:
         connection = sqlite3.connect(self.path, timeout=5)
         try:
             rows = connection.execute("SELECT body FROM radio_source_profiles ORDER BY updated,id").fetchall()
@@ -469,15 +511,15 @@ class RadioSources:
             raise RadioSourceError("The saved radio source profile count exceeds the supported limit.")
         self._profiles = {item["id"]: item for item in profiles}
 
-    def settings(self):
+    def settings(self) -> Record:
         with self._lock:
             profiles = [copy.deepcopy(value) for value in self._profiles.values()]
         return {"profiles": profiles, "catalog": copy.deepcopy(self.decoder_catalog())}
 
-    def configure(self, profiles):
+    def configure(self, profiles: object) -> Record:
         with self._lifecycle_lock:
             return self._configure(profiles)
-    def _configure(self, profiles):
+    def _configure(self, profiles: object) -> Record:
         if not isinstance(profiles, list) or len(profiles) > MAX_PROFILES:
             raise RadioSourceError(f"Configure no more than {MAX_PROFILES} radio source profiles.")
         normalized = [validate_profile(item) for item in profiles]
@@ -518,36 +560,37 @@ class RadioSources:
         # Saving configuration does not change active radio processes.
         return self.settings()
 
-    def claimed_devices(self):
+    def claimed_devices(self) -> set[str | int]:
         with self._lock:
             workers = list(self._workers.values())
         return {value for worker in workers for value in worker.device_aliases
                 if worker.claims_device}
-    def claimed_indices(self):
+    def claimed_indices(self) -> set[int]:
         with self._lock:
             workers = list(self._workers.values())
         return {int(index) for worker in workers if worker.device_reservation_active
                 for index in [((worker.profile.get("_device_aliases") or {}).get("index"))]
                 if isinstance(index, (int, str)) and str(index).isdigit()}
     @property
-    def device_reservation_lock(self):
+    def device_reservation_lock(self) -> threading.RLock:
         """Lock shared with receiver starts/scans while hardware claims change."""
         return self._lifecycle_lock
-    def reserved_device_aliases(self):
+    def reserved_device_aliases(self) -> set[str | int]:
         """Return receiver aliases held from worker creation until stop/exit."""
         with self._lock:
             workers = list(self._workers.values())
         return {value for worker in workers for value in worker.device_aliases
                 if worker.device_reservation_active}
     @property
-    def running(self):
+    def running(self) -> bool:
         with self._lock:
             return any(worker.thread.is_alive() for worker in self._workers.values())
     @property
-    def selection_revision(self):
+    def selection_revision(self) -> int:
         with self._lock:
             return self._selection_revision
-    def _resolve_device(self, profile, inventory=None, stable_supported=None):
+    def _resolve_device(self, profile: Record, inventory: DeviceInventory | None = None,
+                        stable_supported: bool | None = None) -> Record:
         rows = self.device_inventory() if inventory is None else inventory
         rows = rows or []
         selector = profile.get("device_index")
@@ -597,10 +640,10 @@ class RadioSources:
                                         "key": key}
         return resolved
 
-    def start(self):
+    def start(self) -> Record:
         with self._lifecycle_lock:
             return self._start()
-    def _start(self):
+    def _start(self) -> Record:
         with self._lock:
             if self._workers:
                 return self.snapshot()
@@ -654,10 +697,10 @@ class RadioSources:
             worker.start()
         return self.snapshot()
 
-    def stop(self):
+    def stop(self) -> Record:
         with self._lifecycle_lock:
             return self._stop()
-    def _stop(self):
+    def _stop(self) -> Record:
         with self._lock:
             workers = list(self._workers.values())
         for worker in workers:
@@ -673,12 +716,12 @@ class RadioSources:
         if remaining:
             raise RadioSourceError("One or more radio source workers are still shutting down; receiver claims remain reserved.")
         return self.snapshot()
-    def refresh(self):
+    def refresh(self) -> Record:
         with self._lifecycle_lock:
             self._stop()
             return self._start()
 
-    def snapshot(self, *, include_messages=True):
+    def snapshot(self, *, include_messages: bool = True) -> Record:
         with self._lock:
             workers = dict(self._workers)
             profiles = [worker.snapshot() if worker else self._profile_status(value)
@@ -688,11 +731,11 @@ class RadioSources:
             if include_messages:
                 result["messages"] = [copy.deepcopy(value) for value in self._events]
             return result
-    def marine_snapshot(self):
+    def marine_snapshot(self) -> list[Record]:
         with self._lock:
             return [copy.deepcopy(value) for value in self._marine_events]
 
-    def shipping(self, selected=''):
+    def shipping(self, selected: str = '') -> Record:
         now = time.time()
         with self._lock:
             profiles = [row for row in self.snapshot(include_messages=False)['profiles'] if row['protocol'] == 'ais']
@@ -710,12 +753,12 @@ class RadioSources:
                     'fixes': fixes, 'received_at': now, 'active': len(active)}
 
     @staticmethod
-    def _profile_status(profile):
+    def _profile_status(profile: Record) -> Record:
         return {**copy.deepcopy(profile), "state": "stopped", "connected": False,
                 "received": 0, "accepted": 0, "rejected": 0,
                 "last_message_at": None, "error": ""}
 
-    def matches(self, icao, callsign="", registration=""):
+    def matches(self, icao: str, callsign: str = "", registration: str = "") -> Record | None:
         """Return metadata only when one live source record matches unambiguously."""
         now = time.time()
         key = str(icao or "").strip().upper()
@@ -758,7 +801,7 @@ class RadioSources:
                 result.setdefault("flight_number", result["flight"])
             result.update({"provider": "Radio source", "received_at": ordered[0]["received_at"]})
             return result or None
-    def messages_for(self, icao, callsign="", registration=""):
+    def messages_for(self, icao: str, callsign: str = "", registration: str = "") -> list[Record]:
         """Return bounded, local decoder evidence attributable to one identity."""
         key = str(icao or "").strip().upper()
         call = str(callsign or "").strip().upper()
@@ -793,7 +836,7 @@ class RadioSources:
                     and (event.get("text") or event.get("decoder_data"))]
             return [copy.deepcopy(event) for event in rows[-20:]]
 
-    def _accept(self, profile, payload, *, stream=None):
+    def _accept(self, profile: Record, payload: object, *, stream: Hashable | None = None) -> bool:
         if not isinstance(payload, dict) or _non_live_payload(payload):
             return False
         timestamp = time.time()
@@ -812,22 +855,16 @@ class RadioSources:
                     return False
                 self._marine_events.extend(copy.deepcopy(rows))
                 self._selection_revision += 1
+            observed = payload.get('rxuxtime', timestamp)
+            if type(observed) not in (int, float) or not timestamp - 30 <= observed <= timestamp + 5:
+                return True
             if self.ship_alert:
-                observed = payload.get('rxuxtime', timestamp)
-                if type(observed) in (int, float) and timestamp - 30 <= observed <= timestamp + 5:
-                    for row in rows:
-                        self.ship_alert(row)
-            if not any(row.get('own_vessel') for row in rows):
-                clean = {key:payload[key] for key in ('class','device','nmea','rxuxtime') if key in payload}
-                if 'body' in payload:
-                    clean = {'mode':'ais', 'body':{key:payload['body'][key] for key in ('type','mmsi','msg_type','nmea')}}
-                sentences = [clean.get('nmea')] if isinstance(clean.get('nmea'), str) else clean.get('nmea')
-                if 'body' in clean:
-                    sentences = clean['body']['nmea']
-                if isinstance(sentences, str):
-                    sentences = [sentences]
-                if sentences and all(isinstance(line, str) and line.startswith('!AIVDM') for line in sentences):
-                    self._share_event(profile, None, timestamp, payload_override=clean)
+                for row in rows:
+                    self.ship_alert(row)
+            if profile['share'] and profile['station_id'] and profile['source'] != 'decoder':
+                batch = _ais_batch(rows, observed, timestamp)
+                if batch:
+                    self._share_event(profile, None, timestamp, payload_override=batch)
             return True
         if protocol == "sonde":
             try:
@@ -837,14 +874,14 @@ class RadioSources:
                 return False
             if not isinstance(normalized, dict):
                 return False
-            event = self._normalized_event(profile, normalized, timestamp)
-            if not event:
+            sonde = self._normalized_event(profile, normalized, timestamp)
+            if not sonde:
                 return False
             with self._lock:
-                self._marine_events.append(event)
+                self._marine_events.append(sonde)
                 self._selection_revision += 1
-            self._share_event(profile, event, timestamp,
-                              payload_override=event.get("decoder_data"))
+            self._share_event(profile, sonde, timestamp,
+                              payload_override=sonde.get("decoder_data"))
             return True
         normalized = None
         if self.message_normalizer and protocol not in ("adsb", "ais"):
@@ -872,7 +909,7 @@ class RadioSources:
         self._share_event(profile, event, timestamp, payload_override=share_payload)
         return True
     @staticmethod
-    def _normalized_event(profile, normalized, timestamp):
+    def _normalized_event(profile: Record, normalized: Record, timestamp: float) -> Record:
         event = {"id": uuid.uuid4().hex, "profile_id": profile["id"],
                  "protocol": profile["protocol"], "station_id": profile["station_id"],
                  "received_at": timestamp}
@@ -883,7 +920,8 @@ class RadioSources:
         if isinstance(decoder_payload, dict):
             event["decoder_data"] = copy.deepcopy(decoder_payload)
         return event
-    def _share_event(self, profile, event, timestamp, *, payload_override=None):
+    def _share_event(self, profile: Record, event: Record | None, timestamp: float, *,
+                     payload_override: Record | None = None) -> None:
         protocol = profile["protocol"]
         is_nmea = protocol == "ais" and isinstance(payload_override, dict) \
             and isinstance(payload_override.get("sentence"), str)
@@ -909,7 +947,7 @@ class RadioSources:
         except Exception:
             pass
 
-    def _purge_locked(self, now):
+    def _purge_locked(self, now: float) -> None:
         cutoff = now - IDENTITY_TTL
         changed = False
         for key, value in list(self._identities.items()):
@@ -924,7 +962,7 @@ class RadioSources:
 
 
 class _ProfileWorker:
-    def __init__(self, owner, profile):
+    def __init__(self, owner: RadioSources, profile: Record) -> None:
         self.owner, self.profile = owner, profile
         self._stream_id = object()
         self.device_keys = set(profile.get("_device_alias_keys", _device_keys(profile.get("device_index"))))
@@ -934,15 +972,15 @@ class _ProfileWorker:
             self.device_aliases += (profile["serial_port"],)
         self.stop_event = threading.Event()
         self.thread = threading.Thread(target=self._run, name=f"radio-source-{profile['id'][:8]}", daemon=True)
-        self.process = None
-        self.connections = []
+        self.process: subprocess.Popen[bytes] | None = None
+        self.connections: list[socket.socket | SerialStream] = []
         self.lock = threading.RLock()
         self.state = "starting"
         self.error = ""
         self.received = self.accepted = self.rejected = 0
-        self.last_message_at = None
+        self.last_message_at: float | None = None
     @property
-    def claims_device(self):
+    def claims_device(self) -> bool:
         with self.lock:
             process = self.process
         if process is None:
@@ -952,15 +990,15 @@ class _ProfileWorker:
         except Exception:
             return False
     @property
-    def device_reservation_active(self):
+    def device_reservation_active(self) -> bool:
         with self.lock:
             state_active = self.state in {"starting", "receiving", "reconnecting", "stopping"}
         return state_active or self.claims_device
 
-    def start(self):
+    def start(self) -> None:
         self.thread.start()
 
-    def stop(self):
+    def stop(self) -> None:
         self.stop_event.set()
         with self.lock:
             process = self.process
@@ -1005,7 +1043,7 @@ class _ProfileWorker:
             self.state = "stopped" if not self.thread.is_alive() else "stopping"
             self.connections.clear()
 
-    def snapshot(self):
+    def snapshot(self) -> Record:
         with self.lock:
             profile = {key: copy.deepcopy(value) for key, value in self.profile.items()
                        if not key.startswith("_") and key != "device_serial"}
@@ -1014,7 +1052,7 @@ class _ProfileWorker:
                     "accepted": self.accepted, "rejected": self.rejected,
                     "last_message_at": self.last_message_at, "error": self.error[:240]}
 
-    def _run(self):
+    def _run(self) -> None:
         try:
             if self.profile["source"] == "decoder":
                 self._run_decoder()
@@ -1035,13 +1073,11 @@ class _ProfileWorker:
                 if self.state != "error":
                     self.state = "stopped"
 
-    def _run_decoder(self):
+    def _run_decoder(self) -> None:
         resolver = self.owner.decoder_resolver
         if resolver is None:
             raise RadioSourceError("No installed decoder launcher is available for this source.")
         launch_profile = copy.deepcopy(self.profile)
-        launch_profile["airframes_share_enabled"] = bool(
-            launch_profile["share"] and self.owner.sharing_enabled())
         feed_allowed = bool(launch_profile["share"] and launch_profile["station_id"]
                             and self.owner.sharing_enabled()
                             and any(row.get("protocol") == launch_profile["protocol"]
@@ -1093,7 +1129,7 @@ class _ProfileWorker:
                 except OSError:
                     pass
 
-    def _run_tcp_client(self):
+    def _run_tcp_client(self) -> None:
         while not self.stop_event.is_set():
             connection = None
             try:
@@ -1131,7 +1167,7 @@ class _ProfileWorker:
                         pass
             self.stop_event.wait(2)
 
-    def _run_tcp_listener(self):
+    def _run_tcp_listener(self) -> None:
         family = socket.AF_INET6 if ":" in self.profile["host"] else socket.AF_INET
         listener = self.owner.socket_factory(family, socket.SOCK_STREAM)
         try:
@@ -1166,7 +1202,7 @@ class _ProfileWorker:
             self._remove_connection(listener)
             listener.close()
 
-    def _run_serial(self):
+    def _run_serial(self) -> None:
         while not self.stop_event.is_set():
             stream = None
             try:
@@ -1189,7 +1225,7 @@ class _ProfileWorker:
                         pass
             self.stop_event.wait(2)
 
-    def _read_serial(self, stream):
+    def _read_serial(self, stream: SerialStream) -> None:
         framer = _LineFramer(self._consume_line, self._rejected)
         while not self.stop_event.is_set():
             chunk = stream.read(4096)
@@ -1197,7 +1233,7 @@ class _ProfileWorker:
                 continue
             framer.feed(chunk)
 
-    def _run_udp_listener(self):
+    def _run_udp_listener(self) -> None:
         family = socket.AF_INET6 if ":" in self.profile["host"] else socket.AF_INET
         listener = self.owner.socket_factory(family, socket.SOCK_DGRAM)
         try:
@@ -1213,16 +1249,14 @@ class _ProfileWorker:
                 if len(data) > MAX_DATAGRAM_BYTES:
                     self._rejected()
                     continue
-                framer = _LineFramer(
-                    lambda line, sender=address: self._consume_line(line, sender=sender),
-                    self._rejected)
+                framer = _LineFramer(partial(self._consume_line, sender=address), self._rejected)
                 framer.feed(data)
                 framer.finish_datagram()
         finally:
             self._remove_connection(listener)
             listener.close()
 
-    def _set_connection(self, connection, *, state="receiving"):
+    def _set_connection(self, connection: socket.socket | SerialStream, *, state: str = "receiving") -> None:
         if state == 'receiving' and self.profile['protocol'] == 'ais':
             self._reset_ais()
         with self.lock:
@@ -1230,14 +1264,14 @@ class _ProfileWorker:
             self.state = state
             self.error = ""
 
-    def _remove_connection(self, connection):
+    def _remove_connection(self, connection: socket.socket | SerialStream) -> None:
         with self.lock:
             if connection in self.connections:
                 self.connections.remove(connection)
             if not self.stop_event.is_set():
                 self.state = "reconnecting"
 
-    def _read_socket(self, connection):
+    def _read_socket(self, connection: socket.socket) -> None:
         framer = _LineFramer(self._consume_line, self._rejected)
         while not self.stop_event.is_set():
             try:
@@ -1248,7 +1282,7 @@ class _ProfileWorker:
                 return
             framer.feed(chunk)
 
-    def _read_lines(self, stream):
+    def _read_lines(self, stream: IO[bytes]) -> None:
         while not self.stop_event.is_set():
             line = stream.readline(MAX_LINE_BYTES + 3)
             if not line:
@@ -1264,20 +1298,23 @@ class _ProfileWorker:
                 continue
             self._consume_line(content)
 
-    def _reset_ais(self):
+    def _reset_ais(self) -> None:
         with self.owner._lock:
             self.owner.gps_fixes.pop(self.profile['id'], None)
             if self.owner.ais_receiver and hasattr(self.owner.ais_receiver, 'reset_source'):
                 self.owner.ais_receiver.reset_source(self.profile['id'])
 
-    def _reset_stream_framing(self):
+    def _reset_stream_framing(self) -> None:
         # Reopening the same port may connect a different receiver.
         self._stream_id = object()
 
-    def _accept_nmea(self, text, sender):
+    def _accept_nmea(self, text: str, sender: Hashable | None) -> bool:
         stamp = time.time()
         with self.owner._lock:
-            result = self.owner.ais_receiver.ingest_sentence(
+            receiver = self.owner.ais_receiver
+            if receiver is None:
+                return False
+            result = receiver.ingest_sentence(
                 text, self.profile["id"], stamp, stream=(self._stream_id, sender))
             if result is None:
                 return False
@@ -1297,7 +1334,7 @@ class _ProfileWorker:
                                             payload_override={"sentence": sentence})
         return True
 
-    def _consume_line(self, line, *, sender=None):
+    def _consume_line(self, line: bytes, *, sender: Hashable | None = None) -> None:
         if not line:
             return
         with self.lock:
@@ -1332,7 +1369,7 @@ class _ProfileWorker:
         else:
             self._rejected()
 
-    def _rejected(self):
+    def _rejected(self) -> None:
         with self.lock:
             self.rejected += 1
 

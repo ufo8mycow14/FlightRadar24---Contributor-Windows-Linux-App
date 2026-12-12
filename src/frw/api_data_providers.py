@@ -1,7 +1,10 @@
 """Small, bounded HTTP clients for public aircraft-data APIs."""
 from __future__ import annotations
-from collections.abc import Iterable
-from typing import Any, TypeGuard
+from collections.abc import Callable, Iterable, Mapping
+from email.message import Message
+from http.client import HTTPException, HTTPMessage
+from pathlib import Path
+from typing import Any, IO, TypeGuard
 
 import datetime as dt
 import hashlib
@@ -20,7 +23,13 @@ _FLIGHTAWARE_AIRPORT_PATH = re.compile(
 )
 
 
-def _flightaware_airport_info_url(value):
+Headers = Message | Mapping[str, str]
+Query = Mapping[str, str | float]
+RequestJson = Callable[[str, Query, dict[str, str]], tuple[dict[str, Any], Headers]]
+AircraftRows = tuple[list[dict[str, Any]], int | None]
+
+
+def _flightaware_airport_info_url(value: object) -> str | None:
     """Keep a documented airport reference as inert text, never as a link."""
     if not isinstance(value, str):
         return None
@@ -50,14 +59,15 @@ MAX_RETRY_SECONDS = 366 * 86400
 class ProviderError(Exception):
     """Sanitised provider failure with retry metadata for the quota scheduler."""
 
-    def __init__(self, message, *, retry_after=None, status=0):
+    def __init__(self, message: str, *, retry_after: int | None = None, status: int = 0) -> None:
         super().__init__(message)
         self.retry_after = retry_after
         self.status = status
 
 
 class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, request, fp, code, message, headers, new_url):
+    def redirect_request(self, req: urllib.request.Request, fp: IO[bytes], code: int, msg: str,
+                         headers: HTTPMessage, newurl: str) -> None:
         return None
 
 
@@ -73,19 +83,21 @@ class ApiDataProviders:
         'aeroapi.flightaware.com', 'api.planefinder.net',
     })
 
-    def __init__(self, directory=None, *, opener=None, clock=time.time):
+    def __init__(self, directory: str | Path | None = None, *, opener: urllib.request.OpenerDirector | None = None,
+                 clock: Callable[[], float] = time.time) -> None:
         self._opener = opener or urllib.request.build_opener(_NoRedirectHandler())
         self._clock = clock
         self._token_lock = threading.Lock()
-        self._token_credentials = None
-        self._token = None
+        self._token_credentials: tuple[str, bytes] | None = None
+        self._token: str | None = None
         self._token_expires_at = 0.0
         self._credential_revision = 0
         self._token_epoch = 0
         from .api_data_allowance import FlightAwareAllowance
         self._flightaware_allowance = FlightAwareAllowance(directory, clock=clock)
 
-    def fetch(self, provider, kind, *, bounds, ident, credentials):
+    def fetch(self, provider: str, kind: str, *, bounds: str, ident: str,
+              credentials: dict[str, Any] | None) -> AircraftRows:
         if provider not in ('opensky', 'flightaware'):
             if provider == 'planefinder':
                 from .api_data_planefinder import fetch_planefinder
@@ -98,7 +110,7 @@ class ApiDataProviders:
             return self._opensky(kind, bounds, ident, credentials or {})
         return self._flightaware(kind, bounds, ident, credentials or {})
 
-    def forget_credentials(self, provider, *, revision=None):
+    def forget_credentials(self, provider: str, *, revision: int | None = None) -> None:
         """Discard cached access tokens when a saved credential is replaced or removed."""
         if provider != 'opensky':
             return
@@ -110,7 +122,7 @@ class ApiDataProviders:
             self._token = None
             self._token_expires_at = 0.0
 
-    def _opensky(self, kind, bounds, ident, credentials):
+    def _opensky(self, kind: str, bounds: str, ident: str, credentials: dict[str, Any]) -> AircraftRows:
         if kind == 'flights':
             raise ProviderError('OpenSky does not provide this flight-detail lookup.', status=400)
         params: dict[str, str | float] = {}
@@ -142,7 +154,7 @@ class ApiDataProviders:
                 if isinstance(state, list)]
         return [row for row in rows if row], remaining
 
-    def _opensky_token(self, client_id, client_secret, revision=0):
+    def _opensky_token(self, client_id: str, client_secret: str, revision: int = 0) -> str:
         key = (client_id, hashlib.sha256(client_secret.encode('utf-8')).digest())
         with self._token_lock:
             if revision != self._credential_revision:
@@ -180,7 +192,7 @@ class ApiDataProviders:
             self._token_expires_at = self._clock() + max(1, min(lifetime - 30, 1800))
             return self._token
 
-    def _flightaware(self, kind, bounds, ident, credentials):
+    def _flightaware(self, kind: str, bounds: str, ident: str, credentials: dict[str, Any]) -> AircraftRows:
         api_key = credentials.get('api_key', '')
         if not api_key:
             raise ProviderError('FlightAware AeroAPI needs an API key.', status=400)
@@ -201,9 +213,8 @@ class ApiDataProviders:
             flights = payload.get('flights') if isinstance(payload, dict) else None
             if not isinstance(flights, list):
                 raise ProviderError('FlightAware returned an unexpected flight response.')
-            rows = [_flightaware_row(flight) for flight in flights if isinstance(flight, dict)]
             wanted = ident.casefold()
-            rows = [row for row in rows if row and wanted in (
+            rows = [row for row in _flightaware_rows(flights) if wanted in (
                 str(row.get('callsign', '')).casefold(),
                 str(row.get('ident_icao', '')).casefold(),
                 str(row.get('ident_iata', '')).casefold(),
@@ -224,11 +235,10 @@ class ApiDataProviders:
         flights = payload.get('flights') if isinstance(payload, dict) else None
         if not isinstance(flights, list):
             raise ProviderError('FlightAware returned an unexpected positions response.')
-        rows = [_flightaware_row(flight) for flight in flights if isinstance(flight, dict)]
-        rows = [row for row in rows if row]
-        return rows, None
+        return _flightaware_rows(flights), None
 
-    def _request_json(self, url, params, headers, *, method='GET', body=None):
+    def _request_json(self, url: str, params: Query, headers: dict[str, str], *, method: str = 'GET',
+                      body: bytes | None = None) -> tuple[dict[str, Any], Headers]:
         parsed = urllib.parse.urlsplit(url)
         if (parsed.scheme != 'https' or parsed.hostname not in self.ALLOWED_HOSTS
                 or parsed.username or parsed.password or parsed.port not in (None, 443)):
@@ -259,11 +269,11 @@ class ApiDataProviders:
                                 retry_after=retry, status=error.code) from None
         except ProviderError:
             raise
-        except (urllib.error.URLError, TimeoutError, OSError):
+        except (HTTPException, OSError):
             raise ProviderError('The provider could not be reached. Please try again later.') from None
 
 
-def _bounds(value):
+def _bounds(value: str) -> tuple[float, float, float, float]:
     try:
         parts = [float(part.strip()) for part in value.split(',')]
         north, south, west, east = parts
@@ -275,7 +285,7 @@ def _bounds(value):
     return north, south, west, east
 
 
-def _opensky_row(state):
+def _opensky_row(state: list[Any]) -> dict[str, Any] | None:
     if len(state) < 11:
         return None
     address = state[0] if _is_icao(state[0]) else None
@@ -352,7 +362,11 @@ def _opensky_row(state):
     return row if address or row.get('latitude') is not None or callsign else None
 
 
-def _flightaware_row(flight):
+def _flightaware_rows(flights: list[object]) -> list[dict[str, Any]]:
+    return [row for flight in flights if isinstance(flight, dict) and (row := _flightaware_row(flight))]
+
+
+def _flightaware_row(flight: dict[str, Any]) -> dict[str, Any] | None:
     row: dict[str, Any] = {}
     ident = flight.get('ident')
     # Callsigns are flight idents. The FAA flight id is provider metadata, not
@@ -489,15 +503,15 @@ def _flightaware_row(flight):
     return row or None
 
 
-def _is_icao(value):
+def _is_icao(value: object) -> TypeGuard[str]:
     return isinstance(value, str) and len(value) == 6 and all(char in '0123456789abcdefABCDEF' for char in value)
 
 
-def _valid_ident(value):
+def _valid_ident(value: str) -> bool:
     return len(value) <= 16 and all(char.isalnum() or char in '-*' for char in value)
 
 
-def _is_registration(value):
+def _is_registration(value: str) -> bool:
     return ('-' in value and len(value) >= 5
             or (value.startswith('N') and len(value) >= 4
                 and value[1:2].isdigit() and value[1:].isalnum()))
@@ -505,10 +519,10 @@ def _is_registration(value):
 
 def _finite(value: object, lower: float, upper: float) -> TypeGuard[int | float]:
     return (isinstance(value, (int, float)) and not isinstance(value, bool)
-            and math.isfinite(value) and lower <= value <= upper)
+            and lower <= value <= upper and math.isfinite(value))
 
 
-def _parse_time(value):
+def _parse_time(value: object) -> float | None:
     if not isinstance(value, str):
         return None
     try:
@@ -520,7 +534,7 @@ def _parse_time(value):
         return None
 
 
-def _integer_header(headers, name):
+def _integer_header(headers: Headers, name: str) -> int | None:
     try:
         value = headers.get(name)
         return max(0, int(value)) if value is not None else None
@@ -528,7 +542,7 @@ def _integer_header(headers, name):
         return None
 
 
-def _retry_after(value):
+def _retry_after(value: str | None) -> int | None:
     if not value:
         return None
     try:
@@ -542,7 +556,7 @@ def _retry_after(value):
             return None
 
 
-def _safe_http_message(status, headers):
+def _safe_http_message(status: int, headers: Headers | None) -> str:
     if status == 429:
         retry = _retry_after(headers.get('Retry-After')) if headers else None
         if retry is not None:

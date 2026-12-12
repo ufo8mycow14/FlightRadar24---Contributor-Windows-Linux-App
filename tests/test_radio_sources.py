@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
 from frw.radio_sources import MAX_LINE_BYTES, MAX_PROFILES, RadioSourceError, RadioSources, validate_profile
+from test_ais_reports import _class_a
 
 
 def _catalog():
@@ -28,14 +29,6 @@ def _profile(**overrides):
              "station_id": "station-1", "enabled": True, "share": False}
     value.update(overrides)
     return value
-
-
-class _Ais:
-    def feed_json(self, payload, source_id="default", received_at=None):
-        return [{"mmsi": "123456789", "name": "VESSEL", "received_at": received_at}]
-
-    def feed_nmea(self, sentence, source_id="default", received_at=None):
-        return [{"mmsi": "123456789", "name": "VESSEL", "received_at": received_at}]
 
 
 class _Process:
@@ -328,13 +321,16 @@ class RadioSourceTests(unittest.TestCase):
     def test_ais_stays_in_marine_snapshot_and_can_share_raw_json(self):
         sent = []
         with tempfile.TemporaryDirectory() as directory:
-            manager = self.make_sources(directory, ais_receiver=_Ais(), share=sent.append,
-                                        sharing_enabled=lambda: True)
+            manager = self.make_sources(directory, share=sent.append, sharing_enabled=lambda: True)
             profile = validate_profile(_profile(protocol="ais", share=True, source="udp"))
-            self.assertTrue(manager._accept(profile, {"nmea": "!AIVDM"}))
+            line = _class_a(123456789)
+            self.assertFalse(manager._accept(profile, {"nmea": "!AIVDM"}))
+            self.assertTrue(manager._accept(profile, {"class": "AIS", "device": "AIS-catcher", "nmea": [line]}))
             self.assertEqual(manager.snapshot()["messages"], [])
             self.assertEqual(manager.marine_snapshot()[0]["mmsi"], "123456789")
-            self.assertEqual(sent[0]["protocol"], "ais")
+            outgoing, = sent
+            self.assertEqual(outgoing["protocol"], "ais")
+            self.assertEqual(outgoing["payload"]["msgs"][0]["nmea"], [line])
 
     def test_sonde_stays_out_of_aircraft_identity_matching(self):
         with tempfile.TemporaryDirectory() as directory:

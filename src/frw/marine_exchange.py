@@ -29,14 +29,14 @@ from .fr24_api import validate_api_settings
 
 
 PARTNERS = {
-    'AISHub': 'Contributor station required. API access is a separate eligibility decision.',
+    'AISHub': 'Request a station assignment. API access depends on qualifying coverage, not simply registering.',
     'VesselFinder': 'Request an AIS partnership. Premium website access is not an API key.',
     'MyShipTracking': 'Confirm a station agreement and assigned feed destination first.',
-    'MarineTraffic': 'Use the station details assigned by MarineTraffic / Kpler.',
+    'MarineTraffic': 'Use the assigned station destination. A contributor return stream is not a REST API key.',
     'ShipXplorer': 'Choose NMEA over UDP during coverage registration.',
-    'PocketMariner / Boat Beacon': 'Ask for current receiver instructions. Do not send to an old directory address.',
+    'PocketMariner / Boat Beacon': 'Confirm the UDP destination or request a dedicated station port. A web view is not API access.',
     'FleetMon': 'Legacy service. Confirm current arrangements with Kpler.',
-    'aprs.fi': 'Confirm acceptance of your local feed with the operator.',
+    'aprs.fi': 'The published AIS upload requires an account, not raw UDP. Leave disabled unless assigned a compatible UDP relay.',
     'Shiptracker.live': 'No verified self-service receiver contract.',
     'CruiseMapper': 'No verified self-service receiver contract.',
     'VesselsValue': 'Commercial data service. No verified self-service receiver contract.',

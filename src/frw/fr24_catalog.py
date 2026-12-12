@@ -1,4 +1,5 @@
 """Reviewed Flightradar24 API catalog for optional on-demand lookups."""
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -103,7 +104,7 @@ BY_KEY = {endpoint.key: endpoint for endpoint in ENDPOINTS}
 MAX_RESPONSE_CHARS = 8 * 1024 * 1024
 
 
-def make_query(endpoint_key, values):
+def make_query(endpoint_key: str, values: Mapping[str, object]) -> tuple[str, dict[str, str]]:
     """Build a bounded query using only the selected reviewed endpoint fields."""
     endpoint = BY_KEY.get(endpoint_key)
     if endpoint is None:
@@ -185,7 +186,7 @@ def make_query(endpoint_key, values):
     return endpoint.path, params
 
 
-def _parse_utc(value):
+def _parse_utc(value: str) -> datetime:
     try:
         return datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ")
     except ValueError as exc:

@@ -1,4 +1,4 @@
-# OmniRadar local API · 2.3.1
+# OmniRadar local API · 2.3.2
 
 The native UI calls `Controller.execute` directly. The optional headless server exposes the same operations on `127.0.0.1`. This is a local application interface, not a public tracking service. Use the port and bearer token for the running session only. Never put a token in a query string, diagnostic log or shared file. Do not forward the listener to another host. A token can control radios, reveal private data and shut down the process.
 
@@ -89,7 +89,13 @@ The automatic interval is 15–3,600 seconds. Enter `bounds` as `north,south,wes
 
 For `/api/api-data/refresh`, `{"kind":"positions"}` uses balanced routing. `{"kind":"flights","provider":"flightaware","ident":"TEST21"}` permits only the named adapter. **These examples can spend credits if submitted.** Automatic position requests never schedule named flights. Provider results are display data, not locally received observations. See [providers](PROVIDERS.md).
 
+Attempt caps use UTC days and months. If the station clock moves behind a recorded attempt period, that provider pauses until the clock catches up. A damaged usage or routing file pauses requests; changing preferences does not repair or clear the file. Preserve the original records when recovering the station. No local allowance check guarantees an external bill.
+
 ## Shipping contract
+
+Ship alert timestamps and quiet hours use the station clock. Cooldowns, the continuous-sighting window and the 20-event rolling minute measure elapsed time. Moving the clock does not grant another minute of events or prevent the previous minute expiring. Suppressed events are not replayed.
+
+Airframes sharing is independent of `/api/marine/settings`. When both Airframes and profile sharing are enabled, an external AIS JSON source with a station ID can contribute a `jsonaiscatcher` HTTP batch. It contains the UTC encode time, station ID, a generic receiver description and verified reports (type, MMSI, channel, observation time and original received NMEA fragments). An explicit `rxuxtime` must be numeric and between 30 seconds before and 5 seconds after receipt. Own-vessel groups, GPS data, unrelated decoder fields and unverified sentences are excluded. Raw received NMEA follows the separate UDP route. No provider API result is sent to either route.
 
 `GET /api/marine?mmsi=123456789` selects one nine-digit identity. The response includes `columns` (28 key/title pairs) and, for a matching track, `selected_mmsi` and `selected_details`. The detailed view may contain raw local NMEA and message text. Do not publish it or include it in diagnostics.
 

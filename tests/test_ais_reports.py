@@ -9,6 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
 from frw.ais_reports import AISReceiver
+from frw.airframes_upload import encode_payload
 from frw.radio_sources import RadioSources, _ProfileWorker, _LineFramer, validate_profile
 
 _ASCII6 = "@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^- !\"#$%&'()*+,-./0123456789:;<=>?"
@@ -392,6 +393,59 @@ class AISReportTests(unittest.TestCase):
             self.assertTrue(owner._accept(profile, dict(envelope, nmea=[_class_a()])))
             self.assertEqual(len(sent), 1)
             self.assertNotIn('gps', sent[0]['payload'])
+
+    def test_airframes_json_uses_verified_reports_and_excludes_receiver_fields(self):
+        with tempfile.TemporaryDirectory() as directory:
+            sent = []
+            owner = RadioSources(directory, share=sent.append, sharing_enabled=lambda: True)
+            profile = validate_profile(dict(protocol='ais', source='serial', serial_port='COM5',
+                                            share=True, station_id='TEST'))
+            good = _class_a()
+            envelope = {'class': 'AIS', 'device': 'AIS-catcher', 'nmea': [good, good[:-2] + 'ZZ'],
+                        'gps': 'private fix', 'description': 'private name', 'mmsi': 1, 'type': 27}
+            self.assertTrue(owner._accept(profile, envelope))
+            outgoing, = sent
+            route, encoded = encode_payload(outgoing['protocol'], outgoing['payload'],
+                                            station_id=outgoing['station_id'], transport=outgoing['transport'])
+            self.assertEqual((route.transport, route.port), ('http-json', 5599))
+            batch = json.loads(encoded)
+            self.assertEqual(batch['stationid'], 'TEST')
+            self.assertNotIn(b'private', encoded)
+            self.assertRegex(batch['encodetime'], r'^\d{14}$')
+            report, = batch['msgs']
+            self.assertEqual((report['type'], report['mmsi'], report['channel']), (1, 366967102, 'A'))
+            self.assertEqual(report['nmea'], [good])
+            sent.clear()
+            self.assertTrue(owner._accept(profile, dict(envelope, rxuxtime=10)))
+            self.assertTrue(owner._accept(profile, dict(envelope, rxuxtime=True)))
+            self.assertTrue(owner._accept(profile, dict(envelope, nmea=[good, _frame(1, '0' * 130, kind='VDO')])))
+            self.assertTrue(owner._accept(dict(profile, share=False), envelope))
+            self.assertTrue(owner._accept(dict(profile, station_id=''), envelope))
+            self.assertTrue(owner._accept(dict(profile, source='decoder'), envelope))
+            self.assertEqual(sent, [])
+
+    def test_airframes_json_reassembled_fragments_and_xng_have_verified_nmea_only(self):
+        with tempfile.TemporaryDirectory() as directory:
+            sent = []
+            owner = RadioSources(directory, share=sent.append, sharing_enabled=lambda: True)
+            profile = validate_profile(dict(protocol='ais', source='serial', serial_port='COM5',
+                                            share=True, station_id='TEST'))
+            source = _type5()
+            payload = source.split(',')[5]
+            first = _sentence(payload[:40], total=2, number=1, sequence='2')
+            second = _sentence(payload[40:], total=2, number=2, sequence='2', fill=int(source[-4]))
+            envelope = {'class': 'AIS', 'device': 'AIS-catcher', 'nmea': [first]}
+            self.assertFalse(owner._accept(profile, envelope))
+            self.assertTrue(owner._accept(profile, dict(envelope, nmea=[second])))
+            self.assertEqual(sent.pop()['payload']['msgs'][0]['nmea'], [first, second])
+            native = {'mode': 'ais', 'body': {'type': 'ais', 'msg_type': 1, 'mmsi': 366967102,
+                      'nmea': [_class_a()], 'details': {'station': 'private name'}}}
+            self.assertTrue(owner._accept(profile, native))
+            batch = sent.pop()['payload']
+            self.assertEqual(batch['msgs'][0]['nmea'], [_class_a()])
+            self.assertNotIn('private', str(batch))
+            with self.assertRaises(ValueError):
+                encode_payload('ais_nmea', _frame(1, '0' * 130, kind='VDO'), station_id='TEST')
 
     def test_expiry_and_capacity_bound_fragment_and_vessel_state(self):
         receiver = AISReceiver(fragment_ttl=4, vessel_ttl=5, max_assemblies=1, max_vessels=1)

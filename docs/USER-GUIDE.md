@@ -1,6 +1,6 @@
 # OmniRadar user guide
 
-Version 2.3.1 · Kieran O'Rourke
+Version 2.3.2 · Kieran O'Rourke
 
 All example aircraft, coordinates and delivery addresses are dummy data. Practice never changes your live profile.
 
@@ -271,12 +271,14 @@ Pause a list to keep reading while the map updates. Unpause to locate a current 
 
 1. Select a local vessel and choose Watch ship, or open Settings → Ship alerts. Enter up to 100 nine-digit MMSIs separated by commas. You can also watch a radius around your saved receiver, a speed threshold, beacon identities, safety messages, waterway notices or marine weather.
 2. Choose desktop notifications or a chime if wanted. Set a cooldown per vessel and condition, enable ship alerts and save. Test locally does not send a message. The native app handles desktop and sound requests. Quiet hours silence those channels.
-3. The station limits ship alerts to 20 events per minute. A suppressed alert is not queued. A fresh matching report can raise it when the limit and cooldown allow. Do not rely on this monitor for emergency notification.
+3. The station limits ship alerts to 20 events per minute. Limits and cooldowns use elapsed time, so correcting the station clock does not restart or extend them. A suppressed alert is not queued. A fresh matching report can raise it when the limit and cooldown allow. Do not rely on this monitor for emergency notification.
 4. The receiver and local AIS source must be running to receive new reports. Imported positions, playback and own-vessel messages do not trigger alerts. Acknowledge displayed alerts to mark them read. Up to 50 events stay in this session. Aircraft alerts remain separate.
 
 ### Use a partner connection
 
 Sharing is off by default. Get an agreement, host and UDP port from the partner first. Stop radio sources, open Settings → Data sharing → Marine, select the partner tab, choose an enabled serial AIS source and enter that partner's assigned details. Enable only the intended partner, save, then restart sources. This sends unencrypted AIVDM, including safety messages. A sent count is not proof of delivery. Before changing a port or removing a source, disable and save every partner using it. Airframes sharing is a separate setting.
+
+Use Left and Right to switch partner tabs. In the browser, Home and End reach the first and last partner. Switching tabs keeps edits in that window; Save applies only to the selected partner. Discard edits reloads all saved destinations. A named tab is not proof that the site accepts raw UDP.
 
 Eligible AISHub contributors can save a key and choose a small area, nine-digit MMSIs or seven-digit IMO numbers. Enter up to 20 numbers per list separated by commas. Choose a maximum position age of 1–10 minutes. Save, then choose Get positions or enable automatic requests. The refresh interval is separate from the age limit.
 

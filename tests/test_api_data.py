@@ -1,8 +1,9 @@
+import json
 import tempfile
 import threading
 import unittest
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from frw.api_data import ApiDataService, MAX_BUDGET
 from frw.api_data_providers import ProviderError
@@ -196,6 +197,63 @@ class ApiDataServiceTests(unittest.TestCase):
         self.providers.fetch.return_value = ([{"icao24": "406a9f"}], None)
         self.assertEqual(self.service.refresh("positions")["provider"], "opensky")
         self.providers.fetch.assert_called_once()
+
+    def test_clock_rollback_never_resets_the_attempt_budget(self):
+        self.enable('opensky')
+        self.service.configure({'providers': {'opensky': {'daily_limit': 1}}})
+        self.providers.fetch.return_value = ([], None)
+        self.assertEqual(self.service.refresh()['provider'], 'opensky')
+        self.clock.return_value -= 86400
+        self.assertFalse(self.service.refresh()['provider'])
+        self.clock.return_value += 86400
+        self.assertFalse(self.service.refresh()['provider'])
+        self.providers.fetch.assert_called_once()
+        self.clock.return_value += 86400
+        self.assertEqual(self.service.refresh()['provider'], 'opensky')
+
+    def test_invalid_calendar_keys_do_not_reset_the_attempt_budget(self):
+        self.enable('opensky')
+        self.service.configure({})
+        for period, value in (('day', '2026-02-30'), ('month', '2026-12-12'), ('month', '2026-00')):
+            with self.subTest(period=period, value=value):
+                self.service._usage['opensky'][period]['key'] = value
+                self.service._save_usage()
+                restored = ApiDataService(self.temporary.name, providers=self.providers, clock=self.clock)
+                self.addCleanup(restored.close)
+                self.assertFalse(restored.refresh()['provider'])
+                self.assertIn('paused', restored.settings()['message'])
+                self.providers.fetch.assert_not_called()
+                day, month = self.service._period_keys()
+                self.service._usage['opensky'][period]['key'] = day if period == 'day' else month
+
+    def test_corrupt_provider_state_cannot_be_partially_loaded_or_silently_replaced(self):
+        self.enable('opensky')
+        self.service.configure({})
+        state_path = self.service._provider_state_path
+        state = json.loads(state_path.read_text(encoding='utf-8'))
+        state['cursor']['positions'] = 1
+        state['providers']['opensky']['message'] = 'uncommitted status'
+        state['providers']['planefinder']['retry_at'] = -1
+        state_path.write_text(json.dumps(state), encoding='utf-8')
+        restored = ApiDataService(self.temporary.name, providers=self.providers, clock=self.clock)
+        self.addCleanup(restored.close)
+        self.assertEqual(restored._cursor['positions'], 0)
+        self.assertNotIn('uncommitted', restored.settings()['providers']['opensky']['message'])
+        restored.configure({'interval_seconds': 90})
+        self.assertEqual(json.loads(state_path.read_text(encoding='utf-8')), state)
+        self.assertFalse(restored.refresh()['provider'])
+        self.providers.fetch.assert_not_called()
+
+    def test_unreadable_previous_credentials_are_never_deleted_on_save(self):
+        self.service._credentials['opensky'] = {'client_id': 'old-id', 'client_secret': 'old-secret'}
+        path = self.service._credentials_path
+        path.write_bytes(b'original test blob')
+        with patch.object(Path, 'read_bytes', side_effect=PermissionError('locked')):
+            with self.assertRaises(PermissionError):
+                self.service.configure({'providers': {'opensky': {'credentials': {}}}})
+        self.assertTrue(path.exists())
+        self.assertEqual(path.read_bytes(), b'original test blob')
+        self.assertTrue(self.service.settings()['providers']['opensky']['has_credentials'])
 
     def test_unreadable_usage_fails_closed(self):
         self.service._usage_error = "unreadable"

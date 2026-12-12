@@ -1,5 +1,16 @@
 # Changes
 
+## 2.3.2 — Provider tabs and ship alerts · 12 December 2026
+
+- **fix(sharing):** Keep unsaved endpoint changes when a marine partner tab is reselected by keyboard or pointer. Separate saving the current partner from switching partners.
+- **fix(ais):** Assemble verified AIS-catcher and external xng reports for the opt-in Airframes HTTP route. Preserve multipart sentences, exclude unrelated receiver fields and reject own-vessel data on output. No automatic enrolment or new default destinations.
+- **fix(alerts):** Use elapsed time for ship alert cooldowns and rolling limits. Keep display timestamps and quiet hours on the station clock.
+- **fix(api):** Preserve unreadable credentials, reject invalid usage dates and FlightAware reservations, and prevent backwards clock corrections from resetting an attempt budget. Handle incomplete provider responses and discard out-of-range measurements without losing valid aircraft.
+- **fix(radios):** Route explicit AIS UDP output to NMEA rather than the JSON transport. Keep other UDP formats unchanged.
+- **refactor(api):** Type the OpenSky, Plane Finder, FlightAware and Flightradar24 adapters, shared request scheduling and allowance records. Share the no-redirect policy.
+- **refactor(radios):** Type serial streams, device resolution, profile workers, decoder launch and Airframes uploads. Remove a duplicate sharing check and handle a missing decoder directory explicitly.
+- **test(sharing):** Exercise tab reselection, independent drafts, clock corrections, AIS privacy and the complete source-to-encoder format without live partner submissions.
+
 ## 2.3.1 — Alert recovery and map clarity · 12 December 2026
 
 - **fix(alerts):** Do not mark a suppressed first sighting as delivered. A new matching AIS report can raise the alert once capacity and its cooldown allow. Keep repeat notifications bounded.

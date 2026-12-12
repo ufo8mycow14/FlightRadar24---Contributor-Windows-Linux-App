@@ -10,6 +10,7 @@ import queue
 import socket
 import threading
 import time
+from typing import Any
 
 
 DEFAULT_HOST = "feed.airframes.io"
@@ -47,6 +48,7 @@ def route_for(protocol: str, *, decoder: str = "", transport: str = "") -> Inges
     """Resolve a protocol to an official Airframes endpoint."""
     key = protocol.strip().casefold() if isinstance(protocol, str) else ""
     selected_decoder = decoder.strip().casefold() if isinstance(decoder, str) else ""
+    transport = transport.casefold()
     if key == "vdl2":
         key = "vdl2_vdlm2" if selected_decoder == "vdlm2dec" else (
             "vdl2_dump_tcp" if transport in ("tcp", "tcp-json-lines") else "vdl2_dump"
@@ -68,14 +70,13 @@ def route_for(protocol: str, *, decoder: str = "", transport: str = "") -> Inges
     except KeyError as error:
         raise ValueError(f"Airframes does not document a direct ingest for {protocol!r}.") from error
     if transport:
-        requested = transport.casefold()
         aliases = {
-            "udp": "udp-json",
+            "udp": "udp-nmea" if key == "ais_nmea" else "udp-json",
             "tcp": "tcp-json-lines",
             "http": "http-json",
             "nmea": "udp-nmea",
         }
-        requested = aliases.get(requested, requested)
+        requested = aliases.get(transport, transport)
         if requested != route.transport:
             raise ValueError(
                 f"Airframes {route.protocol} accepts {route.transport} on port {route.port}."
@@ -97,7 +98,7 @@ def _validate_station_id(station_id: str) -> str:
     return station_id.strip()
 
 
-def _json_message(payload, route: IngestRoute, station_id: str) -> bytes:
+def _json_message(payload: object, route: IngestRoute, station_id: str) -> bytes:
     if isinstance(payload, bytes):
         if len(payload) > MAX_MESSAGE_BYTES:
             raise ValueError("Airframes message exceeds the 64 KB limit.")
@@ -118,7 +119,7 @@ def _json_message(payload, route: IngestRoute, station_id: str) -> bytes:
                  "api_key", "apikey", "voice", "audio", "pcm", "debug", "playback",
                  "recorded", "synthetic", "practice", "provider_data")
 
-    def contains_forbidden(value, depth=0):
+    def contains_forbidden(value: object, depth: int = 0) -> bool:
         if depth > 12:
             return True
         if isinstance(value, Mapping):
@@ -140,13 +141,22 @@ def _json_message(payload, route: IngestRoute, station_id: str) -> bytes:
     if contains_forbidden(payload) or (isinstance(payload, Mapping) and any(
             key in payload for key in ("is_test", "is_synthetic", "is_playback"))):
         raise ValueError("Sensitive, synthetic, playback and provider-derived data cannot be shared.")
+    if route.protocol == 'ais_json':
+        if (not isinstance(payload, Mapping) or payload.get('protocol') != 'jsonaiscatcher'
+                or not isinstance(payload.get('msgs'), list) or not payload['msgs']
+                or not isinstance(payload.get('receiver'), Mapping)):
+            raise ValueError('Airframes AIS HTTP ingest requires the AIS-catcher batch envelope.')
+        for message in payload['msgs']:
+            if not isinstance(message, Mapping) or message.get('own_vessel'):
+                raise ValueError('Only received AIS reports can be shared.')
+            if 'nmea' in message:
+                sentences = message['nmea']
+                if not isinstance(sentences, list) or not 1 <= len(sentences) <= 9:
+                    raise ValueError('Invalid AIS sentence list.')
+                for sentence in sentences:
+                    _nmea_message(sentence)
     if isinstance(payload, Mapping):
         payload = dict(payload)
-        if route.protocol == "ais_json":
-            if (payload.get("protocol") != "jsonaiscatcher"
-                    or not isinstance(payload.get("msgs"), list)
-                    or not isinstance(payload.get("receiver"), Mapping)):
-                raise ValueError("Airframes AIS HTTP ingest requires the AIS-catcher batch envelope.")
         station_field = route.station_field
         if route.protocol == "radiosonde" and payload.get("type") != "PAYLOAD_SUMMARY":
             station_field = "uploader_callsign"
@@ -174,7 +184,7 @@ def _json_message(payload, route: IngestRoute, station_id: str) -> bytes:
     return encoded
 
 
-def _nmea_message(payload) -> bytes:
+def _nmea_message(payload: object) -> bytes:
     if isinstance(payload, Mapping):
         payload = payload.get("sentence")
     if isinstance(payload, str):
@@ -185,8 +195,8 @@ def _nmea_message(payload) -> bytes:
     if not isinstance(payload, bytes) or not 1 <= len(payload) <= 1024:
         raise ValueError("AIS NMEA sentence must be between 1 and 1024 bytes.")
     line = payload.strip(b"\r\n")
-    if not line.startswith((b"!AIVDM,", b"!AIVDO,")):
-        raise ValueError("Airframes raw AIS ingest accepts !AIVDM and !AIVDO sentences.")
+    if not line.startswith(b"!AIVDM,"):
+        raise ValueError("Only received !AIVDM sentences can be shared.")
     if b"\r" in line or b"\n" in line or any(byte < 32 or byte > 126 for byte in line):
         raise ValueError("AIS NMEA sentence contains invalid characters.")
     try:
@@ -203,7 +213,7 @@ def _nmea_message(payload) -> bytes:
     return line + b"\r\n"
 
 
-def encode_payload(protocol: str, payload, *, station_id: str,
+def encode_payload(protocol: str, payload: object, *, station_id: str,
                    decoder: str = "", transport: str = "") -> tuple[IngestRoute, bytes]:
     """Validate one native decoder output and return its official route and wire bytes."""
     route = route_for(protocol, decoder=decoder, transport=transport)
@@ -274,7 +284,7 @@ class AirframesUploader:
             )
             self._thread.start()
 
-    def submit(self, payload, *, origin: str) -> bool:
+    def submit(self, payload: object, *, origin: str) -> bool:
         if origin != "local_live_decoder":
             self._record_error("Airframes output accepts only live local decoder records.")
             return False
@@ -298,7 +308,7 @@ class AirframesUploader:
             return False
         return True
 
-    def status(self) -> dict:
+    def status(self) -> dict[str, Any]:
         with self._lock:
             thread = self._thread
             return {
@@ -445,7 +455,7 @@ class AirframesUpload:
             self._dropped_total += sum(row["dropped"] for row in rows)
             self._uploaders.clear()
 
-    def submit(self, envelope) -> bool:
+    def submit(self, envelope: object) -> bool:
         if not isinstance(envelope, Mapping):
             return self._fail("Airframes share envelope must be an object.")
         protocol = envelope.get("protocol")
@@ -491,7 +501,7 @@ class AirframesUpload:
                 uploader.start()
             return uploader.submit(payload, origin=origin)
 
-    def snapshot(self) -> dict:
+    def snapshot(self) -> dict[str, Any]:
         with self._lock:
             uploaders = tuple(self._uploaders.values())
             started = self._started

@@ -2,8 +2,9 @@
 from __future__ import annotations
 
 import re
+from typing import Any
 
-from .api_data_providers import ProviderError, _bounds, _finite
+from .api_data_providers import AircraftRows, Headers, ProviderError, RequestJson, _bounds, _finite
 
 API_ROOT = "https://api.planefinder.net/api/v1"
 MAX_IDENT_LENGTH = 64
@@ -12,7 +13,8 @@ _FLIGHT_NUMBER = re.compile(r"^(?:[A-Z]{2}|[A-Z][0-9]|[0-9][A-Z])[0-9]{1,4}[A-Z]
 _N_NUMBER = re.compile(r"^N[0-9]{1,5}[A-Z]{0,2}$", re.IGNORECASE)
 
 
-def fetch_planefinder(*, kind, bounds, ident, credentials, request):
+def fetch_planefinder(*, kind: str, bounds: str, ident: str, credentials: dict[str, Any],
+                      request: RequestJson) -> AircraftRows:
     """Fetch one bounded live page and return normalised display rows and credits.
 
     The shared request callable owns timeouts, response-size limits, redirect
@@ -27,6 +29,8 @@ def fetch_planefinder(*, kind, bounds, ident, credentials, request):
     if not api_key or len(api_key) > 4096 or any(ord(char) < 33 or ord(char) > 126 for char in api_key):
         raise ProviderError("Enter a valid Plane Finder API key.", status=400)
 
+    params: dict[str, str | float]
+    result_field: str | None
     if kind == "flights":
         if not isinstance(ident, str) or not ident.strip() or len(ident.strip()) > MAX_IDENT_LENGTH:
             raise ProviderError("Enter a valid flight number, registration or callsign.", status=400)
@@ -53,15 +57,14 @@ def fetch_planefinder(*, kind, bounds, ident, credentials, request):
     records = payload.get("data") if isinstance(payload, dict) else None
     if not isinstance(records, list):
         raise ProviderError("Plane Finder returned an unexpected response.")
-    rows = [_row(record) for record in records if isinstance(record, dict)]
-    rows = [row for row in rows if row]
+    rows = [row for record in records if isinstance(record, dict) and (row := _row(record))]
     if result_field is not None:
         wanted = lookup.casefold()
         rows = [row for row in rows if row.get(result_field, "").strip().casefold() == wanted]
     return rows, remaining
 
 
-def _credit_header(headers):
+def _credit_header(headers: Headers) -> int | None:
     if not hasattr(headers, "items"):
         return None
     for key, value in headers.items():
@@ -75,20 +78,20 @@ def _credit_header(headers):
     return None
 
 
-def _text(value, maximum=64):
+def _text(value: object, maximum: int = 64) -> str | None:
     if not isinstance(value, str):
         return None
     result = value.strip()[:maximum]
     return result or None
 
 
-def _row(record):
+def _row(record: dict[str, Any]) -> dict[str, Any] | None:
     address = _text(record.get("adshex"), 64)
     if address:
         address = address.upper()
         if not _ICAO.fullmatch(address):
             address = None
-    row = {"icao": address}
+    row: dict[str, Any] = {"icao": address}
     callsign = _text(record.get("callsign"), 64)
     if callsign:
         row["callsign"] = callsign

@@ -8,8 +8,9 @@ import os
 import re
 import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, TypedDict
 
 from .config import ConfigError, protect
 from .fr24_api import validate_api_settings
@@ -35,7 +36,20 @@ MAX_BUDGET = 1_000_000
 _IDENT = re.compile(r"^[A-Z0-9][A-Z0-9-]{0,15}$")
 
 
-def _validate_bounds(value, required=False):
+class UsageRecord(TypedDict):
+    key: str
+    used: int
+
+
+Usage = dict[str, dict[str, UsageRecord]]
+
+
+def _future_usage(records: dict[str, UsageRecord], day: str, month: str) -> bool:
+    return any(records[period]['used'] > 0 and records[period]['key'] > key
+               for period, key in (('day', day), ('month', month)))
+
+
+def _validate_bounds(value: object, required: bool = False) -> str:
     if not isinstance(value, str) or len(value) > 100:
         raise ConfigError("Enter map bounds as north,south,west,east.")
     if not value:
@@ -43,10 +57,10 @@ def _validate_bounds(value, required=False):
             raise ConfigError("Enter map bounds before requesting aircraft positions.")
         return ""
     checked = validate_api_settings({"bounds": value})
-    return checked["bounds"]
+    return str(checked["bounds"])
 
 
-def _validate_credentials(provider, value):
+def _validate_credentials(provider: str, value: object) -> dict[str, str]:
     fields = {"opensky": ("client_id", "client_secret"),
               "flightaware": ("api_key",), "planefinder": ("api_key",)}[provider]
     if not isinstance(value, dict) or set(value) - set(fields):
@@ -67,7 +81,8 @@ def _validate_credentials(provider, value):
 class ApiDataService:
     """Persists provider preferences and spends bounded quotas fairly."""
 
-    def __init__(self, directory, *, providers=None, clock=time.time):
+    def __init__(self, directory: str | Path, *, providers: ApiDataProviders | None = None,
+                 clock: Callable[[], float] = time.time) -> None:
         self.directory = Path(directory)
         self.directory.mkdir(parents=True, exist_ok=True)
         self._settings_path = self.directory / "api-data-settings.json"
@@ -82,7 +97,7 @@ class ApiDataService:
         self._generation = 0
         self._credential_revisions = {name: 0 for name in PROVIDERS}
         self._next_due = 0.0
-        self._worker = None
+        self._worker: threading.Thread | None = None
         self._last = {"positions": self._empty("positions"), "flights": self._empty("flights")}
         self._by_provider: dict[str, dict[str, dict[str, Any]]] = {kind: {} for kind in ("positions", "flights")}
         self._settings_error = ""
@@ -98,10 +113,10 @@ class ApiDataService:
         self._read_provider_state()
 
     @staticmethod
-    def _empty(kind):
+    def _empty(kind: str) -> dict[str, Any]:
         return {"kind": kind, "provider": "", "message": "No API request yet.", "rows": [], "received_at": None}
 
-    def _read_settings(self):
+    def _read_settings(self) -> dict[str, Any]:
         try:
             saved = json.loads(self._settings_path.read_text(encoding="utf-8"))
             if not isinstance(saved, dict) or set(saved) != set(DEFAULT_SETTINGS):
@@ -114,7 +129,7 @@ class ApiDataService:
             configs = saved["providers"]
             if not isinstance(configs, dict) or set(configs) != set(PROVIDERS):
                 raise ValueError
-            result = {"bounds": bounds, "interval_seconds": interval, "automatic": automatic, "providers": {}}
+            result: dict[str, Any] = {"bounds": bounds, "interval_seconds": interval, "automatic": automatic, "providers": {}}
             for name in PROVIDERS:
                 entry = configs[name]
                 if isinstance(entry, dict):
@@ -137,7 +152,7 @@ class ApiDataService:
             self._settings_error = "API settings could not be read. Review the API Data settings."
             return copy.deepcopy(DEFAULT_SETTINGS)
 
-    def _read_credentials(self):
+    def _read_credentials(self) -> dict[str, dict[str, str]]:
         try:
             raw = self._credentials_path.read_bytes()
             decoded = protect(raw, True) if os.name == "nt" else b""
@@ -147,16 +162,16 @@ class ApiDataService:
             return {name: _validate_credentials(name, saved.get(name, {})) for name in PROVIDERS}
         except FileNotFoundError:
             return {name: {} for name in PROVIDERS}
-        except (OSError, UnicodeError, ValueError, TypeError, ConfigError):
+        except (OSError, UnicodeError, ValueError, TypeError, RecursionError):
             self._credentials_error = "Saved API credentials could not be unlocked. Replace them in API Data settings."
             return {name: {} for name in PROVIDERS}
 
-    def _read_usage(self):
+    def _read_usage(self) -> Usage:
         try:
             saved = json.loads(self._usage_path.read_text(encoding="utf-8"))
             if (not isinstance(saved, dict) or set(saved) != set(PROVIDERS)):
                 raise ValueError
-            usage: dict[str, dict[str, dict[str, str | int]]] = {}
+            usage: Usage = {}
             for name in PROVIDERS:
                 entry = saved[name]
                 if not isinstance(entry, dict) or set(entry) != {"day", "month"}:
@@ -166,10 +181,14 @@ class ApiDataService:
                     record = entry.get(period, {})
                     if (not isinstance(record, dict) or set(record) != {"key", "used"}
                             or not isinstance(record["key"], str)
-                            or not re.fullmatch(r"\d{4}-\d{2}(?:-\d{2})?", record["key"])
-                            or type(record["used"]) is not int or record["used"] < 0):
+                            or type(record["used"]) is not int or not 0 <= record["used"] <= MAX_BUDGET):
+                        raise ValueError
+                    date = record["key"] if period == "day" else record["key"] + "-01"
+                    if dt.date.fromisoformat(date).isoformat() != date:
                         raise ValueError
                     usage[name][period] = {"key": record["key"], "used": record["used"]}
+                if usage[name]['day']['key'][:7] != usage[name]['month']['key']:
+                    raise ValueError
             return usage
         except FileNotFoundError:
             now = self._period_keys()
@@ -180,8 +199,9 @@ class ApiDataService:
             return {name: {"day": {"key": "", "used": MAX_BUDGET},
                            "month": {"key": "", "used": MAX_BUDGET}} for name in PROVIDERS}
 
-    def _read_provider_state(self):
+    def _read_provider_state(self) -> None:
         try:
+            cursor = self._cursor
             saved = json.loads(self._provider_state_path.read_text(encoding="utf-8"))
             if isinstance(saved, dict) and set(saved) == {"providers", "cursor"}:
                 cursor = saved["cursor"]
@@ -189,7 +209,6 @@ class ApiDataService:
                         or any(type(index) is not int or not 0 <= index < len(PROVIDERS)
                                for index in cursor.values())):
                     raise ValueError
-                self._cursor = cursor
                 saved = saved["providers"]
             if not isinstance(saved, dict) or set(saved) != set(PROVIDERS):
                 raise ValueError
@@ -200,14 +219,17 @@ class ApiDataService:
                         or not 0 <= entry["retry_at"] <= self._clock() + 86400 * 366
                         or not isinstance(entry["message"], str) or len(entry["message"]) > 220):
                     raise ValueError
-                self._retry_at[name] = float(entry["retry_at"])
-                self._messages[name] = entry["message"]
+            self._cursor = cursor
+            self._retry_at = {name: float(entry['retry_at']) for name, entry in saved.items()}
+            self._messages = {name: entry['message'] for name, entry in saved.items()}
         except FileNotFoundError:
             return
         except (OSError, UnicodeError, ValueError, TypeError, RecursionError):
             self._usage_error = "API provider status could not be read. Requests are paused until the state file is repaired."
 
-    def _save_provider_state(self):
+    def _save_provider_state(self) -> None:
+        if self._usage_error:
+            return
         providers = {name: {"retry_at": self._retry_at[name], "message": self._messages[name]}
                      for name in PROVIDERS}
         saved = {"providers": providers, "cursor": self._cursor}
@@ -217,28 +239,30 @@ class ApiDataService:
             self._storage_error = "API provider status could not be saved. Requests are paused until storage is available."
             raise
 
-    def _period_keys(self):
+    def _period_keys(self) -> tuple[str, str]:
         current = dt.datetime.fromtimestamp(self._clock(), dt.timezone.utc)
         return current.strftime("%Y-%m-%d"), current.strftime("%Y-%m")
 
-    def _public_provider(self, name):
+    def _public_provider(self, name: str) -> dict[str, Any]:
         entry = self._settings["providers"][name]
         day, month = self._usage[name]["day"], self._usage[name]["month"]
         day_key, month_key = self._period_keys()
+        clock_error = _future_usage(self._usage[name], day_key, month_key)
         return {**entry, "has_credentials": bool(self._credentials[name]),
-                "used_today": day["used"] if day["key"] == day_key else 0,
-                "used_month": month["used"] if month["key"] == month_key else 0,
-                "message": self._messages[name] or self._credentials_error or self._usage_error,
+                "used_today": day["used"] if day["key"] >= day_key else 0,
+                "used_month": month["used"] if month["key"] >= month_key else 0,
+                "message": ('Check the station clock. Usage is dated in the future.' if clock_error else
+                            self._messages[name] or self._credentials_error or self._usage_error),
                 "retry_at": self._retry_at[name]}
 
-    def settings(self):
+    def settings(self) -> dict[str, Any]:
         with self._lock:
             return {"bounds": self._settings["bounds"], "interval_seconds": self._settings["interval_seconds"],
                     "automatic": self._settings["automatic"],
                     "providers": {name: self._public_provider(name) for name in PROVIDERS},
                 "message": self._settings_error or self._usage_error or self._storage_error}
 
-    def configure(self, patch):
+    def configure(self, patch: dict[str, Any]) -> dict[str, Any]:
         if not isinstance(patch, dict) or set(patch) - {"bounds", "interval_seconds", "automatic", "providers"}:
             raise ConfigError("Unknown API Data setting.")
         with self._lock:
@@ -307,12 +331,16 @@ class ApiDataService:
             credentials_bytes = json.dumps(credentials, separators=(",", ":")).encode("utf-8")
             if credentials_changed and any(credentials.values()) and os.name != "nt":
                 raise ConfigError("Secure API credential storage requires Windows DPAPI.")
+            previous_credentials = None
+            if credentials_changed:
+                try:
+                    previous_credentials = self._credentials_path.read_bytes()
+                except FileNotFoundError:
+                    pass
             if opensky_credentials_changed:
                 self._forget_provider_credentials("opensky", next_opensky_credential_revision)
-            previous_credentials = None
             try:
                 if credentials_changed:
-                    previous_credentials = self._credentials_path.read_bytes() if self._credentials_path.exists() else None
                     if any(credentials.values()):
                         self._write_atomic(self._credentials_path, protect(credentials_bytes))
                     else:
@@ -357,7 +385,7 @@ class ApiDataService:
             return self.settings()
 
     @staticmethod
-    def _write_atomic(path, payload):
+    def _write_atomic(path: Path, payload: bytes) -> None:
         temporary = path.with_name(path.name + ".tmp")
         try:
             with open(temporary, "wb") as stream:
@@ -368,14 +396,14 @@ class ApiDataService:
         finally:
             temporary.unlink(missing_ok=True)
 
-    def _save_usage(self):
+    def _save_usage(self) -> None:
         try:
             self._write_atomic(self._usage_path, json.dumps(self._usage, indent=2).encode("utf-8"))
         except OSError:
             self._storage_error = "API usage could not be saved. Requests are paused to protect the local budget."
             raise
 
-    def _forget_provider_credentials(self, provider, revision=None):
+    def _forget_provider_credentials(self, provider: str, revision: int | None = None) -> None:
         forget = getattr(self._providers, "forget_credentials", None)
         if callable(forget):
             if revision is None:
@@ -383,9 +411,11 @@ class ApiDataService:
             else:
                 forget(provider, revision=revision)
 
-    def _charge(self, name):
+    def _charge(self, name: str) -> bool:
         day_key, month_key = self._period_keys()
         used = self._usage[name]
+        if _future_usage(used, day_key, month_key):
+            return False
         for period, key in (("day", day_key), ("month", month_key)):
             if used[period]["key"] != key:
                 used[period] = {"key": key, "used": 0}
@@ -398,7 +428,7 @@ class ApiDataService:
         self._save_usage()
         return True
 
-    def _eligible(self, name, kind):
+    def _eligible(self, name: str, kind: str) -> tuple[bool, str]:
         entry = self._settings["providers"][name]
         if not entry["enabled"] or not entry[kind]:
             return False, "Provider or request type is disabled."
@@ -414,13 +444,15 @@ class ApiDataService:
             return False, self._messages[name] or "Provider cooldown is active."
         day, month = self._usage[name]["day"], self._usage[name]["month"]
         keys = self._period_keys()
+        if _future_usage(self._usage[name], *keys):
+            return False, 'Check the station clock. Usage is dated in the future.'
         if (self._usage_error or self._storage_error
                 or day["key"] == keys[0] and day["used"] >= self._settings["providers"][name]["daily_limit"]
                 or month["key"] == keys[1] and month["used"] >= self._settings["providers"][name]["monthly_limit"]):
             return False, "Local request budget is exhausted."
         return True, ""
 
-    def refresh(self, kind="positions", ident="", provider: str = ''):
+    def refresh(self, kind: str = "positions", ident: str = "", provider: str = '') -> dict[str, Any]:
         if kind not in ("positions", "flights"):
             raise ConfigError("Choose aircraft positions or one flight lookup.")
         if not isinstance(provider, str) or (provider and provider not in PROVIDERS):
@@ -466,7 +498,7 @@ class ApiDataService:
                         self._retry_at[name] = self._clock() + spacing
                         self._messages[name] = 'Waiting for the configured provider interval.'
                         self._save_provider_state()
-                    credentials = dict(self._credentials[name])
+                    credentials: dict[str, Any] = dict(self._credentials[name])
                     if name == "opensky":
                         credentials["_credential_revision"] = self._credential_revisions[name]
                     bounds = self._settings["bounds"]
@@ -517,7 +549,7 @@ class ApiDataService:
                         self._retry_at[name] = received + 86400
                         self._messages[name] = "Provider credits are at zero. Paused for 24 hours before rechecking."
                     self._save_provider_state()
-                    result = {"kind": kind, "provider": name, "message": self._messages[name],
+                    result: dict[str, Any] = {"kind": kind, "provider": name, "message": self._messages[name],
                               "rows": copy.deepcopy(rows), "received_at": received}
                     if kind == "flights":
                         result['ident'] = ident
@@ -534,14 +566,16 @@ class ApiDataService:
             with self._lock:
                 self._busy = False
 
-    def snapshot(self):
+    def snapshot(self) -> dict[str, dict[str, Any]]:
         with self._lock:
             return copy.deepcopy(self._last)
-    def provider_snapshot(self):
+
+    def provider_snapshot(self) -> dict[str, dict[str, dict[str, Any]]]:
         """Return the latest successful result per provider without changing the legacy snapshot."""
         with self._lock:
             return copy.deepcopy(self._by_provider)
-    def provider_results(self, kind):
+
+    def provider_results(self, kind: str) -> tuple[tuple[str, dict[str, Any]], ...]:
         """Return cached result references for an internal identity filter.
 
         Results are replaced as a whole and never modified after insertion, so
@@ -552,13 +586,14 @@ class ApiDataService:
             return ()
         with self._lock:
             return tuple(self._by_provider[kind].items())
-    def provider_result(self, kind, provider):
+
+    def provider_result(self, kind: str, provider: str) -> dict[str, Any] | None:
         if kind not in ('positions', 'flights'):
             return None
         with self._lock:
             return self._by_provider[kind].get(provider)
 
-    def tick(self):
+    def tick(self) -> bool:
         with self._lock:
             if (self._closed or self._storage_error or self._usage_error or not self._settings["automatic"]
                     or self._next_due > self._clock()):
@@ -574,7 +609,7 @@ class ApiDataService:
             self._worker.start()
             return True
 
-    def _automatic_refresh(self):
+    def _automatic_refresh(self) -> None:
         try:
             self.refresh("positions")
         except Exception:
@@ -582,7 +617,7 @@ class ApiDataService:
                 if not self._storage_error:
                     self._settings_error = "Automatic API refresh encountered a local error. Review API Data settings."
 
-    def close(self):
+    def close(self) -> None:
         with self._lock:
             self._closed = True
             self._generation += 1
