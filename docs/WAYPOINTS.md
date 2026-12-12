@@ -1,6 +1,6 @@
 # Aviation waypoints
 
-Click **WPT** on the map, or **View → Aviation waypoints**, to show or hide the layer. The preference is saved with the display settings and starts off. You can also change it under **Receiver settings → Storage & alerts → Display & units**. Save pending settings before using the quick toggle.
+Click **WPT** on the map, or **View → Aviation waypoints**, to show or hide the layer. The preference is saved with the display settings and starts off. You can also change it under **Settings → Display, storage and delivery → Display & units**. Save pending settings before using the quick toggle.
 
 Small purple triangles distinguish waypoints from aircraft. Zoom in to see points and identifiers; labels thin out where they would overlap. Hover shows the identifier, coordinates, source and source cycle/date. Aircraft selection and aircraft hover take priority at overlapping positions.
 
@@ -18,7 +18,7 @@ This app does not bundle the separately licensed [Airservices General Aviation D
 
 ## Import newer reference data
 
-Open **View → Aviation waypoint data…**. Enter the source cycle/date if known and select **Import waypoint file…**. Only import data you are entitled to use. The app displays your supplied date as a reference label; it does not certify its currency or accuracy.
+Open **Settings → Aviation waypoint data…**. Enter the source cycle/date if known and select **Import waypoint file…**. Only import data you are entitled to use. The app displays your supplied date as a reference label; it does not certify its currency or accuracy.
 
 Supported formats:
 

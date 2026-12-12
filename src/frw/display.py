@@ -15,13 +15,13 @@ from .config import ConfigError
 
 DISPLAY_DEFAULT = {
     'units': 'aviation',          # 'aviation' (ft / kt / NM) or 'metric' (m / km/h / km)
-    'map_style': 'road',          # 'road' (OpenStreetMap) or 'aerial' (Satellite imagery)
+    'map_style': 'road',
     'map_labels': 'callsign',     # legacy presets or custom
     'map_label_fields': ['callsign', 'altitude', 'groundspeed'],
     'aircraft_hover': True,
     'aviation_waypoints': False,
     'airport_paths': False,
-    'weather_card': True,
+    'weather_card': False,
     'conflict_enabled': True,
     'conflict_flash': True,
     'range_rings': True,          # station-centred range rings on the map
@@ -33,7 +33,6 @@ DISPLAY_DEFAULT = {
 }
 NORTH_REFERENCES = ('true', 'magnetic')
 UNITS = ('aviation', 'metric')
-MAP_STYLES = ('road', 'aerial')
 MAP_LABELS = ('callsign', 'detailed', 'none', 'custom')
 MAP_LABEL_FIELDS = ('callsign', 'icao', 'altitude', 'groundspeed', 'track', 'vertical_rate', 'squawk', 'distance', 'seen')
 EMERGENCY_SQUAWKS = {
@@ -55,8 +54,9 @@ def validate_display(value):
     c = {**DISPLAY_DEFAULT, **value}
     if c['units'] not in UNITS:
         raise ConfigError('Choose aviation or metric display units.')
-    if c['map_style'] not in MAP_STYLES:
-        raise ConfigError('Choose Road or Aerial map imagery.')
+    if c['map_style'] not in ('road', 'aerial'):
+        raise ConfigError('Unknown map layer.')
+    c['map_style'] = 'road'
     if c['map_labels'] not in MAP_LABELS:
         raise ConfigError('Choose a map label style.')
     for key in ('range_rings', 'follow_selected', 'cardinals', 'emergency_flash', 'aircraft_hover', 'conflict_enabled', 'conflict_flash', 'aviation_waypoints', 'airport_paths', 'weather_card'):

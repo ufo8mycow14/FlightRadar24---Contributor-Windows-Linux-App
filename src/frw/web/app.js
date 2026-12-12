@@ -113,21 +113,40 @@ async function scanFlarmDevices(){if(flarmSettings?.supported!==true)throw new E
 async function saveFlarm(){const enabled=$('flarm-enabled').checked;if(enabled&&flarmSettings?.supported!==true)throw new Error(flarmSettings?.support_message||'Secondary FLARM reception is unavailable on this platform.');if(enabled&&flarmSettings?.scan_allowed===false)throw new Error(flarmSettings.support_message||'Stop the primary receiver before scanning on this platform.');const selected=$('flarm-device').selectedOptions[0],identity=$('flarm-device').value||String(flarmSettings?.device_key||flarmSettings?.device_serial||''),device_key=selected?.dataset.deviceKey||String(flarmSettings?.device_key||''),device_serial=selected?.dataset.deviceSerial||(identity&&!device_key?identity:String(flarmSettings?.device_serial||'')),device_index=selected?.dataset.deviceIndex||flarmSettings?.device_index||'';if(enabled&&(!identity||device_index===''))throw new Error('Scan and select a currently detected second tuner before enabling FLARM reception.');if(enabled){const devices=await api('flarm/devices');const match=(devices.devices||[]).filter(item=>(device_key?String(item.device_key||'')===device_key:flarmSerial(item)===device_serial)&&String(item.index)===String(device_index));if(match.length!==1)throw new Error('The selected secondary tuner is no longer available. Scan again and reselect it.');}flarmSettings=await api('flarm',{enabled,device_key,device_serial,device_index});flarmDirty=false;renderFlarm(flarmSettings);showNotice(flarmSettings.enabled?'Secondary FLARM receiver settings saved.':'FLARM reception is off.');}
 async function save(groups){const next={...config};delete next.has_key;delete next.key_storage;for(const group of groups)for(const [key,,type]of descriptors[group]){const input=$('setting-'+key);next[key]=type==='checkbox'?input.checked:type==='number'?(nullable.has(key)&&input.value===''?null:Number(input.value)):type==='select'&&typeof config[key]==='number'?Number(input.value):input.value;}await api('settings',{settings:next});config={...next,has_key:config.has_key,key_storage:config.key_storage};showNotice('Settings saved. Start the receiver to use them.');}
 function navigate(next) {
-  if (next !== 'overview' && !DetailsWindow.isDetached()) {
-    DetailsWindow.dock({focusReturn: false});
-    AircraftDetails.close();
+  const settings = $('station-settings');
+  const section = settingsSections.get(next);
+  const target = $('page-' + next);
+  if (!target || !target.classList.contains('page')) return;
+  if (section) {
+    settings.querySelectorAll('.page').forEach(node => node.hidden = node !== target);
+    for (const button of settingsSections.values()) {
+      if (button === section) button.setAttribute('aria-current', 'page');
+      else button.removeAttribute('aria-current');
+    }
+    $('settings-select').value = next;
+    settings.dataset.section = next;
+    $('settings-content').scrollTop = 0;
+    if (!settings.open) {
+      $('settings-feedback').append($('notice'), $('error'));
+      settings.showModal();
+    }
+    (section.getClientRects().length ? section : $('settings-select')).focus();
+  } else {
+    if (settings.open) settings.close();
+    if (next !== 'overview' && !DetailsWindow.isDetached()) {
+      DetailsWindow.dock({focusReturn: false});
+      AircraftDetails.close();
+    }
+    document.querySelectorAll('main > .page').forEach(node => node.hidden = node !== target);
+    document.querySelectorAll('.nav[data-page]').forEach(node => {
+      const active = node.dataset.page === next;
+      node.classList.toggle('active', active);
+      if (active) node.setAttribute('aria-current', 'page');
+      else node.removeAttribute('aria-current');
+    });
+    $('page-title').textContent = {overview:'Live reception', 'receiver-views':'Receiver views', logs:'Logs & diagnostics'}[next];
   }
   page = next;
-  document.querySelectorAll('.page').forEach(node => node.hidden = node.id !== 'page-' + page);
-  document.querySelectorAll('.nav').forEach(node => {
-    const active = node.dataset.page === page;
-    node.classList.toggle('active', active);
-    if (active) node.setAttribute('aria-current', 'page');
-    else node.removeAttribute('aria-current');
-  });
-  $('page-title').textContent = {overview:'Live reception', receiver:'Receiver',
-    'receiver-views':'Receiver views', 'api-data':'API Data', airframes:'Airframes & radio decoders', sharing:'Flightradar24', advanced:'Data & settings',
-    logs:'Logs & diagnostics'}[page];
   receiverViews.setActive(page === 'receiver-views');
   airframesViews.setActive(page === 'airframes');
   apiData.setActive(page === 'api-data');
@@ -135,6 +154,7 @@ function navigate(next) {
   if (page === 'receiver-views') receiverViews.update(status, config);
   if (page === 'overview') { renderAircraft(); FrwMap.resize(); }
   if (page === 'logs') refreshPanel('logs', refreshLogs);
+  if (page === 'ship-alerts') OmniConsole.loadAlerts();
 }
 function elapsed(seconds){if(seconds==null)return '—';seconds=Math.max(0,Math.floor(seconds));return seconds>=3600?`${Math.floor(seconds/3600)}h ${Math.floor(seconds%3600/60)}m`:`${Math.floor(seconds/60)}m ${seconds%60}s`;}
 function renderContributorStream() {
@@ -520,11 +540,30 @@ $('pulse-copy').addEventListener('click', async () => {
 });
 DetailsWindow.init(AircraftDetails.root());
 window.addEventListener('beforeunload', () => DetailsWindow.dispose(), {once: true});
+const settingsSections = new Map();
+for (const button of $('settings-sections').querySelectorAll('[data-page]')) {
+  settingsSections.set(button.dataset.page, button);
+  $('settings-select').add(new Option(button.textContent, button.dataset.page));
+}
+$('settings-select').onchange = event => navigate(event.target.value);
+$('open-settings').onclick = () => navigate($('station-settings').dataset.section || 'receiver');
+$('close-settings').onclick = () => $('station-settings').close();
+$('station-settings').onclose = () => {
+  if ($('station-settings').open) return;
+  $('main').prepend($('notice'), $('error'));
+  if (settingsSections.has(page)) navigate(document.querySelector('.nav[aria-current="page"]').dataset.page);
+};
+document.addEventListener('keydown', event => {
+  if (event.ctrlKey && !event.altKey && !event.shiftKey && event.key === ',' && !document.querySelector('dialog[open]')) {
+    event.preventDefault();
+    $('open-settings').click();
+  }
+});
 document.querySelectorAll('[data-page]').forEach(button=>button.addEventListener('click',()=>navigate(button.dataset.page)));
 $('start').onclick=()=>action(async()=>{await api('start',{});showNotice('Receiver start requested. See Station health and Logs for its progress.');},$('start'));
 $('stop').onclick=()=>action(async()=>{await api('stop',{});showNotice('Receiver and feeder stopped.');},$('stop'));
 $('quit').onclick=()=>action(async()=>{await api('shutdown',{});DetailsWindow.dispose();stopped=true;showNotice('The app has closed. You can close this browser tab.');$('connection').textContent='App closed';$('start').disabled=true;$('stop').disabled=true;},$('quit'));
-for(const [form,groups]of [['receiver-form',['receiver-fields','tuning-fields','location-fields']],['sharing-form',['sharing-fields']],['advanced-form',['output-fields','contributor-fields','operation-fields']]])$(form).onsubmit=e=>{e.preventDefault();action(()=>save(groups),e.submitter);};
+for(const [form,groups]of [['receiver-form',['receiver-fields','tuning-fields','location-fields']],['sharing-form',['sharing-fields']],['shared-output',['contributor-fields']],['advanced-form',['output-fields','operation-fields']]])$(form).onsubmit=e=>{e.preventDefault();action(()=>save(groups),e.submitter);};
 $('key-form').onsubmit=e=>{e.preventDefault();action(async()=>{await api('key',{key:$('sharing-key').value.trim()});$('sharing-key').value='';await loadSettings();showNotice('Sharing key saved in Windows encrypted storage.');},e.submitter);};
 $('clear-key').onclick=()=>action(async()=>{await api('key',{key:''});await loadSettings();showNotice('Stored sharing key removed.');},$('clear-key'));
 $('planefinder-register-form').onsubmit=e=>{e.preventDefault();action(async()=>{
@@ -653,7 +692,7 @@ document.querySelectorAll('[data-sort-aircraft]').forEach(button=>{
 $('radar-range').onchange=drawRadar;window.addEventListener('resize',drawRadar);
 $('csv').onclick=()=>{if(!status)return;const keys=['icao','callsign','latitude','longitude','distance_nm','altitude','altitude_source','altitude_baro','altitude_gnss','groundspeed','indicated_airspeed','true_airspeed','mach','track','heading','vertical_rate','vr_source','roll','squawk','on_ground','wake_vortex','category','emergency_state','selected_altitude','baro_pressure_setting','signal_dbfs','corrected_bits','supported_bds','wind_speed','wind_direction','static_air_temperature','data_source','df','typecode','bds','receiver_clock_ticks','last_raw_frame','messages','seen'];const cell=value=>{const raw=Array.isArray(value)?value.join(', '):value;return '"'+String(raw??'').replace(/^[=+@-]/,"'$&").replaceAll('"','""')+'"';};const text='\uFEFF'+[keys.join(','),...filteredAircraft().map(row=>keys.map(key=>cell(row[key])).join(','))].join('\r\n');downloadBlob(new Blob([text],{type:'text/csv;charset=utf-8'}),'aircraft.csv');};
 OmniConsole.mount({api,navigate,map:FrwMap,reading:()=>status,stopped:()=>stopped});
-if(detachedWorkspace.startsWith('page:'))navigate(detachedWorkspace.slice('page:'.length));
+if(['page:receiver-views','page:logs'].includes(detachedWorkspace))navigate(detachedWorkspace.slice('page:'.length));
 loadSettings().catch(error=>showNotice(error.message,true)).finally(()=>{
  poll();
  action(loadPlaneFinder);

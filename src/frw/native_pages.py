@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
 )
 
 from .config import DEFAULT, SERIAL_BAUD_RATES, validate
+from .native_marine_settings import MarineSettings
 from .platform_support import key_storage_description
 
 
@@ -112,15 +113,18 @@ class NativePages(QWidget):
     notice = Signal(str, bool)
     settingsChanged = Signal(dict)
     apiSettingsRequested = Signal()
+    airframesRequested = Signal()
+    receiversRequested = Signal()
+    apiDataRequested = Signal()
 
-    def __init__(self, invoke, parent=None):
+    def __init__(self, invoke, parent=None, *, bounds=None):
         super().__init__(parent)
         self.invoke = invoke
         self.config = copy.deepcopy(DEFAULT)
         self.key_storage = key_storage_description()
         self.has_key = False
         self.fields = {}
-        self.pages = {}
+        self.pages: dict[str, QWidget] = {}
         self._rows = {}
         self._dirty = set()
         self._populating = False
@@ -163,17 +167,29 @@ class NativePages(QWidget):
         layout.addWidget(self.tabs)
         self._build_receiver()
         self._build_settings()
+        self.providers = QTabWidget()
+        self.providers.setAccessibleName('Data sharing by network')
+        self.pages['providers'] = self.providers
+        self.tabs.addTab(self.providers, 'Data sharing')
+        self.aviation = QTabWidget()
+        self.aviation.setAccessibleName('Aviation providers')
+        self.providers.addTab(self.aviation, 'Aviation')
+        self.marine = MarineSettings(invoke, bounds, None, self.providers)
+        self.providers.addTab(self.marine, 'Marine')
         self._build_sharing()
         self._build_planefinder()
+        self._build_networks()
         self._build_logs()
         self.tabs.currentChanged.connect(self._page_changed)
+        self.aviation.currentChanged.connect(self._page_changed)
+        self.providers.currentChanged.connect(self._page_changed)
         self.update_settings(DEFAULT)
         self._timer = QTimer(self)
         self._timer.setInterval(1500)
         self._timer.timeout.connect(self._poll_auxiliary)
         self._timer.start()
 
-    def _page(self, name, title):
+    def _page(self, name, title, *, provider=False):
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QScrollArea.Shape.NoFrame)
@@ -183,8 +199,24 @@ class NativePages(QWidget):
         layout.setSpacing(14)
         scroll.setWidget(body)
         self.pages[name] = scroll
-        self.tabs.addTab(scroll, title)
+        (self.aviation if provider else self.tabs).addTab(scroll, title)
         return layout
+
+    def _build_networks(self):
+        self.network_layouts = {}
+        for name, title, setup in (
+                ('flightaware', 'FlightAware', 'Install PiAware separately. Choose receiver type “other” and connect it to the host and port below.'),
+                ('opensky', 'OpenSky Network', 'Install the OpenSky feeder separately and point its Beast input at the host and port below.')):
+            page = self._page(name, title, provider=True)
+            self.network_layouts[self.pages[name]] = page
+            page.addWidget(self._help(title + ' · ' + setup + ' This is one shared output, not a separate account login.'))
+            page.addWidget(self._button('Incoming API data…', lambda button: self.apiDataRequested.emit()))
+        page = self._page('airframes', 'Airframes', provider=True)
+        page.addWidget(self._help('Airframes · Manage your account key, lookups and sharing permissions together. Select which radio profiles may contribute in Radio sources.'))
+        self.airframes_status = self._help('Open your account to check sharing permissions.')
+        page.addWidget(self.airframes_status)
+        page.addWidget(self._button('Airframes account and radio sources…', lambda button: self.airframesRequested.emit()))
+        page.addStretch(1)
 
     @staticmethod
     def _help(text):
@@ -326,28 +358,34 @@ class NativePages(QWidget):
         self.device_note = self._help('Connect the receiver and scan to list available USB devices.')
         layout.addWidget(self.device_note)
         page.addWidget(devices)
-        self._build_flarm_receiver(page)
+        additional = QGroupBox('Additional USB receivers · air, land and sea')
+        controls = QVBoxLayout(additional)
+        controls.addWidget(self._help('Assign up to eight additional sources independently. Choose a free USB radio for each decoder, or connect a USB serial or network receiver. No Airframes account or sharing is required.'))
+        controls.addWidget(self._button('Manage receivers and decoders…', lambda button: self.receiversRequested.emit()))
+        controls.addWidget(self._button('Optional FLARM settings…', lambda button: self.set_page('flarm')))
+        page.addWidget(additional)
         page.addWidget(self._field_group('Tuning', 'tuning'))
         page.addWidget(self._field_group('Antenna location', 'location'))
         page.addWidget(self._button('Save receiver settings',
             lambda b: self._save(('receiver', 'tuning', 'location'), b), protected=True))
         page.addWidget(self._help('Stop the receiver before saving changes. Start it again to apply the saved settings.'))
         page.addStretch(1)
+        self._build_flarm_receiver(self._page('flarm', 'FLARM'))
 
     def _build_flarm_receiver(self, page):
-        receiver = QGroupBox('Secondary FLARM receiver')
+        receiver = QGroupBox('Optional FLARM decoder')
         layout = QVBoxLayout(receiver)
         layout.addWidget(self._help(
-            'Receive nearby FLARM traffic with a second USB radio. The main 1090 MHz ADS-B receiver stays on its own tuner. '
+            'Use an available tuner for FLARM only if needed. For other protocols, choose Manage receivers and decoders on the Receiver tab. '
             'Australia plan: frequency hopping across FLARM channel centres from 917.0 to 926.2 MHz. '
             'Only supported FLARM frame versions are decoded; aircraft visibility depends on local reception and coverage.'
         ))
         form = QFormLayout()
         self.flarm_device = QComboBox()
-        self.flarm_device.setAccessibleName('Secondary FLARM USB tuner')
+        self.flarm_device.setAccessibleName('FLARM USB tuner')
         self.flarm_device.setObjectName('flarm_device_serial')
         self.flarm_device.currentIndexChanged.connect(self._flarm_selection_changed)
-        form.addRow('Second USB tuner', self.flarm_device)
+        form.addRow('Available USB tuner', self.flarm_device)
         layout.addLayout(form)
         actions = QHBoxLayout()
         self.flarm_scan_button = self._button('Find USB tuners', self._scan_flarm_devices)
@@ -361,7 +399,7 @@ class NativePages(QWidget):
         self.flarm_enabled.setObjectName('flarm_enabled')
         self.flarm_enabled.toggled.connect(self._flarm_selection_changed)
         layout.addWidget(self.flarm_enabled)
-        self.flarm_device_note = self._help('Find USB tuners to choose a second radio. The saved selection uses the stable USB device key, with serial retained when available, so USB ordering changes do not switch radios.')
+        self.flarm_device_note = self._help('Find USB tuners to choose a free radio. The saved selection uses its stable USB device key, not its position in the list.')
         self.flarm_device_note.setAccessibleName('Secondary FLARM tuner selection status')
         layout.addWidget(self.flarm_device_note)
         self.flarm_status = self._help('Checking secondary FLARM receiver…')
@@ -563,7 +601,8 @@ class NativePages(QWidget):
         self._sync_flarm_buttons()
 
     def _build_planefinder(self):
-        page = self._page('planefinder', 'Plane Finder')
+        page = self._page('planefinder', 'Plane Finder', provider=True)
+        page.addWidget(self._button('Incoming API data…', lambda button: self.apiDataRequested.emit()))
         page.addWidget(self._help(
             'Share observations from your receiver with Plane Finder and show aircraft details returned for traffic you receive.'
         ))
@@ -676,6 +715,12 @@ class NativePages(QWidget):
     def _build_settings(self):
         page = self._page('settings', 'Data && settings')
         page.addWidget(self._field_group('Data outputs', 'outputs'))
+        page.addWidget(self._button('FlightAware and OpenSky feeder output…', lambda button: self.set_page('flightaware')))
+        settings_page = page
+        self.feeder_controls = QWidget(self)
+        self.feeder_controls.hide()
+        page = QVBoxLayout(self.feeder_controls)
+        page.setContentsMargins(0, 0, 0, 0)
         page.addWidget(self._field_group('FlightAware and OpenSky Network feeders', 'contributor'))
         self.contributor_help = self._help(
             'FlightAware PiAware and the OpenSky Network feeder can both read this live Beast output. '
@@ -699,9 +744,12 @@ class NativePages(QWidget):
         self.contributor_status = self._help('Feeder output is off.')
         self.contributor_status.setAccessibleName('FlightAware and OpenSky feeder output status')
         page.addWidget(self.contributor_status)
+        page.addWidget(self._button('Save shared feeder output', lambda button: self._save(('contributor',), button), protected=True))
+        page.addStretch(1)
+        page = settings_page
         page.addWidget(self._field_group('Operation', 'operation'))
         page.addWidget(self._button('Save data and operation settings',
-            lambda b: self._save(('outputs', 'contributor', 'operation'), b), protected=True))
+            lambda b: self._save(('outputs', 'operation'), b), protected=True))
         box = QGroupBox('Import an existing fr24feed.ini')
         layout = QVBoxLayout(box)
         layout.addWidget(self._help('Choose or paste an INI file, review the preview, then apply it. An imported sharing key is stored using Windows encryption.'))
@@ -729,7 +777,7 @@ class NativePages(QWidget):
         page.addStretch(1)
 
     def _build_sharing(self):
-        page = self._page('sharing', 'Flightradar24')
+        page = self._page('sharing', 'Flightradar24', provider=True)
         page.addWidget(self._help('Incoming API data and outgoing receiver sharing are independent. An API token is not a sharing key.'))
         page.addWidget(self._button('Flightradar24 API settings…', lambda button: self.apiSettingsRequested.emit()))
         pi24 = QGroupBox('FR24 feeder and USB input')
@@ -1300,6 +1348,9 @@ class NativePages(QWidget):
             contributor_message = (f'Listening on {endpoint}. {clients} TCP {unit}. '
                                    'Check each provider account for recent uploads.')
         self.contributor_status.setText(str(contributor_message))
+        account = status.get('airframes') or {}
+        if 'lookup_enabled' in account:
+            self.airframes_status.setText('Aircraft lookup: ' + ('on' if account['lookup_enabled'] else 'off') + '. Upload permission is separate.')
         text = 'Receiver: ' + str(state)
         if status.get('error'):
             text += ' · ' + str(status['error'])
@@ -1977,15 +2028,27 @@ class NativePages(QWidget):
     def set_page(self, name):
         name = {'advanced': 'settings', 'data': 'settings', 'flightradar24': 'sharing'}.get(name, name)
         widget = self.pages.get(name)
-        if widget is not None:
+        if name == 'marine' or widget is not None and self.aviation.indexOf(widget) >= 0:
+            if self.tabs.indexOf(self.providers) >= 0:
+                self.tabs.setCurrentWidget(self.providers)
+            self.providers.setCurrentWidget(self.marine if name == 'marine' else self.aviation)
+            if widget is not None:
+                self.aviation.setCurrentWidget(widget)
+        elif widget is not None:
             self.tabs.setCurrentWidget(widget)
 
     def _page_changed(self, index):
+        current = self.aviation.currentWidget()
+        if current in self.network_layouts:
+            self.network_layouts[current].addWidget(self.feeder_controls)
+            self.feeder_controls.show()
         if self.tabs.currentWidget() is self.pages.get('logs'):
             self.refresh_logs()
-        elif self.tabs.currentWidget() is self.pages.get('sharing') and self._signup_open:
+        elif self.providers.currentWidget() is not self.aviation or self.tabs.currentWidget() is not self.providers:
+            return
+        elif current is self.pages['sharing'] and self._signup_open:
             self._poll_signup()
-        elif self.tabs.currentWidget() is self.pages.get('planefinder'):
+        elif current is self.pages['planefinder']:
             self._refresh_planefinder()
 
     def _poll_auxiliary(self):
@@ -1993,7 +2056,7 @@ class NativePages(QWidget):
             self._poll_signup()
         if self.isVisible() and self.tabs.currentWidget() is self.pages.get('logs'):
             self.refresh_logs()
-        elif self.isVisible() and self.tabs.currentWidget() is self.pages.get('receiver'):
+        elif self.isVisible() and self.tabs.currentWidget() is self.pages.get('flarm'):
             self._refresh_flarm()
 
     def stop_polling(self):

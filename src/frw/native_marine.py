@@ -6,7 +6,9 @@ from typing import Any
 
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, QPersistentModelIndex, QSettings, Qt, Signal
 from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QHBoxLayout, QLabel, QLineEdit,
-                               QPlainTextEdit, QPushButton, QSplitter, QTableView, QVBoxLayout, QWidget)
+                               QMenu, QPlainTextEdit, QPushButton, QSplitter, QTableView, QVBoxLayout, QWidget)
+
+from .ship_panel import COLUMNS, detail_text, vessel_name
 
 
 class ShippingTable(QAbstractTableModel):
@@ -14,7 +16,7 @@ class ShippingTable(QAbstractTableModel):
         super().__init__()
         self.messages = messages
         self.columns = (('UTC', 'MMSI', 'Type', 'Message', 'Channel') if messages else
-                        ('Vessel', 'MMSI', 'Speed (kt)', 'Course (°)', 'Source'))
+                        tuple(title for key, title in COLUMNS))
         self.rows: list[dict[str, Any]] = []
 
     def rowCount(self, parent: QModelIndex | QPersistentModelIndex = QModelIndex()) -> int:
@@ -38,10 +40,11 @@ class ShippingTable(QAbstractTableModel):
             if weather:
                 summary = f"Wind {weather.get('wind_knots', '—')} kt · Waves {weather.get('wave_metres', '—')} m"
             return str((row['utc'][11:19], row['mmsi'], row['category'], summary, row['channel'] or '—')[index.column()])
-        name = row.get('name') or row.get('callsign') or row.get('target') or row['mmsi']
-        return str((f"{row.get('emergency', '')} {name}".strip(), row['mmsi'],
-                    row.get('speed_over_ground_knots', '—'), row.get('course_over_ground_deg', '—'),
-                    row['data_source'])[index.column()])
+        key = COLUMNS[index.column()][0]
+        value = vessel_name(row) if key == 'vessel' else row.get(key)
+        if isinstance(value, float):
+            return str(round(value, 6 if key in ('latitude', 'longitude') else 2))
+        return str(value) if value is not None else '—'
 
     def replace(self, rows: list[dict[str, Any]]) -> None:
         if self.rows != rows:
@@ -55,12 +58,15 @@ class MarinePanel(QWidget):
     sourcesRequested = Signal()
     settingsRequested = Signal()
     messagesRequested = Signal()
+    watchRequested = Signal(str)
 
     def __init__(self, settings: QSettings, messages: bool = False) -> None:
         super().__init__()
         self.model = ShippingTable(messages)
         self._feed: dict[str, Any] = {}
         self._records: list[dict[str, Any]] = []
+        self._sort_column = 'last_utc'
+        self._descending = True
         group = 'shipping/messages' if messages else 'shipping/vessels'
         layout = QVBoxLayout(self)
         layout.setContentsMargins(10, 8, 10, 8)
@@ -89,7 +95,7 @@ class MarinePanel(QWidget):
         self.category = QComboBox()
         self.category.setAccessibleName('Shipping message type' if messages else 'Vessel filter')
         self.category.addItems(['All messages', 'Safety', 'Weather', 'Notices', 'Binary', 'Network', 'Positions', 'Identity']
-                               if messages else ['All targets', 'With position', 'Local AIS', 'AISHub', 'Beacons'])
+                               if messages else ['All targets', 'With position', 'No current fix', 'Local AIS', 'AISHub', 'Beacons'])
         self.category.setCurrentText(str(settings.value(group + '/filter', '')))
         controls.addWidget(self.category, 1)
         self.pause = QCheckBox('Pause list')
@@ -109,11 +115,32 @@ class MarinePanel(QWidget):
         self.table.setColumnWidth(3, 300 if messages else 110)
         header = self.table.horizontalHeader()
         header.setSectionsMovable(True)
-        stored = settings.value(group + '/columns')
+        columns_key = group + ('/columns' if messages else '/vessel-columns')
+        if not messages:
+            for index, (key, title) in enumerate(COLUMNS):
+                self.table.setColumnWidth(index, 190 if key in ('first_utc', 'last_utc', 'navigation_status_name', 'title', 'vessel') else 125)
+            columns = QPushButton('Columns')
+            menu = QMenu(columns)
+            for index, (key, title) in enumerate(COLUMNS[1:], 1):
+                action = menu.addAction(title)
+                action.setCheckable(True)
+                action.toggled.connect(lambda checked, section=index: self.table.setColumnHidden(section, not checked))
+            columns.setMenu(menu)
+            controls.addWidget(columns)
+            header.setSectionsClickable(True)
+            header.setSortIndicatorShown(True)
+            header.setSortIndicator(next(index for index, (key, title) in enumerate(COLUMNS) if key == 'last_utc'), Qt.SortOrder.DescendingOrder)
+        stored = settings.value(columns_key)
         if stored:
             header.restoreState(stored)
+        if not messages:
+            for index, action in enumerate(menu.actions(), 1):
+                action.setChecked(not self.table.isColumnHidden(index))
+            self._sort(header.sortIndicatorSection(), header.sortIndicatorOrder(), render=False)
+            header.sortIndicatorChanged.connect(self._sort)
+            header.sortIndicatorChanged.connect(lambda: settings.setValue(columns_key, header.saveState()))
         for change in (header.sectionMoved, header.sectionResized):
-            change.connect(lambda: settings.setValue(group + '/columns', header.saveState()))
+            change.connect(lambda: settings.setValue(columns_key, header.saveState()))
         splitter.addWidget(self.table)
         self.details = QPlainTextEdit()
         self.details.setAccessibleName('Shipping report' if messages else 'Selected vessel details')
@@ -134,7 +161,14 @@ class MarinePanel(QWidget):
         self.show_on_map.clicked.connect(self._locate)
         self.show_on_map.setEnabled(False)
         self.show_on_map.setVisible(not messages)
-        layout.addWidget(self.show_on_map)
+        actions = QHBoxLayout()
+        actions.addWidget(self.show_on_map)
+        self.watch = QPushButton('Watch ship…')
+        self.watch.setEnabled(False)
+        self.watch.setVisible(not messages)
+        self.watch.clicked.connect(lambda: self.watchRequested.emit(self._current()['mmsi']))
+        actions.addWidget(self.watch)
+        layout.addLayout(actions)
         if not messages:
             self.table.activated.connect(self._locate)
 
@@ -156,13 +190,22 @@ class MarinePanel(QWidget):
         self.status.setText(feed.get('error') or state)
         self._render()
 
+    def _sort(self, column: int, order: Qt.SortOrder, *, render: bool = True) -> None:
+        if 0 <= column < len(COLUMNS):
+            self._sort_column = COLUMNS[column][0]
+            self._descending = order == Qt.SortOrder.DescendingOrder
+            if render:
+                self._render()
+
     def _match(self, row: dict[str, Any], query: str, category: str) -> bool:
-        keys = ('mmsi', 'name', 'callsign', 'destination', 'channel', 'text', 'title', 'target', 'emergency', 'imo')
+        keys = ('mmsi', 'name', 'callsign', 'destination', 'channel', 'text', 'title', 'target', 'emergency', 'imo',
+                'ship_type', 'navigation_status_name', 'receiver', 'data_source')
         if query and query not in ' '.join(str(row.get(key, '')) for key in keys).casefold():
             return False
         if self.model.messages:
             return category == 'All messages' or row.get('category') == category
         return {'All targets': True, 'With position': bool(row.get('position_current')),
+                'No current fix': not row.get('position_current'),
                 'Beacons': bool(row.get('emergency')), 'Local AIS': row.get('data_source') == 'AIS',
                 'AISHub': row.get('data_source') == 'AISHub'}.get(category, False)
 
@@ -174,6 +217,14 @@ class MarinePanel(QWidget):
         query, category = self.search.text().strip().casefold(), self.category.currentText()
         selected = self._current()
         rows = [row for row in self._records if self._match(row, query, category)]
+        if not self.model.messages:
+            field = self._sort_column
+            def order(row):
+                value = vessel_name(row) if field == 'vessel' else row.get(field)
+                return (0, value) if isinstance(value, (int, float)) else (1, str(value).casefold())
+            rows.sort(key=order, reverse=self._descending)
+            if field != 'vessel':
+                rows.sort(key=lambda row: row.get(field) is None)
         if rows != self.model.rows:
             scroll = self.table.verticalScrollBar().value()
             self.model.replace(rows)
@@ -187,10 +238,19 @@ class MarinePanel(QWidget):
 
     def _inspect(self) -> None:
         row = self._current()
-        content = '\n'.join(f"{key.replace('_', ' ').capitalize()}: {json.dumps(value, ensure_ascii=False) if isinstance(value, (list, dict)) else value}"
-                            for key, value in row.items() if key not in ('source_id', 'last_seen', 'received_at'))
+        if self.model.messages:
+            content = '\n'.join(f"{key.replace('_', ' ').capitalize()}: {json.dumps(value, ensure_ascii=False) if isinstance(value, (list, dict)) else value}"
+                                for key, value in row.items() if key not in ('source_id', 'last_seen', 'received_at'))
+        elif row and not self.pause.isChecked() and self._feed.get('selected_mmsi') == row['mmsi']:
+            content = self._feed['selected_details']
+        else:
+            content = detail_text(row, [])
+        self.watch.setEnabled(bool(row and not self.model.messages))
         if self.details.toPlainText() != content.replace('\r\n', '\n'):
+            offset = self.details.verticalScrollBar().value() if self.details.property('mmsi') == row.get('mmsi') else 0
             self.details.setPlainText(content)
+            self.details.setProperty('mmsi', row.get('mmsi'))
+            self.details.verticalScrollBar().setValue(offset)
         self.show_on_map.setEnabled(bool(row.get('position_current') and not self.pause.isChecked()))
 
     def _locate(self) -> None:

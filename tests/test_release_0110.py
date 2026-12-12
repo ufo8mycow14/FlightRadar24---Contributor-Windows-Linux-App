@@ -219,11 +219,12 @@ class DesktopUiAndAccessibilityRegressionTests(unittest.TestCase):
 
                     # 1. Tab titles escape literal ampersands ('&&') so Qt never eats '& ' as a space accelerator
                     main_tabs = [win.tabs.tabText(i) for i in range(win.tabs.count())]
-                    self.assertIn('Receiver && settings', main_tabs)
+                    self.assertNotIn('Receiver && settings', main_tabs)
                     sub_tabs = [win.pages.tabs.tabText(i) for i in range(win.pages.tabs.count())]
                     self.assertIn('Data && settings', sub_tabs)
-                    self.assertIn('Logs && diagnostics', sub_tabs)
-                    self.assertIn('Storage && alerts', sub_tabs)
+                    self.assertIn('Logs && diagnostics', main_tabs)
+                    self.assertIn('Display && storage', sub_tabs)
+                    self.assertIn('Data sharing', sub_tabs)
 
                     # 2. Stylesheet defines visible QCheckBox::indicator border
                     sheet = self.app.styleSheet()

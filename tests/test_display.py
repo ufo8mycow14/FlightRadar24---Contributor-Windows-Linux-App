@@ -260,7 +260,7 @@ class WorkspaceTests(unittest.TestCase):
         self.assertNotIn(id(self.window.list_panel), anchors)
         self.assertNotIn(id(self.window.details_panel), anchors)
         self.assertNotIn(id(self.window.paths_panel), anchors)
-        self.assertNotIn(id(self.window.weather_card), anchors)
+        self.assertEqual(anchors[id(self.window.weather_card)], 'weather-bottom-right')
         self.assertEqual(anchors[id(self.window.message)], 'top-message')
         self.assertIs(self.window.table.parent(), self.window._list_body)
         self.assertFalse(self.window._list_collapsed)

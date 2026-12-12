@@ -9,7 +9,8 @@ from pathlib import Path
 from typing import Any, TypedDict
 from .aircraft import Aircraft
 from .capture import MessageCapture
-from .activity import ActivityService
+from .activity import ActivityService, quiet_now
+from .ship_alerts import ShipAlerts
 from .config import ConfigError, format_ini, parse_ini
 from .flarm import (FlarmService, inventory_devices,
                     list_devices as list_flarm_devices,
@@ -360,6 +361,8 @@ class Receiver:
         self.directory = settings.directory
         self.log = EventLog(self.directory/'logs', settings.value['logmode'])
         self.activity = ActivityService(self.directory, self._activity_runtime, self._activity_quality)
+        self.ship_alerts = ShipAlerts(self.directory, self._ship_station,
+                                      lambda stamp: quiet_now(self.activity.settings.value, stamp))
         self.log.set_limits(self.activity.settings.value['log_max_mb'], self.activity.settings.value['log_days'])
         self.lock = threading.RLock(); self.stop_event = threading.Event()
         self.thread = None; self.process = None; self.connection = None
@@ -432,11 +435,16 @@ class Receiver:
             if self._api_data is not None:
                 self._api_data.close()
 
+    def _ship_station(self):
+        config = self.settings.value
+        return config.get('latitude'), config.get('longitude')
+
     def airframes_service(self):
         from .airframes import AirframesService
         with self.lock:
             if self._airframes_service is None:
                 self._airframes_service = AirframesService(self.directory, self.bundle,
+                                                          ship_alert=self.ship_alerts.observe, station=self._ship_station,
                                                           reserved_devices=self._reserved_radios,
                                                           device_inventory=self._available_radio_devices,
                                                           live_allowed=lambda: self.settings.value.get('receiver') not in ('iq-file', 'practice'),
@@ -1257,6 +1265,7 @@ class Receiver:
                 'planefinder': self.planefinder_status(),
                 'flarm': self.flarm.snapshot(),
                 'activity':self.activity.snapshot(),
+                'ship_alerts':self.ship_alerts.snapshot(),
                 'quality':{**quality, 'activity_mode':self.activity.mode},
                 'receiver_health':self._receiver_health(quality),
                 'capture':self.capture.status() if self.capture else {},

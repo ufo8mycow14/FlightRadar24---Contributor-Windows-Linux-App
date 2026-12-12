@@ -4,6 +4,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox,
                               QDoubleSpinBox, QFormLayout, QHBoxLayout, QLabel,
                               QLineEdit, QPushButton, QScrollArea, QSizePolicy, QSpinBox, QVBoxLayout, QWidget)
 from .config import ConfigError
+from .native_settings import fit_dialog
 
 
 class Fr24Dialog(QDialog):
@@ -20,7 +21,6 @@ class Fr24Dialog(QDialog):
         outer = QVBoxLayout(self)
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         content = QWidget()
         scroll.setWidget(content)
         outer.addWidget(scroll)
@@ -148,7 +148,7 @@ class Fr24Dialog(QDialog):
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         outer.addWidget(buttons)
-        self.resize(620, min(740, self.screen().availableGeometry().height() - 80))
+        fit_dialog(self, 760, 800)
 
     def _set_enabled(self, enabled):
         self.endpoint.setEnabled(enabled)

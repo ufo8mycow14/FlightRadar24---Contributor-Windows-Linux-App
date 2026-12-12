@@ -150,7 +150,12 @@ class DesktopIntegrationTests(unittest.TestCase):
     def test_airframes_lookup_is_explicit_and_retries_from_the_details_panel(self):
         view = next(action.menu() for action in self.window.menuBar().actions()
                     if action.menu() and action.text().replace("&", "") == "View")
-        self.assertIn("Airframes and radio sources…", [action.text() for action in view.actions()])
+        settings = next(action.menu() for action in self.window.menuBar().actions()
+                        if action.menu() and action.text().replace('&', '') == 'Settings')
+        self.assertIn('Airframes and radio sources…', [action.text() for action in settings.actions()])
+        self.assertIn('Data sharing…', [action.text() for action in settings.actions()])
+        for action in view.actions():
+            self.assertNotRegex(action.text().lower(), 'api|sharing|settings|sources|satellite|journal|connections')
         now = time.time()
         self.window.rows = [
             {"icao": "A00001", "callsign": "FIRST", "seen": 0, "last_seen": now, "first_seen": now - 10},

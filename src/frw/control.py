@@ -214,9 +214,13 @@ class Controller:
         if path == '/api/airframes/status':
             return ControlResult(200, receiver.airframes_service().snapshot())
         if path == '/api/marine':
-            return ControlResult(200, receiver.airframes_service().marine_status())
+            if parsed.query and not re.fullmatch(r'mmsi=[0-9]{9}', parsed.query):
+                return ControlResult(400, {'error': 'Choose one nine-digit MMSI.'})
+            return ControlResult(200, receiver.airframes_service().marine_status(parsed.query[5:]))
         if path == '/api/marine/settings':
             return ControlResult(200, receiver.airframes_service().marine.settings())
+        if path == '/api/marine/alerts':
+            return ControlResult(200, receiver.ship_alerts.settings())
         if path == '/api/acars/feed':
             from .acars_feed import build_acars_feed
             return ControlResult(200, build_acars_feed(receiver.airframes_service().sources.snapshot()))
@@ -828,6 +832,12 @@ class Controller:
             return ControlResult(200, receiver.api_data_service().configure(data))
         if path == '/api/airframes':
             return ControlResult(200, receiver.airframes_service().configure(data))
+        if path == '/api/marine/alerts':
+            return ControlResult(200, receiver.ship_alerts.configure(data))
+        if path == '/api/marine/alerts/acknowledge':
+            if set(data) != {'through'} or not isinstance(data['through'], str):
+                raise ConfigError('Specify the last ship alert to acknowledge.')
+            return ControlResult(200, receiver.ship_alerts.acknowledge(data['through']))
         if path in ('/api/marine/settings', '/api/marine/refresh'):
             if settings.value.get('receiver') in ('iq-file', 'practice'):
                 return ControlResult(409, {'error': 'Marine services are paused during playback and practice.'})
@@ -1220,6 +1230,7 @@ class Controller:
         status = self.receiver.snapshot()
         status.pop('aircraft', None)
         status.pop('activity', None)
+        status.pop('ship_alerts', None)
         status.pop('planefinder', None)  # Contains the antenna coordinates shown in local settings.
         status.pop('flarm', None)  # Contains precise tracks and tuner identity.
         status['feeder']['monitor'] = '[excluded: may contain station location]'

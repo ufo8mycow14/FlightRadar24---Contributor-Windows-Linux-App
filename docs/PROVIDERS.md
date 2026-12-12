@@ -4,6 +4,8 @@ Receiving, contributing and requesting API data are three different actions. No 
 
 ## Aviation
 
+In the desktop app, open **Settings → Data sharing → Aviation** and select Flightradar24, Plane Finder, FlightAware, OpenSky Network or Airframes. The browser lists these under **Settings → Data sharing**. The FlightAware and OpenSky tabs edit the same contributor output; configure the separate clients against that one port. Incoming API requests have separate controls under **Settings → API Data**.
+
 | Service | Send observations | Display data and limits |
 | --- | --- | --- |
 | Flightradar24 | Optional official feeder and station sharing key. The vendor-free installer does not contain the proprietary feeder. | Separate [FR24 API](https://fr24api.flightradar24.com/) token, area, refresh and result limits. Native catalogue requests are manual. Not a fallback for other providers. |
@@ -16,6 +18,8 @@ The dedicated contributor port defaults to TCP 31005. Keep it off unless require
 In **API Data**, choose eligible operations, provider spacing and daily/monthly caps. Automatic updates request regional positions only. Balanced requests rotate eligible providers and can fall back. To use only one supplier for a manual request, select it explicitly. A local attempt counter is not a currency or credit meter; providers can bill different amounts per query or page.
 
 ## Marine
+
+Open **Settings → Data sharing → Marine** for individual partner tabs. On Windows you can also jump to a partner by name. Save the selected partner before changing stations. **Discard edits** reloads all destinations. Changes to a shared serial source require stopping the sources and disabling any partner using it first.
 
 For local reception choose **Air + sea** or **Sea**, then **Shipping → AIS sources**. Configure a serial AIS profile, usually 38,400 baud. A physical USB serial device and driver are required. Optional GGA/RMC fixes and own-vessel VDO stay local. Radio reception does not require a contributor account.
 

@@ -73,7 +73,7 @@ vm.runInContext(`${source.slice(source.indexOf('async function action('), source
 ${source.slice(saveStart, saveEnd)}
 ${source.slice(formStart, formEnd)}`, context);
 
-const form = $('advanced-form');
+const form = $('shared-output');
 let prevented = false;
 form.onsubmit({
   submitter: { id: 'advanced-save', disabled: false },

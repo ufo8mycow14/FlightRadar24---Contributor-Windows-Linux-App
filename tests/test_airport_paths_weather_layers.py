@@ -161,7 +161,7 @@ class AirportPathsEngineTests(unittest.TestCase):
 
     def test_display_validation_supports_map_style_paths_and_weather(self):
         d = validate_display({'map_style': 'aerial', 'airport_paths': True, 'weather_card': False})
-        self.assertEqual(d['map_style'], 'aerial')
+        self.assertEqual(d['map_style'], 'road')
         self.assertTrue(d['airport_paths'])
         self.assertFalse(d['weather_card'])
         with self.assertRaises(ValueError):
@@ -249,7 +249,7 @@ class NativeMapWeatherAndPathsUiTests(unittest.TestCase):
         card.finish()
         card.deleteLater()
 
-    def test_map_road_vs_aerial_dotted_trails_flow_colors_and_paths_render(self):
+    def test_legacy_layer_uses_road_and_dotted_trails_flow_colors_and_paths_render(self):
         with tempfile.TemporaryDirectory(prefix='frw-map-test-') as tmp:
             with patch.object(_MapCanvas, '_pump_tiles'):
                 widget = NativeMap(cache_dir=Path(tmp) / 'cache')
@@ -258,11 +258,9 @@ class NativeMapWeatherAndPathsUiTests(unittest.TestCase):
                 self.assertEqual(road_key, (8, 100, 120))
                 self.assertIn('openstreetmap.org', widget.canvas._tile_url(road_key)[0])
                 widget.set_display({**DISPLAY_DEFAULT, 'map_style': 'aerial', 'airport_paths': True})
-                aerial_key = widget.canvas._tile_key(8, 100, 120)
-                self.assertEqual(aerial_key, ('aerial', 8, 100, 120))
-                self.assertIn('World_Imagery/MapServer/tile/8/120/100', widget.canvas._tile_url(aerial_key)[0])
-                self.assertIn('Esri', widget.attribution.text())
-                self.assertTrue(widget.map_style_button.isChecked())
+                self.assertEqual(widget.canvas._tile_key(8, 100, 120), road_key)
+                self.assertIn('OpenStreetMap', widget.attribution.text())
+                self.assertNotIn('SAT', [button.text() for button in widget._control_buttons])
                 # Feed arrival + departure rows with trails and airport path layer, paint cleanly
                 rows = [
                     {'icao': '7C0101', 'callsign': 'QFA731', 'latitude': -34.86, 'longitude': 138.61, 'altitude': 3200,

@@ -205,13 +205,10 @@ class _MapCanvas(QWidget):
         self.update()
 
     def _tile_key(self, z, x, y):
-        return ('aerial', z, x, y) if self.display.get('map_style') == 'aerial' else (z, x, y)
+        return (z, x, y)
 
     @staticmethod
     def _tile_url(key):
-        if len(key) == 4:
-            _style, z, x, y = key
-            return f'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', b'image/jpeg, image/png'
         z, x, y = key
         return f'https://tile.openstreetmap.org/{z}/{x}/{y}.png', b'image/png'
 
@@ -318,12 +315,12 @@ class _MapCanvas(QWidget):
         bl, bt, _, _ = best_tuple
         return QRectF(bl, bt, width, height), best_tuple
 
-    def _radar_tile(self, tile, aerial):
-        key = (tile.cacheKey(), aerial)
+    def _radar_tile(self, tile):
+        key = tile.cacheKey()
         if key not in self._radar_tiles:
             image = tile.toImage().convertToFormat(QImage.Format.Format_Grayscale8)
             image = image.convertToFormat(QImage.Format.Format_Indexed8)
-            image.setColorTable(RADAR_PALETTE if aerial else RADAR_PALETTE[::-1])
+            image.setColorTable(RADAR_PALETTE[::-1])
             self._radar_tiles[key] = QPixmap.fromImage(image)
             if len(self._radar_tiles) > 96:
                 self._radar_tiles.popitem(last=False)
@@ -370,8 +367,7 @@ class _MapCanvas(QWidget):
     def paintEvent(self, event):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        aerial = self.display.get('map_style') == 'aerial'
-        painter.fillRect(self.rect(), QColor('#091220' if self.atc_radar else '#0e1726' if aerial else '#dbe8ed'))
+        painter.fillRect(self.rect(), QColor('#091220' if self.atc_radar else '#dbe8ed'))
         world = self.world_size
         left = self.center.x() * world - self.width() / 2
         ground_height = self.height() / self.ground_scale
@@ -390,10 +386,10 @@ class _MapCanvas(QWidget):
                 if tile is not None:
                     self._tiles.move_to_end(key)
                     if self.atc_radar:
-                        tile = self._radar_tile(tile, aerial)
+                        tile = self._radar_tile(tile)
                     painter.drawPixmap(box, tile, QRectF(tile.rect()))
                 else:
-                    painter.setPen(QPen(QColor('#1e293b' if aerial or self.atc_radar else '#bdcfd6'), 1))
+                    painter.setPen(QPen(QColor('#1e293b' if self.atc_radar else '#bdcfd6'), 1))
                     painter.drawRect(box)
         self._needed = needed
         painter.setClipRect(self.rect())
@@ -1179,7 +1175,6 @@ class NativeMap(QWidget):
     aircraftSelected = Signal(str)
     waypointsToggled = Signal(bool)
     airportPathsToggled = Signal(bool)
-    mapStyleToggled = Signal(str)
     weatherToggled = Signal(bool)
     aircraftListToggled = Signal(bool)
     aircraftKeyRequested = Signal()
@@ -1237,8 +1232,6 @@ class NativeMap(QWidget):
         self.home_button.setIcon(_map_button_icon('home'))
         self.fit_button = QPushButton()
         self.fit_button.setIcon(_map_button_icon('fit'))
-        self.map_style_button = QPushButton('SAT')
-        self.map_style_button.setCheckable(True)
         self.waypoint_button = QPushButton('WPT')
         self.waypoint_button.setCheckable(True)
         self.paths_button = QPushButton('PTH')
@@ -1247,21 +1240,23 @@ class NativeMap(QWidget):
         self.weather_button.setCheckable(True)
         self.list_button = QPushButton('LIST')
         self.list_button.setCheckable(True)
+        self.ship_button = QPushButton('SHIPS')
+        self.ship_button.setCheckable(True)
         self.key_button = QPushButton('KEY')
         self._control_buttons = []
         for button, label in ((self.zoom_in, 'Zoom in (+)'), (self.zoom_out, 'Zoom out (−)'),
                               (self.home_button, 'Centre on antenna (Home)'), (self.fit_button, 'Fit visible traffic (0)'),
-                              (self.map_style_button, 'Switch between Road and Aerial map layer'),
                               (self.waypoint_button, 'Show or hide aviation waypoints'),
                               (self.paths_button, 'Show or hide airport flight paths'),
                               (self.weather_button, 'Show or hide airport weather card'),
                               (self.list_button, 'Show or hide aircraft list'),
+                              (self.ship_button, 'Show or hide ship list'),
                               (self.key_button, 'Open the aircraft and firefighting role key')):
             button.setAccessibleName(label)
             button.setToolTip(label)
             button.setParent(controls)
-            if button in (self.map_style_button, self.waypoint_button, self.paths_button,
-                          self.weather_button, self.list_button, self.key_button):
+            if button in (self.waypoint_button, self.paths_button,
+                          self.weather_button, self.list_button, self.ship_button, self.key_button):
                 button.setStyleSheet('QPushButton { font-size: 9pt; font-weight: 700; } QPushButton:checked { background: #1d6f5f; border-color: #79dbc8; color: #ffffff; }')
             self._control_buttons.append(button)
         self._controls = controls
@@ -1272,7 +1267,6 @@ class NativeMap(QWidget):
         self.zoom_in.clicked.connect(lambda: self.canvas.zoom_at(1))
         self.home_button.clicked.connect(self.center_home)
         self.fit_button.clicked.connect(self.fit_aircraft)
-        self.map_style_button.clicked.connect(lambda checked: self.mapStyleToggled.emit('aerial' if checked else 'road'))
         self.waypoint_button.clicked.connect(lambda checked: self.waypointsToggled.emit(checked))
         self.paths_button.clicked.connect(lambda checked: self.airportPathsToggled.emit(checked))
         self.weather_button.clicked.connect(lambda checked: self.weatherToggled.emit(checked))
@@ -1305,8 +1299,15 @@ class NativeMap(QWidget):
         """Attach a window-owned panel over the map ('left' list or 'bottom' status strip)."""
         widget.setParent(self.canvas)
         self._overlays.append((widget, anchor))
+        if anchor == 'weather-bottom-right':
+            widget.installEventFilter(self)
         widget.show(); widget.raise_()
         self._position_overlays()
+
+    def eventFilter(self, watched, event):
+        if event.type() == QEvent.Type.LayoutRequest and not watched.isHidden():
+            self._position_overlays()
+        return super().eventFilter(watched, event)
 
     def refresh_overlays(self):
         self._position_overlays()
@@ -1415,12 +1416,13 @@ class NativeMap(QWidget):
         for widget, anchor in self._overlays:
             if anchor == 'weather-bottom-right' and not widget.isHidden():
                 widget.adjustSize()
-                wy = max(92, height - bottom_reserved - widget.height() - 10)
+                wy = max(4, usable_height - widget.height() - 10)
                 if wy < controls_bottom + 8:
                     wx = max(10, width - self._controls.width() - widget.width() - 18)
                 else:
                     wx = max(10, width - widget.width() - 12)
                 widget.move(wx, wy)
+                self.canvas.radar_obstacles.append(widget.geometry().adjusted(-4, -4, 4, 4).getCoords())
         if self.attribution.parent() is self.canvas:
             self.attribution.adjustSize()
             self.attribution.move(width - self.attribution.width() - 8,
@@ -1514,24 +1516,19 @@ class NativeMap(QWidget):
         self.canvas.update()
 
     def _update_attribution(self):
-        aerial = self.canvas.display.get('map_style') == 'aerial'
-        base = ('Imagery © <a style="color: #9fd1ff" href="https://www.esri.com/">Esri, Maxar, Earthstar Geographics</a>'
-                if aerial else '© <a style="color: #9fd1ff" href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>')
+        base = '© <a style="color: #9fd1ff" href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>'
         if any(row.get('data_source') == 'AISHub' for row in self.canvas.ships):
             base += ' · <a style="color: #9fd1ff" href="https://www.aishub.net/">AISHub</a>'
         self.attribution.setText(base)
 
     def set_display(self, display):
         before = self.canvas.display.get('aviation_waypoints',False)
-        self.canvas.display = {**DISPLAY_DEFAULT, **(display or {})}
+        self.canvas.display = {**DISPLAY_DEFAULT, **(display or {}), 'map_style': 'road'}
         enabled = bool(self.canvas.display.get('aviation_waypoints', False))
-        aerial = self.canvas.display.get('map_style', 'road') == 'aerial'
-        self.map_style_button.setChecked(aerial)
-        self.map_style_button.setToolTip('Map layer: Aerial (click for Road)' if aerial else 'Map layer: Road (click for Aerial)')
         self._update_attribution()
         self.waypoint_button.setChecked(enabled)
         self.paths_button.setChecked(bool(self.canvas.display.get('airport_paths', False)))
-        self.weather_button.setChecked(bool(self.canvas.display.get('weather_card', True)))
+        self.weather_button.setChecked(bool(self.canvas.display['weather_card']))
         if before and not enabled:
             self.canvas._waypoint_markers = []
             self.canvas._hide_hover()
@@ -1552,7 +1549,7 @@ class NativeMap(QWidget):
         self.canvas._waypoint_markers = []
         self.waypoint_info.setText('WPT · '+catalog.caption+' · zoom in for labels')
         self.waypoint_info.setToolTip(f'{catalog.title} · {len(catalog.points):,} points\nSource: {catalog.source}\nReference only; not for navigation.')
-        self.waypoint_button.setToolTip('Show or hide aviation waypoints\n'+catalog.caption+'\nView → Aviation waypoint data to change source')
+        self.waypoint_button.setToolTip('Show or hide aviation waypoints\n'+catalog.caption+'\nSettings → Aviation waypoint data to change source')
         self.canvas.update()
 
     def center_home(self):

@@ -1,5 +1,13 @@
 # Changes
 
+## 2.1.0 — Receivers, settings and ship alerts · 12 December 2026
+
+- **feat(settings):** Open a dedicated, screen-bounded settings dialog in both clients. Keep configuration out of detachable workspaces. Separate View, Tools and Settings, group aviation and marine sharing by provider and preserve per-partner drafts.
+- **feat(receivers):** Add shortcuts for air, sea and serial AIS alongside the full protocol list. Allow mixed profiles on distinct devices and prevent competing use of a serial port.
+- **feat(shipping):** Add the 28-column ship list, selectable decoded reports and separate local AIS alerts with cooldowns, quiet hours, tests and acknowledgement.
+- **fix(map):** Show WX as a compact bottom weather card and remove the satellite layer. Keep ATC Radar as the default with the Map 3D switch.
+- **fix(accessibility):** Keep settings controls reachable on short and narrow screens, restore keyboard focus and label the marine history and partner panels.
+
 ## 2.0.0 — OmniRadar · Combining Land Air & Sea · 12 December 2026
 
 - **feat(identity)!:** Launch as OmniRadar. New installations use the new product name, executable and icon. Upgrades retain the existing installation identity, profile, credentials and single-instance protection. Scripts which start the executable by name must use `OmniRadar.exe`.

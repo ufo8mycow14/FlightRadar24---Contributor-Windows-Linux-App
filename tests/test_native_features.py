@@ -121,15 +121,15 @@ class NativeFeatureTests(unittest.TestCase):
             self.window._refresh_active_view()
             refresh.assert_called_once_with()
 
-        logs = self.window.pages.pages['logs']
+        logs = self.window.log_page
         self.window.show_page('logs')
         self.app.processEvents()
         self.assertFalse(self.window.information_dock.isHidden())
-        self.assertIs(self.window.settings_workspace_pages.current_page(), logs)
-        log_id = self.window.settings_workspace_pages._by_page[logs]['id']
-        self.assertTrue(self.window.settings_workspace_pages.detach(log_id))
-        self.assertIsNotNone(self.window.settings_workspace_pages.dock_for(logs))
-        self.assertIs(self.window.settings_workspace_pages.current_page(), logs)
+        self.assertIs(self.window.workspace_pages.current_page(), logs)
+        log_id = self.window.workspace_pages._by_page[logs]['id']
+        self.assertTrue(self.window.workspace_pages.detach(log_id))
+        self.assertIsNotNone(self.window.workspace_pages.dock_for(logs))
+        self.assertIs(self.window.workspace_pages.current_page(), logs)
         with patch.object(self.window.pages, 'refresh_logs') as refresh_logs:
             self.window._refresh_active_view()
             refresh_logs.assert_called_once_with()
@@ -170,14 +170,109 @@ class NativeFeatureTests(unittest.TestCase):
 
     def test_new_screens_fit_minimum_window_and_secrets_remain_password_fields(self):
         self.window.resize(920,650)
-        for page in (self.window.statistics_page,self.window.alerts_page,self.window.pages):
-            self.window.tabs.setCurrentWidget(page);self.app.processEvents()
-            self.assertLessEqual(page.width(),self.window.width())
+        self.window.show_page('Alerts');self.app.processEvents()
+        settings = self.window.settings_window
+        self.assertTrue(settings.isWindow())
+        self.assertTrue(settings.isVisible())
+        self.assertEqual(settings.windowModality(), Qt.WindowModality.WindowModal)
+        self.assertIs(self.window.pages.parentWidget(), settings)
+        self.assertIs(self.window.pages.window(), settings)
+        self.assertIsNone(self.window.pages.tabs.cornerWidget())
+        self.assertFalse(self.window.information_dock.isVisible())
+        self.assertLessEqual(settings.width(), settings.screen().availableGeometry().width())
+        self.assertLessEqual(settings.height(), settings.screen().availableGeometry().height())
         prefs=self.window.feature_preferences
         self.window.show_page('features');self.app.processEvents()
         self.assertGreater(prefs.verticalScrollBar().maximum(),0)
         for control in prefs.secrets.values():
             self.assertEqual(control.echoMode(),control.EchoMode.Password)
+
+    def test_settings_keep_tabs_and_close_inside_short_window(self):
+        from PySide6.QtTest import QTest
+        from PySide6.QtWidgets import QPushButton
+        window = self.window
+        window.show_page('AISHub')
+        self.wait(lambda: window.pages.marine.current == 'AISHub')
+        settings = window.settings_window
+        close = next(button for button in settings.findChildren(QPushButton)
+                     if button.text() == 'Close' and button.parentWidget() is settings)
+        settings.resize(730, 525)
+        self.app.processEvents()
+        fitted_size = settings.size()
+        self.assertLessEqual(settings.height(), 525)
+        for control in (window.pages.tabs.tabBar(), window.pages.marine.save, close):
+            self.assertTrue(control.isVisible())
+            self.assertTrue(settings.rect().contains(control.mapTo(settings, control.rect().bottomRight())))
+        window.pages.marine.host.setText('example.test')
+        QTest.keyClick(settings, Qt.Key.Key_Escape)
+        self.assertFalse(settings.isVisible())
+        settings.present()
+        self.app.processEvents()
+        self.assertEqual(settings.size(), fitted_size)
+        self.assertEqual(window.pages.marine.host.text(), 'example.test')
+        self.assertFalse(window.information_dock.isVisible())
+
+    def test_receiver_and_api_dialogs_belong_to_settings_when_opened_there(self):
+        window = self.window
+        window.show_page('receiver')
+        window.open_receivers()
+        self.assertIs(window.airframes_dialog.parentWidget(), window.settings_window)
+        self.assertEqual(window.airframes_dialog.tabs.currentIndex(), 1)
+        window.airframes_dialog.reject()
+        self.assertIsNone(window.airframes_dialog)
+        window.open_api_data()
+        self.assertIs(window.api_data_dialog.parentWidget(), window.settings_window)
+        window.open_airframes_settings()
+        self.assertIs(window.airframes_dialog.parentWidget(), window.api_data_dialog)
+        window.airframes_dialog.reject()
+        window.api_data_dialog.reject()
+        self.assertIsNone(window.api_data_dialog)
+        self.assertTrue(window.settings_window.isVisible())
+
+    def test_provider_tabs_and_ship_alerts_are_in_settings_not_the_workspace(self):
+        window = self.window
+        pages = window.pages
+        window.show_page('planefinder')
+        self.assertIs(pages.tabs.currentWidget(), pages.providers)
+        self.assertIs(pages.aviation.currentWidget(), pages.pages['planefinder'])
+        self.assertEqual(pages.aviation.count(), 5)
+        window.show_page('flightaware')
+        self.assertTrue(pages.feeder_controls.isVisible())
+        window.show_page('opensky')
+        self.assertTrue(pages.feeder_controls.isVisible())
+        window.show_page('VesselFinder')
+        self.wait(lambda: pages.marine.current == 'VesselFinder')
+        self.assertEqual(pages.marine.sites.count(), 13)
+        self.assertFalse(pages.marine.key.isVisible())
+        pages.marine.host.setText('example.test')
+        window.show_page('AISHub')
+        self.assertTrue(pages.marine.hub.isVisible())
+        window.show_page('VesselFinder')
+        self.assertEqual(pages.marine.host.text(), 'example.test')
+        window.settings_window.close()
+        window._watch_ship('123456789')
+        panel = window.ship_alerts
+        self.wait(lambda: panel.mmsi.text() == '123456789')
+        panel.enabled.setChecked(True)
+        panel.save.click()
+        self.wait(lambda: not panel.pending)
+        self.assertEqual(self.receiver.ship_alerts.settings()['mmsi'], '123456789')
+        self.assertFalse(self.window.information_dock.isVisible())
+
+    def test_wx_uses_bottom_overlay_without_resizing_radar(self):
+        panel = self.window.map
+        card = self.window.weather_card
+        self.assertTrue(card.isHidden())
+        size = panel.canvas.size()
+        panel.weather_button.click()
+        self.wait(lambda: not self.window.feature_model.pending and card.isVisible())
+        self.assertEqual(size, panel.canvas.size())
+        self.assertIs(card.parent(), panel.canvas)
+        self.assertLessEqual(abs(card.geometry().bottom() - panel.canvas.height()), 14)
+        self.assertFalse(card.geometry().intersects(panel._controls.geometry()))
+        card.close_button.click()
+        self.wait(lambda: not self.window.feature_model.pending and card.isHidden())
+        self.assertFalse(panel.weather_button.isChecked())
 
     def test_display_controls_persist_independently(self):
         prefs=self.window.feature_preferences

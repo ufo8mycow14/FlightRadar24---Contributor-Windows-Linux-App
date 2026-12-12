@@ -176,8 +176,14 @@
     scanSerialPorts.type = 'button';
     const sourceActions = element(doc, 'div', undefined, 'airframes-source-actions');
     sourceActions.append(scanDevices, scanSerialPorts, addProfile);
+    for (const [title, protocol, source] of [['Add air · ADS-B','adsb','decoder'],['Add sea · AIS','ais','decoder'],['Add AIS serial','ais','serial']]) {
+      const add = element(doc, 'button', title, 'secondary');
+      add.type = 'button';
+      add.addEventListener('click', () => addSource(protocol, source));
+      sourceActions.append(add);
+    }
     sourcesHeading.append(sourceActions);
-    const deviceNote = element(doc, 'p', 'Each physical receiver can belong to one active decoder profile.', 'muted');
+    const deviceNote = element(doc, 'p', 'Run up to eight additional sources. Assign a separate device to each decoder. No account is required for local reception.', 'muted');
     const profileList = element(doc, 'div', undefined, 'airframes-profiles');
     const noProfiles = element(doc, 'p', 'No additional radio sources are configured.', 'muted');
     const saveProfiles = element(doc, 'button', 'Save radio sources', 'primary');
@@ -705,12 +711,17 @@
         setNotice(`Serial port scan failed. ${String(error.message || error).slice(0, 180)}`, true);
       }
     });
-    addProfile.addEventListener('click', () => {
+    function addSource(protocol, source) {
       if (!state.settings) return;
+      let profiles;
+      try { profiles = readProfiles(false); } catch (error) { setNotice(error.message, true); return; }
+      if (profiles.length >= 8) { setNotice('All eight source slots are in use.', true); return; }
       const id = global.crypto?.randomUUID?.() || Array.from({length: 32}, () => Math.floor(Math.random() * 16).toString(16)).join('');
-      state.settings.profiles.push(applyModePreset(normalizeProfile({id, name: 'New radio source', protocol: 'acars', source: 'decoder', enabled: true})));
-      renderProfiles();
-    });
+      const item = normalizeProfile({id, name:`${protocol.toUpperCase()} ${profiles.length + 1}`, protocol, source, enabled:true, share:false, baud_rate:protocol === 'ais' ? 38400 : 115200});
+      profiles.push(source === 'decoder' ? applyModePreset(item) : item);
+      renderProfilesFromDraft(profiles);
+    }
+    addProfile.addEventListener('click', () => addSource('acars','decoder'));
     saveProfiles.addEventListener('click', async () => {
       try {
         await saveSettings({profiles: readProfiles()});

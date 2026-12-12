@@ -250,7 +250,7 @@ class Fr24Overlay:
             generation = self._generation
             token = self._token()
         if not token:
-            raise ConfigError('Store a token in View → Flightradar24 API settings before requesting data.')
+            raise ConfigError('Store a token in Settings → Flightradar24 API settings before requesting data.')
         try:
             return self._provider_request(token, path, params, generation)
         except ConfigError:

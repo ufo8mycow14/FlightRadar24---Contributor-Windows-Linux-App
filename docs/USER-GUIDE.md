@@ -1,6 +1,6 @@
 # OmniRadar user guide
 
-Version 2.0.0 · Kieran O'Rourke
+Version 2.1.0 · Kieran O'Rourke
 
 All example aircraft, coordinates and delivery addresses are dummy data. Practice never changes your live profile.
 
@@ -55,10 +55,11 @@ OmniRadar — Combining Land Air & Sea. View aircraft and vessels on one map, in
 
 1. Connect a supported RTL-SDR USB receiver and a suitable 1090 MHz antenna. Keep the antenna clear of obstructions where practical.
 2. On Windows, run the complete installer if the receiver needs its WinUSB driver. Open OmniRadar.
-3. Choose Receiver & settings → Receiver. Set Input type to USB RTL-SDR · 1090 MHz. Scan USB receivers and select the decoder index, normally 0.
-4. Enter your own antenna coordinates and altitude if known, then Save receiver settings. The altitude field is in feet above mean sea level: metres × 3.28084.
-5. Select Start receiver. Watch accepted messages and the aircraft table in Airspace. A map marker appears only after a position has been decoded.
-6. Use Support → Practice with dummy data to explore without a receiver. Close the app normally to stop its receiver and feeder.
+3. Open Settings from the menu or press Ctrl+comma. The settings window is separate from movable panels. Save the changes you want on each page. Close or Escape returns to the workspace. In a narrow browser window use the section selector at the top.
+4. Choose Settings → Receiver and antenna. Set Input type to USB RTL-SDR · 1090 MHz. Scan USB receivers and select the decoder index, normally 0.
+5. Enter your own antenna coordinates and altitude if known, then Save receiver settings. The altitude field is in feet above mean sea level: metres × 3.28084.
+6. Select Start receiver. Watch accepted messages and the aircraft table in Airspace. A map marker appears only after a position has been decoded.
+7. Use Support → Practice with dummy data to explore without a receiver. Close the app normally to stop its receiver and feeder.
 
 ### Check Station pulse
 
@@ -81,7 +82,7 @@ The Windows app can contribute live receiver observations directly using a Plane
 
 ### Connect your receiver
 
-1. If you already have a receiver code, open Plane Finder in Receiver & settings. Paste the code into Receiver share code and choose Save receiver code. You can do this before entering your antenna coordinates. The field clears after Windows stores the code and the status confirms it is saved for this Windows user.
+1. If you already have a receiver code, open Settings → Data sharing → Aviation → Plane Finder. Paste the code into Receiver share code and choose Save receiver code. You can do this before entering your antenna coordinates. The field clears after Windows stores the code and the status confirms it is saved for this Windows user.
 2. If you need a new code, save your antenna latitude and longitude in Receiver. Under Plane Finder, enter your account email, check the displayed coordinates and choose Create receiver share code. The app sends your email and coordinates to Plane Finder over HTTPS and stores the returned code on this computer.
 3. Sign in to the Plane Finder receiver dashboard to link or check this receiver. Use Copy share code if the dashboard asks for it. Your Plane Finder password belongs on the Plane Finder website.
 4. To start sharing, save your antenna latitude and longitude in Receiver, select Share live receiver observations with Plane Finder and choose Save Plane Finder settings. Start live USB, Beast or AVR reception and check the receiver dashboard for station credit.
@@ -124,14 +125,14 @@ For a Plane Finder Radar device that exposes its client dashboard, enter that de
 <a id="flarm"></a>
 ## Receive nearby FLARM aircraft in Australia
 
-Use a second Windows RTL-SDR and an antenna suitable for 917–926.2 MHz to receive Australian FLARM position broadcasts alongside your 1090 MHz receiver.
+Use a separate, available Windows RTL-SDR and an antenna suitable for 917–926.2 MHz to receive Australian FLARM position broadcasts alongside your 1090 MHz receiver.
 
-### Select a second radio
+### Select a free radio for FLARM
 
-1. Connect a second RTL-SDR whose tuner and antenna cover the Australian FLARM band. A 1090 MHz-only filtered receiver or antenna amplifier can block these signals.
-2. Save your antenna coordinates in Receiver & settings and check that the computer clock is synchronised. The decoder uses reception time and the station location to interpret broadcasts.
-3. Under Secondary FLARM receiver, select Find USB tuners. Choose the second device, enable Receive and show nearby FLARM aircraft and select Save FLARM settings. Windows can identify a tuner by its USB interface even when its serial number is blank. If you move that tuner to another port, scan again and confirm the selection.
-4. Check the secondary receiver status. Look in Airspace for a fresh FLARM position from an aircraft within radio range. Tracks expire when fresh position reports stop.
+1. Connect an available RTL-SDR whose tuner and antenna cover the Australian FLARM band. A 1090 MHz-only filtered receiver or antenna amplifier can block these signals.
+2. Save your antenna coordinates in Settings → Receiver and antenna and check that the computer clock is synchronised. The decoder uses reception time and the station location to interpret broadcasts.
+3. In Settings → Open settings → FLARM, select Find USB tuners. Choose an unused device, enable Receive and show nearby FLARM aircraft and select Save FLARM settings. Windows can identify a tuner by its USB interface even when its serial number is blank. If you move that tuner to another port, scan again and confirm the selection.
+4. Check the FLARM receiver status. Look in Airspace for a fresh FLARM position from an aircraft within radio range. Tracks expire when fresh position reports stop.
 
 ### Which aircraft can appear
 
@@ -185,7 +186,7 @@ Stop reception before changing an input. Save the settings and start again. Only
 
 ### Read a Jetvision Radarcape while it keeps feeding
 
-1. For the aircraft list, connect the PC to the Radarcape’s network. In Receiver & settings choose the Radarcape HTTP input, enter the device hostname or IP address and its HTTP port (normally 80), save and start. The app requests /aircraftlist.json. Jetvision provides this endpoint for external applications. No file share, SSH login or disk mount is required.
+1. For the aircraft list, connect the PC to the Radarcape’s network. In Settings → Receiver and antenna choose the Radarcape HTTP input, enter the device hostname or IP address and its HTTP port (normally 80), save and start. The app requests /aircraftlist.json. Jetvision provides this endpoint for external applications. No file share, SSH login or disk mount is required.
 2. For USB, leave the Radarcape on its own power supply. Jetvision specifies connecting the external 5 V supply before attaching the rear mini-B data cable. The front USB-A port is for accessories. If Windows exposes a network interface on the rear gadget and the Radarcape web page is reachable there, the same HTTP input can use that address.
 3. If Windows exposes a COM port, choose the Radarcape’s USB serial output format in its configuration. Jetvision says this selection takes effect without rebooting. For its Port 30003 format, choose SBS serial in this app and select the matching COM port. On first-generation units, one of the two serial ports is a debug console. Use the data port. For Beast binary output, choose Beast serial.
 4. For an Ethernet stream, Jetvision documents CRC-checked Mode S on port 10003 and decoded SBS on port 30003. Use Beast TCP or AVR TCP to match the selected raw wire format, or SBS TCP for decoded reports. Keep the app’s optional uploads off if the Radarcape already feeds those accounts.
@@ -251,10 +252,10 @@ Use Air, Air + sea or Sea to choose which traffic appears. The display choice ne
 
 ### Connect a USB AIS receiver
 
-1. Select Air + sea. Open Shipping → AIS sources, then Radio sources. Stop running radio sources before editing. Create an enabled AIS serial profile. Leave sharing off for local use.
+1. Choose Air + sea, then Settings → USB receivers and decoders. Stop radio sources before editing. Add AIS serial for a receiver that sends NMEA, or Add sea · AIS for a supported SDR. Add air · ADS-B and Add any source provide other choices. Use a different device per active decoder. You can mix up to eight additional profiles. Leave sharing off for local use.
 2. Choose the receiver's data port, for example COM5 or /dev/ttyACM0. Start at 38,400 baud. If the device manual specifies 4,800 or 115,200, use that instead. Optional GPS parsing accepts valid GGA and RMC fixes and does not change your antenna location.
 3. Save the profile and start radio sources. Check input and rejection counts. Bad checksums, unmatched fragments and malformed messages do not create positions. The aircraft Start receiver button is separate.
-4. Select a vessel to inspect MMSI, name, destination, movement and timing where reported. Use Show vessel on map. Stale positions disappear after ten minutes or on disconnect. Missing coordinates are never replaced with zero.
+4. Open View → Shipping or use Ships on the map. Choose All targets for the complete list, including those without a current fix. Use Columns to select from 28 fields. Select a vessel for identity, voyage, dimensions, movement, range, reception and the available decoded report. Use Show vessel on map for a current fix. Stale positions disappear after ten minutes or on disconnect. Missing coordinates are never replaced with zero.
 
 ### Read separate reports
 
@@ -264,9 +265,15 @@ Open Shipping messages and weather independently of ACARS. Filter by safety text
 
 Pause a list to keep reading while the map updates. Unpause to locate a current position. Use Panels to move, float or close either list. Desktop columns can be resized and reordered; browser panels can be moved in Customise layout or opened in a window.
 
+### Set ship alerts
+
+1. Select a local vessel and choose Watch ship, or open Settings → Ship alerts. Enter up to 100 nine-digit MMSIs separated by commas. You can also watch a radius around your saved receiver, a speed threshold, beacon identities, safety messages, waterway notices or marine weather.
+2. Choose desktop notifications or a chime if wanted. Set a cooldown per vessel and condition, enable ship alerts and save. Test locally does not send a message. The native app handles desktop and sound requests. Quiet hours silence those channels.
+3. The receiver and local AIS source must be running to receive new reports. Imported positions, playback and own-vessel messages do not trigger alerts. Acknowledge displayed alerts to mark them read. Up to 50 events stay in this session. Aircraft alerts remain separate.
+
 ### Use a partner connection
 
-Sharing is off by default. Get an agreement, host and UDP port from the partner first. Stop radio sources, open Shipping → Sharing, choose an enabled serial AIS source and enter that partner's assigned details. Enable only the intended partner, save, then restart sources. This sends unencrypted AIVDM, including safety messages. A sent count is not proof of delivery. Before changing a port or removing a source, disable and save every partner using it. Airframes sharing is a separate setting.
+Sharing is off by default. Get an agreement, host and UDP port from the partner first. Stop radio sources, open Settings → Data sharing → Marine, select the partner tab, choose an enabled serial AIS source and enter that partner's assigned details. Enable only the intended partner, save, then restart sources. This sends unencrypted AIVDM, including safety messages. A sent count is not proof of delivery. Before changing a port or removing a source, disable and save every partner using it. Airframes sharing is a separate setting.
 
 Only eligible AISHub contributors can use the marine API here. Obtain a key from the provider. Enter a small area or up to 20 nine-digit MMSIs separated by commas, then save. Use Request saved area or explicitly enable automatic requests. One request per minute at most. Imported traffic is display-only and never fed back. Review the provider's station location and data terms before joining.
 
@@ -295,20 +302,19 @@ Labels normally show the callsign or ICAO address, then altitude or GND and grou
 2. Select an aircraft marker or table row to open its live details. Double-click a row to centre that aircraft.
 3. Use the antenna reticle button (or press Home on the map) to return to your receiver location, or the fit button (or press 0) to frame current received positions.
 4. Use Ctrl+F to open the Aircraft table and search. Choose Columns to show, hide or reorder its fields. In the desktop app, you can also drag a column header or resize it by its edge.
-5. Toggle the SAT button (or View → Aerial (Satellite) map layer) to switch between OpenStreetMap Road tiles and Esri World Imagery satellite tiles.
-6. Toggle the PTH button (or View → Airport flight paths) to display observed local arrival, departure and overflight tracks per airport, filtered by all flows, specific runways, or 8-point wind direction using bundled OurAirports runway geometry.
-7. Toggle the WX button (or View → Weather card) to show nearby METAR weather. The app sends the public four-letter airport code when it fetches weather. Choose the wind-direction control to view flight paths for the current wind.
-8. Open Filters to limit displayed traffic. Clear filters to restore all received aircraft.
-9. Use Find (Ctrl+F) to jump to a callsign or ICAO address without changing your saved filters. Click a column heading to sort the list; aircraft missing that value stay at the bottom.
-10. Distance, bearing, the map scale bar and the dotted rings follow your chosen display units (nautical miles in aviation display, or kilometres/metres in metric display); rings step every 50 units from your antenna latitude/longitude. Leave the station position unset and station rings/distances stay blank rather than guessing.
-11. An aircraft broadcasting an emergency squawk (7500, 7600 or 7700) or transponder emergency state flashes red on the map with a pulsing ring, and its list row is red. Display & units can switch the flashing off for a steady red marker. It is shown as received and is not independently verified.
-12. Window size and layout are remembered for next time. Close the details panel to regain space. The system tray icon shows live receiver status on hover, brings the window forward on click, and provides quick Start/Stop receiver and navigation actions on right-click.
+5. Toggle the PTH button (or View → Airport flight paths) to display observed local arrival, departure and overflight tracks per airport, filtered by all flows, specific runways, or 8-point wind direction using bundled OurAirports runway geometry.
+6. Choose WX or View → Weather card to show nearby METAR weather at the bottom of the map without moving your panels. Choose WX again to hide it. The app sends the public four-letter airport code when it fetches weather. Choose the wind-direction control to view flight paths for the current wind.
+7. Open Filters to limit displayed traffic. Clear filters to restore all received aircraft.
+8. Use Find (Ctrl+F) to jump to a callsign or ICAO address without changing your saved filters. Click a column heading to sort the list; aircraft missing that value stay at the bottom.
+9. Distance, bearing, the map scale bar and the dotted rings follow your chosen display units (nautical miles in aviation display, or kilometres/metres in metric display); rings step every 50 units from your antenna latitude/longitude. Leave the station position unset and station rings/distances stay blank rather than guessing.
+10. An aircraft broadcasting an emergency squawk (7500, 7600 or 7700) or transponder emergency state flashes red on the map with a pulsing ring, and its list row is red. Display & units can switch the flashing off for a steady red marker. It is shown as received and is not independently verified.
+11. Window size and layout are remembered for next time. Close the details panel to regain space. The system tray icon shows live receiver status on hover, brings the window forward on click, and provides quick Start/Stop receiver and navigation actions on right-click.
 
 ### Identify aircraft silhouettes
 
 Shapes and sizes follow the received ADS-B emitter category: light, small, large, high-vortex, heavy, high-performance, helicopter/rotorcraft, glider, lighter-than-air, parachutist, ultralight, uncrewed and space/transatmospheric craft. Surface vehicles and ground obstacles have distinct symbols too.
 
-Open Aircraft key on the Windows or browser map to see each silhouette alongside its name. The Windows View → Aircraft symbol guide menu also opens the key. Hover over an aircraft to read its category.
+Open Aircraft key on the Windows or browser map to see each silhouette alongside its name. The Windows Tools → Aircraft symbol guide menu also opens the key. Hover over an aircraft to read its category.
 
 The key includes Air Observers, Helitak, Firebird, Firespotter and Birddog. Recognised firefighting callsigns carry a role tag on the map and in the aircraft list. When a role matches and the broadcast category is unknown, the marker uses the role's pictogram and the category still reads Unknown category. Other unknown categories use a directional marker. A role tag identifies a callsign convention. The current assignment and exact aircraft model can require other information.
 
@@ -323,7 +329,7 @@ Silhouettes turn with received ground track. Balloons, parachutists and obstacle
 
 ### Read live ACARS messages
 
-Open View → Airframes and radio sources to configure and start a compatible local decoder or an external decoded input. You can use a separate receiver for ACARS while the main receiver continues to supply the aircraft map. The message feed works locally with Airframes sharing turned off.
+Open Settings → Airframes and radio sources to configure and start a compatible local decoder or an external decoded input. You can use a separate receiver for ACARS while the main receiver continues to supply the aircraft map. The message feed works locally with Airframes sharing turned off.
 
 Look for the flight or aircraft identifier, the UTC time, the receiving source and the carrier protocol on each message. The panel shows the supplied text and can explain recognised message formats. A message can arrive without an aircraft position or an aircraft identifier.
 
@@ -337,7 +343,7 @@ Range rings, the compass and aircraft positions work without map tiles. Dotted t
 
 ### Choose aircraft labels and hover details
 
-1. Open View → Map labels & conflict display, or Receiver & settings → Storage & alerts → Display & units.
+1. Open Settings → Display, storage and delivery → Display & units.
 2. Choose Custom map labels. Tick callsign, ICAO, altitude, ground speed, track, vertical rate, squawk, antenna distance and last-seen age individually. Save display settings applies only display preferences. Callsign/detailed/hidden presets remain available.
 3. Hover over an aircraft or its label to see more available broadcast information, position, measurement source and age. Click opens the full details panel. Hover can be switched off independently. Missing registration, routes or other database information is not invented.
 
@@ -351,7 +357,7 @@ TCAS II reference thresholds vary with altitude: caution timing is 20–48 secon
 
 ### Display units, labels, rings and north reference
 
-Receiver & settings → Storage & alerts → Display & units chooses aviation units (feet, knots, nautical miles) or metric conversions (metres, km/h, kilometres), map label detail, station range rings and keeping the selected aircraft centred (also available directly via View → Follow selected aircraft on map). Press Esc on the map to exit full screen or close the selected aircraft details panel, and Ctrl+E to export the visible aircraft table to CSV. These choices affect presentation only; reception, uploading, alerts and history keep broadcast values.
+Settings → Display, storage and delivery → Display & units chooses aviation units (feet, knots, nautical miles) or metric conversions (metres, km/h, kilometres), map label detail, station range rings and keeping the selected aircraft centred (also available directly via View → Follow selected aircraft on map). Press Esc on the map to exit full screen or close the selected aircraft details panel, and Ctrl+E to export the visible aircraft table to CSV. These choices affect presentation only; reception, uploading, alerts and history keep broadcast values.
 
 Altitude at or above 10,000 ft is also shown as an approximate flight level, for example 35,000 ft · FL350. The receiver cannot confirm the pressure setting, so treat FL as shorthand. Metric values are converted from the broadcast feet and knots, not re-measured. Up/down arrows summarise the broadcast vertical rate; a level arrow covers rates within ±100 ft/min.
 
@@ -430,7 +436,7 @@ Alerts run while the app and receiver are running. The master switch, individual
 
 ### Create your first rule
 
-1. Open Alerts → Add rule, or select an aircraft in Airspace and choose Alert for selected aircraft.
+1. Open Settings → Aircraft alerts → Add rule, or select an aircraft in Airspace and choose Alert for selected aircraft.
 2. Name the rule. Enter an exact ICAO24 address for one aircraft, or use callsign and other filter fields for a group.
 3. Choose In-app history, Sound and/or Desktop for local delivery. Email and Webhook also require configured destinations in Storage & alerts.
 4. Set Minimum repeat interval (30–86400 seconds), save the enabled rule, then enable the Alerts master switch.
@@ -449,7 +455,7 @@ Local alerts use the system chime and the operating system's native tray notific
 
 ### Try a local notification
 
-1. Open Receiver & settings → Storage & alerts and choose the local sound/desktop test.
+1. Open Settings → Display, storage and delivery and choose the local sound/desktop test.
 2. Check speaker volume, system sounds and your operating system's notification settings if the chime or message does not appear.
 3. For real events, enable the master alert switch and choose Sound or Desktop on the matching rule.
 4. Click a delivered desktop notification to open Alerts and inspect the retained event.
@@ -465,7 +471,7 @@ Email uses your own SMTP provider and verified TLS. The app adds no subscription
 
 ### Configure delivery
 
-1. Open Receiver & settings → Storage & alerts. Enter the SMTP server, port, username, sender, recipient and provider-issued password or app password.
+1. Open Settings → Display, storage and delivery. Enter the SMTP server, port, username, sender, recipient and provider-issued password or app password.
 2. Choose STARTTLS (commonly port 587) or implicit TLS (commonly port 465) to match the provider. OAuth-only providers need a compatible relay.
 3. Enable email delivery and save. Choose Email on the relevant alert rule and enable alerts.
 4. The external test button sends a clearly labelled synthetic message to saved enabled destinations. Only use it once you intend to contact those destinations.
@@ -592,7 +598,7 @@ The practice station is an arbitrary Atlantic point and is unrelated to airport 
 <a id="storage"></a>
 ## Limit history and log file growth
 
-Receiver & settings → Storage & alerts controls structured history and rotating diagnostic logs. Oldest managed data is removed when age or size limits are reached.
+Settings → Display, storage and delivery controls structured history and rotating diagnostic logs. Oldest managed data is removed when age or size limits are reached.
 
 ### Storage settings
 
@@ -635,7 +641,7 @@ FlightAware PiAware and the OpenSky feeder can connect to the same live Beast ou
 ### Set up the receiver computer
 
 1. Stop reception and select a live USB, Beast or receiver-timestamped AVR input. For a TCP or serial input, use messages from your own single receiver.
-2. Open Receiver & settings → Data & settings. Enable Share live Beast data with a feeder. Choose Local network for clients on another computer you trust, or This PC only for clients that can connect to loopback. Save the settings. The dedicated port defaults to 31005.
+2. Open Settings → Data streams and operation. Enable Share live Beast data with a feeder. Choose Local network for clients on another computer you trust, or This PC only for clients that can connect to loopback. Save the settings. The dedicated port defaults to 31005.
 3. Open Flightradar24 to enter your sharing key or register with the official feeder, then enable uploads. Flightradar24 asks T-feed operators contributing to other networks to turn off both FR24 MLAT settings. Save and start reception.
 
 ### Connect the feeder clients
@@ -657,7 +663,7 @@ Optional sharing uses the unchanged official feeder. Local reception works witho
 
 ### Configure sharing
 
-1. Stop reception. Open Receiver & settings → Flightradar24.
+1. Stop reception. Open Settings → Data sharing → Aviation → Flightradar24.
 2. Enter your existing 16-character sharing key in its protected field, or start the official registration wizard.
 3. For registration, enter your own email and accurate antenna coordinates/altitude at the prompts. Select Beast TCP when asked; the application manages the local source address.
 4. Enable Upload live reception to Flightradar24, save and start receiver.
@@ -665,7 +671,7 @@ Optional sharing uses the unchanged official feeder. Local reception works witho
 
 ### Pi24 settings on Windows
 
-Receiver & settings → Flightradar24 lets you edit the Pi24 configuration, including decoder path and arguments, RAW, BaseStation, MPX, logging and window mode. Export saved Pi24 profile writes a separate INI without reading or exporting your sharing key. Do not overwrite the active feeder configuration.
+Settings → Data sharing → Aviation → Flightradar24 lets you edit the Pi24 configuration, including decoder path and arguments, RAW, BaseStation, MPX, logging and window mode. Export saved Pi24 profile writes a separate INI without reading or exporting your sharing key. Do not overwrite the active feeder configuration.
 
 The [FR24 Pi24 example](https://support.fr24.com/support/solutions/articles/3000115469-how-should-my-configuration-file-look-like-when-using-pi24-image-) is for a receiver sharing only with FR24. FR24 says to set both MLAT options to **no** if you also share with other sites. The template does not export antenna coordinates; verify those on the target station during registration. Port 30003 is an optional BaseStation output, not an MLAT switch.
 
@@ -696,7 +702,7 @@ Multilateration needs accurately timed observations from multiple receivers and 
 
 ### Check Plane Finder
 
-Open Receiver & settings → Plane Finder. Its sharing status describes ordinary ADS-B uploads. The separate MLAT status describes this station's ability to contribute timed radio observations.
+Open Settings → Data sharing → Aviation → Plane Finder. Its sharing status describes ordinary ADS-B uploads. The separate MLAT status describes this station's ability to contribute timed radio observations.
 
 The built-in sender submits decoded aircraft observations. Plane Finder describes MLAT contribution using qualified GPS-timed receivers such as its Radar and Radarcape. The second FLARM tuner supplies local aircraft positions and does not add a timing reference to the 1090 MHz receiver.
 
@@ -938,7 +944,7 @@ Choose the providers that can supply regional aircraft positions and named fligh
 
 ### Choose a provider and request data
 
-1. Open View → API Data in Windows, or API Data in the web panel. Allow the providers and request types you want. Each provider starts off. For regional positions, enter the north, south, west and east edges of the area. In Windows you can copy the current map view.
+1. Open Settings → API Data in Windows or in the browser. Allow the providers and request types you want. Each provider starts off. For regional positions, enter the north, south, west and east edges of the area. In Windows you can copy the current map view.
 2. Set each provider’s daily and monthly request limits, then save. Request regional positions or enter a flight callsign such as QFA12 for a named lookup. Each result shows its provider. Plane Finder returns matching live aircraft. FlightAware can also return recent or scheduled flights for the same ident.
 3. Balanced routing rotates eligible providers and can fall back after a failure. Choose a specific provider for a manual request to prevent fallback. A minimum gap applies to all calls to that provider. Zero adds no delay; provider cooldowns and local caps always apply.
 4. Enable automatic positions and choose an interval to refresh the area while the app runs. Named lookups are manual. Recorded I/Q playback and the practice screen make no incoming API requests. Aircraft results stay in memory in API Data. The receiver, its statistics and its sharing outputs use their own observations.
@@ -966,7 +972,7 @@ Connect an API subscription to the live map, or run bounded lookups against docu
 
 ### Set up the live aircraft overlay
 
-1. Open View → Flightradar24 API settings or Receiver & settings → Flightradar24. Enter the API token from your separate Flightradar24 API subscription, choose light or full positions, set a geographic area (or choose Use current map view to copy the uncovered Airspace viewport), a maximum result count and a refresh interval, then save. The receiver sharing key is a different credential and does not unlock API access.
+1. Open Settings → Flightradar24 API settings or Settings → Data sharing → Aviation → Flightradar24. Enter the API token from your separate Flightradar24 API subscription, choose light or full positions, set a geographic area (or choose Use current map view to copy the uncovered Airspace viewport), a maximum result count and a refresh interval, then save. The receiver sharing key is a different credential and does not unlock API access.
 2. The overlay starts off. Live requests run only while enabled and the program is open, and pause during recorded I/Q playback or while the on-demand browser is open. The minimum refresh interval is 15 seconds; manual lookups share this interval, and provider cooldowns can require a longer wait. Choose an area, result cap and interval that fit the account. Smaller result sets and less frequent requests generally use fewer credits. Settings show refresh frequency and an indicative upper-bound credit estimate; the on-demand browser shows endpoint credit costs. Actual credit use depends on the data returned and your Flightradar24 plan and current pricing.
 3. Windows protects the API token with DPAPI for the signed-in user. Linux stores it in a file restricted to the profile owner. The field stays blank for an existing saved token; replace or remove it using the API settings.
 4. Data provided by Flightradar24. Access is subject to your subscription and Flightradar24 API terms. The API may reject requests when a subscription does not include that endpoint or the account has insufficient credits.
@@ -979,7 +985,7 @@ API positions and additional fields describe the data returned by the selected e
 
 ### Browse the documented API
 
-1. Open View → Browse Flightradar24 API data. Choose a documented live or historic position, count, event, summary, track, airport, airline or usage endpoint, enter its supported query fields (choose Use map view on geographic endpoints to fill the current Airspace bounds) and review the displayed credit estimate before selecting Run query (Ctrl+Return). Use Find in response (Ctrl+F) and Next to search within large responses. Queries are on demand; browsing does not run a background refresh. A manual query shares the configured minimum request interval, and provider cooldowns may require a longer wait. Automatic map polling pauses while this browser is open and resumes after it closes.
+1. Open Tools → Browse Flightradar24 API data. Choose a documented live or historic position, count, event, summary, track, airport, airline or usage endpoint, enter its supported query fields (choose Use map view on geographic endpoints to fill the current Airspace bounds) and review the displayed credit estimate before selecting Run query (Ctrl+Return). Use Find in response (Ctrl+F) and Next to search within large responses. Queries are on demand; browsing does not run a background refresh. A manual query shares the configured minimum request interval, and provider cooldowns may require a longer wait. Automatic map polling pauses while this browser is open and resumes after it closes.
 2. A permission or account-credit error applies to that API endpoint or account. Follow the Flightradar24 API documentation and subscription information for endpoint access, prices, credit use and terms.
 3. Data provided by Flightradar24. Responses are displayed in the open browser window and cleared when it closes. Live map API positions remain in memory and are cleared when the program closes.
 
@@ -1011,7 +1017,7 @@ The source is Robin A. Peel / FlightGear, GPL version 2 or later. Original notic
 
 ### Import a newer file
 
-1. Open View → Aviation waypoint data. Enter the source cycle/date if known and choose Import waypoint file. Import only data you are entitled to use. The date is user supplied, not verified.
+1. Open Settings → Aviation waypoint data. Enter the source cycle/date if known and choose Import waypoint file. Import only data you are entitled to use. The date is user supplied, not verified.
 2. Use UTF-8 CSV with ident,latitude,longitude columns and decimal degrees, or X-Plane/FlightGear fix.dat/.dat.gz (600/1100/1101/1200 formats). Files are limited to 12 MB after decompression and 150,000 records. Invalid coordinates/files leave the previous data intact.
 3. The imported layer replaces the selected reference. Use historical reference and Use last import switch between them. Imported data stays in the local profile and is never uploaded; program updates retain it.
 
@@ -1022,7 +1028,7 @@ Configure Airframes station sharing, aircraft detail lookups and additional radi
 
 ### Open the settings
 
-1. In the desktop app, select View → Airframes and radio sources…. The dialog has Airframes, Radio sources and Decoded reports tabs. In the web control panel, open Airframes. Use its account controls for sharing/lookups and source controls to add or edit receivers and input streams.
+1. In the desktop app, select Settings → Airframes and radio sources…. The dialog has Airframes, Radio sources and Decoded reports tabs. In the browser, use Settings → Data sharing → Airframes for sharing and lookups. Choose Settings → USB & radio decoders to edit sources.
 2. Sharing and aircraft lookup are separate options. New settings enable aircraft lookup by default; a saved lookup-off preference stays off. When lookup is enabled, selecting a live locally received aircraft requests Airframes data for its exact ICAO address. This happens on selection, not as a background sweep, and local reception continues to update while the request runs.
 3. If a request fails, use Look up aircraft information / Retry in the selected aircraft details or select that aircraft again. Results for an aircraft encounter or callsign that changes while the request is running are discarded. A flight match requires the exact Airframes aircraft record, the locally received callsign and a recent timestamp. Available details can include flight number, airline when returned, origin/destination, and departure/arrival times labelled actual, estimated or scheduled. The application discards message bodies and remote positions; local decoded observations remain a separate view.
 4. A read-only account key is optional and only available if Airframes grants API-key access to your account; this app does not issue keys. Some requests may work without a saved key, but endpoint access, account eligibility and quotas are controlled by Airframes. On Windows a saved key is protected with Windows credential protection; the web panel does not return it. The on-demand browser allowlist and bounds are documented in docs/AIRFRAMES-CATALOG.md. The optional ACARS decoder query sends the supplied label and text to Airframes.
@@ -1037,7 +1043,7 @@ Configure Airframes station sharing, aircraft detail lookups and additional radi
 
 ### Read a standalone receiver or USB serial device
 
-1. For a 1090 MHz receiver that serves Beast, AVR or SBS, open Receiver & settings and choose the corresponding TCP input. Enter the receiver’s LAN address and documented output port. A dump1090 station commonly serves Beast on 30005, AVR on 30002 and decoded SBS on 30003. Check the output on your model. Leave its existing feeder running.
+1. For a 1090 MHz receiver that serves Beast, AVR or SBS, open Settings → Receiver and antenna and choose the corresponding TCP input. Enter the receiver’s LAN address and documented output port. A dump1090 station commonly serves Beast on 30005, AVR on 30002 and decoded SBS on 30003. Check the output on your model. Leave its existing feeder running.
 2. For a USB serial receiver, open Airframes → Radio sources, add a profile and select the decoded protocol and USB serial input. For a dAISy, choose AIS, the COM port assigned by Windows and 38400 baud. A serial port carries decoded sentences or JSON lines. An SDR that produces raw samples needs its own decoder.
 3. For ACARS from an independent xng station, create an ACARS UDP listener on the receiver PC’s LAN address and an unused port such as 49010. Configure the station’s xng ACARS output with --udp RECEIVER_PC:49010, substituting the PC’s LAN address. Save and start the profile, then check its accepted count and Decoded reports.
 4. Choose TCP client when the receiver listens for connections. Enter the receiver’s address. Choose TCP listener when the receiver opens an outgoing connection. Bind the listener to this PC’s LAN address and set that same address and port on the receiver. Use 127.0.0.1 for a decoder running on this PC. Each profile reads one decoded protocol. Enable sharing separately only for your own eligible live receiver output.

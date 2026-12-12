@@ -338,13 +338,15 @@ class AISReceiver:
         self._purge(time.time() if now is None else now)
         return [deepcopy(row) for row in self._vessels.values()]
 
-    def tracks(self, now: float, limit: int = 2000) -> list[dict]:
+    def tracks(self, now: float, limit: int = _MAX_VESSELS, *, selected: str = '') -> list[dict]:
         self._purge(now)
         tracks = []
         for row in reversed(self._vessels.values()):
             if not 0 <= now - row['last_seen'] <= self.vessel_ttl:
                 continue
             track = {key: value for key, value in row.items() if key not in ('fields', 'raw_nmea', 'xng_details')}
+            if selected == row['mmsi']:
+                track['latest_report'] = {key: deepcopy(row[key]) for key in ('fields', 'raw_nmea', 'xng_details') if key in row}
             track['position_current'] = ('latitude' in track and 'longitude' in track and
                                          0 <= now - track.get('position_received_at', -1000) <= 600)
             if not track['position_current']:
@@ -358,12 +360,14 @@ class AISReceiver:
     def _merge(self, report: dict, now: float) -> dict:
         mmsi = report["mmsi"]
         previous = self._vessels.get(mmsi, {}).copy()
+        previous.pop('xng_details', None)
         if report['message_type'] in POSITION_TYPES:
             for key in ('speed_over_ground_knots', 'course_over_ground_deg', 'heading_deg',
                         'rate_of_turn_deg_per_min', 'navigation_status', 'navigation_status_name',
                         'latitude', 'longitude', 'position_received_at', 'position_source', 'altitude_metres'):
                 previous.pop(key, None)
-        merged = {**previous, **report, "last_seen": now}
+        merged = {**previous, **report, 'last_seen': now, 'first_seen': previous.get('first_seen', now),
+                  'reports': previous.get('reports', 0) + 1}
         if "latitude" in report and "longitude" in report:
             merged["position_received_at"] = now
             merged['position_source'] = report['source_id']

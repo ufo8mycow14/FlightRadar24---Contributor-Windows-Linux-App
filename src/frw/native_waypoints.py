@@ -4,6 +4,7 @@ from PySide6.QtWidgets import (QDialog, QDialogButtonBox, QFileDialog, QHBoxLayo
                               QLabel, QLineEdit, QPushButton, QVBoxLayout)
 
 from .waypoints import MAX_POINTS
+from .native_settings import fit_dialog
 
 
 class WaypointDialog(QDialog):
@@ -52,6 +53,7 @@ class WaypointDialog(QDialog):
         close.rejected.connect(self.reject)
         layout.addWidget(close)
         self.refresh()
+        fit_dialog(self, 680, self.sizeHint().height())
 
     def refresh(self):
         catalog = self.store.catalog()

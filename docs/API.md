@@ -1,4 +1,4 @@
-# OmniRadar local API · 2.0.0
+# OmniRadar local API · 2.1.0
 
 The native UI calls `Controller.execute` directly. The optional headless server exposes the same operations on `127.0.0.1`. This is a local application interface, not a public tracking service. Use the port and bearer token for the running session only. Never put a token in a query string, diagnostic log or shared file. Do not forward the listener to another host. A token can control radios, reveal private data and shut down the process.
 
@@ -49,6 +49,9 @@ Each path below is relative to the session origin. `{icao}` is a six-character h
 | POST | `/api/airframes/stop` | Stop radio sources and sending. |
 | GET | `/api/acars/feed` | Recent aircraft messages only. |
 | GET | `/api/marine` | Local shipping, maritime messages, optional fixes and attributed display overlay. |
+| GET | `/api/marine/alerts` | Read local AIS alert settings, opaque revision, `blocked` and `has_station`. |
+| POST | `/api/marine/alerts` | Submit the current revision and changed watch settings. |
+| POST | `/api/marine/alerts/acknowledge` | Mark session alerts read through the displayed event ID. |
 | GET | `/api/marine/settings` | Destinations, partner notes, key presence, revision, counters and request state. |
 | POST | `/api/marine/settings` | Patch sharing and AISHub preferences while stopped. |
 | POST | `/api/marine/refresh` | Start a bounded request with saved settings; no parameters. |
@@ -87,6 +90,12 @@ The automatic interval is 15–3,600 seconds. Enter `bounds` as `north,south,wes
 For `/api/api-data/refresh`, `{"kind":"positions"}` uses balanced routing. `{"kind":"flights","provider":"flightaware","ident":"TEST21"}` permits only the named adapter. **These examples can spend credits if submitted.** Automatic position requests never schedule named flights. Provider results are display data, not locally received observations. See [providers](PROVIDERS.md).
 
 ## Shipping contract
+
+`GET /api/marine?mmsi=123456789` selects one nine-digit identity. The response includes `columns` (28 key/title pairs) and, for a matching track, `selected_mmsi` and `selected_details`. The detailed view may contain raw local NMEA and message text. Do not publish it or include it in diagnostics.
+
+`GET /api/marine/alerts` returns the current watch preferences. POST only the changed values plus the returned `revision`; reload after a stale revision. `enabled`, `beacons`, `safety`, `notices`, `weather`, `desktop` and `sound` are booleans. `mmsi` accepts up to 100 comma-separated nine-digit identities. `radius_nm` (0–1,000) and `speed_knots` (0–102) are integers; zero disables that condition. A radius needs saved station coordinates. `cooldown` is 30–86,400 seconds per identity and condition. The maximum is 20 new events per minute.
+
+`GET /api/status` includes `ship_alerts` with the latest 50 session events, suppression count and state. POST an object with only `through` set to the last displayed event ID to `/api/marine/alerts/acknowledge`. Later events stay unread. Unknown or expired IDs are rejected. Acknowledgement does not contact a provider. Ship watches run on fresh local AIS, not imports, own-vessel reports or replay.
 
 `/api/marine` returns `tracks`, `messages`, `fixes`, `profiles`, `active`, `remote` and provider status. Use `position_current` before plotting coordinates. Local AIS and imported positions are distinguished by `data_source`. Inspect the received time, channel and original NMEA on local reports, not on imported rows. Decoded fields vary by message type; absent values are not zero. Unrecognised application payloads can include `binary_hex` and `binary_bits`. Do not infer signal strength from a serial sentence.
 

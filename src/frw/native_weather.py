@@ -362,7 +362,7 @@ class WeatherCard(QFrame):
 
         self._timer = QTimer(self)
         self._timer.setInterval(600_000)  # 10 minutes
-        self._timer.timeout.connect(lambda: self.refresh(force=False))
+        self._timer.timeout.connect(lambda: self.isVisible() and self.refresh(force=False))
         self._timer.start()
 
     def set_units(self, units: str):

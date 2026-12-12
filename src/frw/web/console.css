@@ -13,6 +13,62 @@
   --ink: #102638;
 }
 html { scroll-padding-top: 7rem; }
+.sidebar nav { overflow: auto; }
+html:has(#station-settings[open]) { overflow: hidden; }
+#station-settings {
+  --ink: #102638; --paper: #edf3f6; --muted: #344d5d; --line: #a1b3bf;
+  --accent: #00534f; --accent-dark: #063b3a; color-scheme: light;
+  width: min(1160px, 96vw); max-width: 100%; max-height: 94dvh; padding: 0;
+  margin: auto; color: var(--ink); background: var(--paper); border: 1px solid #7595ae;
+  border-radius: 14px; box-shadow: 0 18px 80px #030f1b88; overflow: hidden;
+}
+#station-settings[open] { display: flex; flex-direction: column; }
+#station-settings::backdrop { background: #030f1bbf; }
+#station-settings[data-section="ship-alerts"] { width: min(920px, 96vw); }
+.settings-header { background: var(--surface); color: white; padding: 12px 20px; flex: none; }
+.settings-titlebar { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.settings-titlebar h2 { margin: 0; color: white; font-size: 1.35rem; }
+#settings-sections { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+#settings-sections button, #close-settings { background: #20384c; color: #f2f9ff; border: 1px solid #839db0; }
+#settings-sections button:hover, #close-settings:hover { background: #294a61; }
+#settings-sections button[aria-current] { background: var(--foam); border-color: var(--foam); color: var(--deep); }
+#settings-select { display: none; margin: 8px 0 0; width: 100%; }
+#settings-feedback { max-height: 18dvh; overflow: auto; flex: none; }
+#settings-feedback > div { margin: 0; border-radius: 0; overflow-wrap: anywhere; }
+#settings-content { overflow: auto; padding: clamp(12px, 2vw, 24px); scroll-padding: 12px; overscroll-behavior: contain; }
+#settings-content .intro { border-left: 4px solid #00736a; padding-left: 1rem; }
+#settings-content .savebar { position: static; }
+#settings-content .form-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); }
+@media (max-width: 940px), (max-height: 560px) {
+  #settings-sections { display: none; }
+  #settings-select { display: block; }
+  .settings-header { padding: 10px 12px; }
+}
+@media (max-width: 520px) {
+  #station-settings, #station-settings[data-section] { width: 100%; max-height: 100dvh; border: none; border-radius: 0; }
+  #settings-content .card, #settings-content .station-form fieldset { padding: 12px; }
+}
+.shell .site-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 16px; padding: 6px; background: var(--surface); border-radius: 10px; }
+.shell .site-tabs button { color: var(--ice); background: var(--surface); border: 1px solid #7595ae; min-height: 44px; }
+.shell .site-tabs button[aria-selected=true] { background: var(--foam); color: var(--deep); font-weight: 700; }
+.shell .site-tabs button:focus-visible { outline: 3px solid var(--sun); outline-offset: 1px; }
+.shell .station-form fieldset { display: grid; gap: 12px; min-inline-size: 0; padding: 16px; margin: 12px 0; border: 1px solid #667b90; border-radius: 8px; }
+.shell .station-form :is(input:not([type=checkbox]),select) { display: block; width: 100%; min-height: 44px; margin: 4px 0; }
+.shell .station-form label { min-width: 0; margin: 0; }
+.shell .station-form fieldset p { margin: 0; }
+@media (min-width: 760px) {
+  .shell .station-form fieldset { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: end; }
+  .shell .station-form fieldset :is(p, button[type=submit], label:has([name=mmsi]), label:has(#marine-source)) { grid-column: 1 / -1; }
+  .shell .station-form #marine-area { margin-bottom: 10px; }
+}
+.shell :is(#watch-events,#ship-notification) { max-width: 100%; white-space: pre-wrap; overflow-wrap: anywhere; }
+.shell #ship-notification { margin-bottom: 12px; background: #ffe09a; color: #201804; }
+.shell .ship-titles, .shell .shipping-list.ship-grid button { display: flex; padding: 0; white-space: nowrap; width: max-content; }
+.shell .ship-titles { width: 100%; overflow: hidden; color: var(--foam); background: var(--deep); font-weight: 700; }
+.shell .ship-grid { padding: 0; }
+.shell :is(.ship-grid button,.ship-titles) span { flex: 0 0 155px; padding: 10px; overflow: hidden; text-overflow: ellipsis; }
+.shell :is(.ship-grid button,.ship-titles) span:first-child { position: sticky; left: 0; background: inherit; flex-basis: 168px; }
+.shell #page-sharing [hidden], .shell #page-ship-alerts [hidden] { display: none !important; }
 body { line-height: 1.5; }
 .sidebar .brand { align-items: center; font-size: 1.35rem; gap: 9px; }
 .sidebar .brand small { font-size: .70rem; color: var(--ice); letter-spacing: 0; text-transform: none; font-weight: 500; }

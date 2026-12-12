@@ -108,7 +108,7 @@ class NativeMapTests(unittest.TestCase):
         self.map.map_button.click()
         self.assertFalse(canvas.atc_radar)
         self.assertFalse(canvas._radar_tiles)
-        self.assertEqual(canvas.display['map_style'], 'aerial')
+        self.assertEqual(canvas.display['map_style'], 'road')
         self.assertEqual(canvas.selected, 'ABC001')
 
     def test_view_switch_and_controls_fit_short_maps(self):

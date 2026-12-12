@@ -7,10 +7,12 @@ from typing import Any
 from PySide6.QtCore import Qt, Signal, QTimer
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtCore import QUrl
+from shiboken6 import isValid
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog,
                               QDoubleSpinBox, QFormLayout, QGridLayout, QHBoxLayout,
                               QLabel, QLineEdit, QPushButton, QSpinBox, QTableWidget,
                               QTableWidgetItem, QVBoxLayout, QWidget, QScrollArea)
+from .native_settings import fit_dialog
 
 
 PROVIDERS = ('opensky', 'planefinder', 'flightaware')
@@ -42,16 +44,13 @@ class ApiDataDialog(QDialog):
 
     def __init__(self, invoke, parent=None, *, bounds_provider=None):
         super().__init__(parent)
-        self.invoke = invoke
+        self._invoke = invoke
         self.bounds_provider = bounds_provider
         self._settings = {}
         self._results = {}
         self._inspect_sequence = 0
         self.setWindowTitle('API Data')
-        screen = self.screen().availableGeometry()
         self.setMinimumSize(620, 440)
-        self.resize(min(1000, max(700, screen.width() - 80)),
-                    min(820, max(500, screen.height() - 80)))
         outer = QVBoxLayout(self)
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
@@ -100,8 +99,8 @@ class ApiDataDialog(QDialog):
         self.current_bounds.setEnabled(callable(bounds_provider))
         self.current_bounds.setAccessibleName('Use current map view bounds')
         self.current_bounds.clicked.connect(self._use_map_bounds)
-        bounds_row.addWidget(self.current_bounds)
-        form.addRow('Area · north, south, west, east', bounds_row)
+        form.addRow('Map bounds', bounds_row)
+        form.addRow(self.current_bounds)
         layout.addLayout(form)
 
         self.provider_checks = {}
@@ -115,10 +114,10 @@ class ApiDataDialog(QDialog):
         providers.addWidget(QLabel('Provider'), 0, 0)
         providers.addWidget(QLabel('Enabled'), 0, 1)
         providers.addWidget(QLabel('Positions'), 0, 2)
-        providers.addWidget(QLabel('Flight lookup'), 0, 3)
-        providers.addWidget(QLabel('Daily maximum'), 0, 4)
-        providers.addWidget(QLabel('Monthly maximum'), 0, 5)
-        providers.addWidget(QLabel('Minimum gap'), 0, 6)
+        providers.addWidget(QLabel('Flights'), 0, 3)
+        providers.addWidget(QLabel('Daily cap'), 0, 4)
+        providers.addWidget(QLabel('Monthly cap'), 0, 5)
+        providers.addWidget(QLabel('Min. gap'), 0, 6)
         for row, provider in enumerate(PROVIDERS, 1):
             providers.addWidget(QLabel(PROVIDER_TITLES[provider]), row, 0)
             self.provider_checks[provider] = QCheckBox('Allow')
@@ -160,7 +159,7 @@ class ApiDataDialog(QDialog):
             status.setWordWrap(True)
             status.setTextFormat(Qt.TextFormat.PlainText)
             self.provider_status[provider] = status
-            providers.addWidget(status, len(PROVIDERS) + row, 0, 1, 6)
+            providers.addWidget(status, len(PROVIDERS) + row, 0, 1, 7)
         layout.addLayout(providers)
         self.settings_status = QLabel('')
         self.settings_status.setWordWrap(True)
@@ -222,26 +221,25 @@ class ApiDataDialog(QDialog):
         links_grid.addWidget(self.fr24_link, 2, 0)
         layout.addLayout(links_grid)
 
-        request_row = QHBoxLayout()
+        request_row = QGridLayout()
         self.kind = QComboBox()
         self.kind.addItem('Regional aircraft positions', 'positions')
         self.kind.addItem('Flight details by callsign or ident', 'flights')
-        request_row.addWidget(self.kind)
+        request_row.addWidget(self.kind, 0, 0)
         self.ident = QLineEdit()
         self.ident.setMaxLength(16)
         self.ident.setPlaceholderText('Flight callsign or ident')
         self.ident.setAccessibleName('Flight callsign or ident')
-        request_row.addWidget(self.ident)
+        request_row.addWidget(self.ident, 0, 1)
         self.request_source = QComboBox()
         self.request_source.setAccessibleName('Provider for this request')
         self.request_source.addItem('Balance eligible providers', '')
         for provider in PROVIDERS:
             self.request_source.addItem(PROVIDER_TITLES[provider] + ' only', provider)
-        request_row.addWidget(self.request_source)
+        request_row.addWidget(self.request_source, 1, 0)
         self.refresh = QPushButton('Request data')
-        self.refresh.setDefault(True)
         self.refresh.clicked.connect(self._request_data)
-        request_row.addWidget(self.refresh)
+        request_row.addWidget(self.refresh, 1, 1)
         layout.addLayout(request_row)
         self.kind.currentIndexChanged.connect(self._kind_changed)
 
@@ -288,6 +286,16 @@ class ApiDataDialog(QDialog):
         self._status_timer.timeout.connect(self._refresh_live_status)
         self._status_timer.start()
         self.finished.connect(self._status_timer.stop)
+        for button in self.findChildren(QPushButton):
+            button.setAutoDefault(False)
+        fit_dialog(self, 1080, 820)
+
+    def invoke(self, path, data, callback):
+        def received(value, error=None):
+            if isValid(self):
+                callback(value, error)
+
+        self._invoke(path, data, received)
 
     def hideEvent(self, event):
         self._selection_changed()

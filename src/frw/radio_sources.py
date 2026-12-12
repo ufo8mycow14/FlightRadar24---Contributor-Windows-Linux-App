@@ -393,7 +393,7 @@ class RadioSources:
                  reserved_devices=None, device_inventory=None, device_key_supported=None,
                  decoder_catalog=None, decoder_resolver=None, socket_factory=None,
                  popen_factory=None, message_normalizer=None, ais_receiver=None,
-                 serial_factory=None, marine_output=None):
+                 serial_factory=None, marine_output=None, ship_alert=None):
         self.path = Path(directory) / "radio-sources.sqlite3"
         self.share = share
         self.sharing_enabled = sharing_enabled or (lambda: False)
@@ -418,6 +418,7 @@ class RadioSources:
                 pass
         self.ais_receiver = ais_receiver
         self.marine_output = marine_output
+        self.ship_alert = ship_alert
         self.gps_fixes: dict[str, dict[str, Any]] = {}
         self.socket_factory = socket_factory or socket.socket
         self.serial_factory = serial_factory or self._open_serial
@@ -691,12 +692,12 @@ class RadioSources:
         with self._lock:
             return [copy.deepcopy(value) for value in self._marine_events]
 
-    def shipping(self):
+    def shipping(self, selected=''):
         now = time.time()
         with self._lock:
             profiles = [row for row in self.snapshot(include_messages=False)['profiles'] if row['protocol'] == 'ais']
             active = {row['id'] for row in profiles if row['connected']}
-            rows = self.ais_receiver.tracks(now) if self.ais_receiver else []
+            rows = self.ais_receiver.tracks(now, selected=selected) if self.ais_receiver else []
             for row in rows:
                 if row.get('position_source', row['source_id']) not in active:
                     row['position_current'] = False
@@ -811,6 +812,11 @@ class RadioSources:
                     return False
                 self._marine_events.extend(copy.deepcopy(rows))
                 self._selection_revision += 1
+            if self.ship_alert:
+                observed = payload.get('rxuxtime', timestamp)
+                if type(observed) in (int, float) and timestamp - 30 <= observed <= timestamp + 5:
+                    for row in rows:
+                        self.ship_alert(row)
             if not any(row.get('own_vessel') for row in rows):
                 clean = {key:payload[key] for key in ('class','device','nmea','rxuxtime') if key in payload}
                 if 'body' in payload:
@@ -1283,6 +1289,8 @@ class _ProfileWorker:
                 self.profile['source'] == 'serial' and all(item.startswith('!AIVDM,') for item in sentences)):
             self.owner.marine_output(self.profile['id'], sentences)
         if vessel and not vessel.get('own_vessel'):
+            if self.owner.ship_alert:
+                self.owner.ship_alert(vessel)
             for sentence in sentences:
                 if sentence.startswith('!AIVDM,'):
                     self.owner._share_event(self.profile, None, stamp,

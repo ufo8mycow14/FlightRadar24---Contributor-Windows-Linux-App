@@ -117,6 +117,7 @@
   }
 
   for (const page of document.querySelectorAll('.page:not(#page-overview)')) {
+    if (!['page-receiver-views', 'page-logs'].includes(page.id)) continue;
     const id = `page:${page.id.slice('page-'.length)}`;
     const nav = document.querySelector(`.nav[data-page="${page.id.slice('page-'.length)}"]`);
     const label = nav?.textContent.trim() || page.id.replace(/^page-/, '').replaceAll('-', ' ');

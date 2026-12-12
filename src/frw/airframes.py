@@ -8,10 +8,12 @@ from pathlib import Path
 from .airframes_lookup import AirframesLookup
 from .config import ConfigError, protect
 from .marine_exchange import MarineExchange
+from .ship_panel import describe_tracks
 
 
 class AirframesService:
-    def __init__(self, directory, bundle, *, reserved_devices, device_inventory, receiver_lock, live_allowed=lambda: True):
+    def __init__(self, directory, bundle, *, reserved_devices, device_inventory, receiver_lock, live_allowed=lambda: True,
+                 ship_alert=None, station=lambda: (None, None)):
         from .airframes_catalog import AirframesCatalogClient
         from .airframes_upload import AirframesUpload
         from .radio_decoders import decoder_catalog, resolve_decoder, stable_backend_available
@@ -50,22 +52,26 @@ class AirframesService:
         self.uploader = AirframesUpload()
         self.marine = MarineExchange(Path(directory))
         self.live_allowed = live_allowed
+        self.station = station
         self.sources = RadioSources(directory, bundle=bundle, reserved_devices=reserved_devices,
                                     device_inventory=device_inventory,
                                     device_key_supported=lambda: stable_backend_available(bundle),
                                     decoder_catalog=decoder_catalog, decoder_resolver=resolve_decoder,
                                     marine_output=self._marine_output,
+                                    ship_alert=lambda report: ship_alert(report) if ship_alert and self.live_allowed() else None,
                                     share=self.uploader.submit, sharing_enabled=lambda: self.share_enabled)
 
     def _marine_output(self, source, lines):
         if self.live_allowed():
             self.marine.submit(source, lines)
 
-    def marine_status(self):
+    def marine_status(self, selected=''):
         if not self.live_allowed():
             return {'tracks': [], 'messages': [], 'fixes': [], 'profiles': [], 'active': 0,
                     'provider': 'Shipping is paused during playback and practice.', 'remote': 0}
-        return self.marine.overlay(self.sources.shipping())
+        feed = self.marine.overlay(self.sources.shipping(selected))
+        describe_tracks(feed, self.station(), selected)
+        return feed
 
     def configure_marine(self, changes):
         with self._lock:

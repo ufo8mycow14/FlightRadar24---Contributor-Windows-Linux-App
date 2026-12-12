@@ -33,7 +33,7 @@ class ContributorUiTests(unittest.TestCase):
         self.pages.deleteLater()
         self.app.processEvents()
 
-    def test_contributor_controls_save_with_data_settings(self):
+    def test_shared_output_saves_only_from_provider_settings(self):
         self.assertFalse(self.pages._value('contributor_enabled'))
         self.assertEqual(self.pages._value('contributor_port'), 31005)
         self.assertEqual(self.pages._value('contributor_bind'), '127.0.0.1')
@@ -44,6 +44,19 @@ class ContributorUiTests(unittest.TestCase):
         save = next(b for b in self.pages.findChildren(QPushButton)
                     if b.text() == 'Save data and operation settings')
         save.click()
+        path, data, saved = self.invoke.call_args.args
+        self.assertEqual(path, '/api/settings')
+        self.assertFalse(data['settings']['contributor_enabled'])
+        self.assertEqual(data['settings']['contributor_bind'], '127.0.0.1')
+        self.assertEqual(data['settings']['contributor_port'], 31005)
+        saved({})
+        self.invoke.call_args.args[2](data['settings'])
+        self.pages.set_page('flightaware')
+        self.pages.set_page('opensky')
+        self.assertEqual(self.pages._value('contributor_port'), 31006)
+        save_output = next(button for button in self.pages.feeder_controls.findChildren(QPushButton)
+                           if button.text() == 'Save shared feeder output')
+        save_output.click()
         path, data, _callback = self.invoke.call_args.args
         self.assertEqual(path, '/api/settings')
         self.assertTrue(data['settings']['contributor_enabled'])

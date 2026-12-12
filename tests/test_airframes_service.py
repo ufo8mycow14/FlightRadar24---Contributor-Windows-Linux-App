@@ -199,6 +199,29 @@ class AirframesServiceTests(unittest.TestCase):
                 finally:
                     self.service.stop()
 
+    def test_simultaneous_air_and_sea_decoders_on_distinct_usb_radios(self):
+        from test_ais_reports import _class_a
+        sources = self.service.sources
+        sources.device_inventory = lambda: [{'index': '1', 'serial': 'AIR'}, {'index': '2', 'serial': 'SEA'}]
+        def decoder(profile, bundle):
+            payload = _class_a() if profile['protocol'] == 'ais' else json.dumps({'mode':'adsb', 'body':{'type':'mode_s','icao':'4840D6','callsign':'TEST'}})
+            return [sys.executable, '-u', '-c', 'import sys,time; print(sys.argv[1],flush=True);time.sleep(20)', payload]
+        sources.decoder_resolver = decoder
+        self.service.configure({'profiles': [dict(name=mode, source='decoder', decoder_id='xng', device_index=index,
+            frequency_hz=frequency, protocol=mode, enabled=True) for mode,index,frequency in [('adsb',1,1090000000),('ais',2,162000000)]]})
+        self.service.start()
+        try:
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline and not all(item['accepted'] for item in sources.snapshot()['profiles']):
+                time.sleep(.02)
+            self.assertEqual({row['protocol'] for row in self.service.snapshot()['status']['messages']}, {'adsb','ais'})
+            self.assertTrue(self.service.marine_status()['tracks'][0]['position_current'])
+            self.assertEqual(set(sources.claimed_indices()), {1, 2})
+            self.assertFalse(self.service.share_enabled)
+        finally:
+            self.service.stop()
+        self.assertFalse(sources.reserved_device_aliases())
+
     def test_two_managed_decoder_processes_run_concurrently_and_release_devices(self):
         sources = self.service.sources
         sources.device_inventory = lambda: [{'index': '1', 'serial': 'TEST-A'},

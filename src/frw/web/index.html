@@ -7,13 +7,9 @@
   <div class="brand"><svg viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="20" r="17"/><circle cx="20" cy="20" r="10"/><path d="M20 3v17l12-12M3 20h34M20 20v17"/><circle class="blip" cx="27" cy="14" r="3"/></svg><div>OmniRadar<small>Combining Land Air &amp; Sea</small></div></div>
   <nav aria-label="Main navigation">
     <button class="nav active" data-page="overview" aria-current="page"><span aria-hidden="true">◉</span> Live reception</button>
-    <button class="nav" data-page="receiver"><span aria-hidden="true">⌁</span> Receiver</button>
     <button class="nav" data-page="receiver-views">Receiver views</button>
-    <button class="nav" data-page="api-data">API Data</button>
-    <button class="nav" data-page="airframes">Airframes &amp; radio decoders</button>
-    <button class="nav" data-page="sharing"><span aria-hidden="true">↗</span> Flightradar24</button>
-    <button class="nav" data-page="advanced"><span aria-hidden="true">≡</span> Data &amp; settings</button>
     <button class="nav" data-page="logs"><span aria-hidden="true">▤</span> Logs &amp; diagnostics</button>
+    <button class="nav" id="open-settings" aria-haspopup="dialog" aria-controls="station-settings" aria-keyshortcuts="Control+,"><span aria-hidden="true">⚙</span> Settings…</button>
   </nav>
   <div class="sidebar-bottom"><span class="local-mark">● Local control</span><p>ADS-B · Mode S · AIS<br>OmniRadar v{{app_version}}</p><button id="quit" class="quiet">Quit app</button></div>
 </aside>
@@ -23,6 +19,7 @@
 <div id="notice" role="status" aria-live="polite" hidden></div>
 <div id="error" role="alert" hidden></div>
 <p id="planefinder-delivery-warning" role="status" hidden></p>
+<button id="ship-notification" class="secondary" hidden></button>
 <section id="page-overview" class="page">
   <section class="pulse" id="pulse" aria-label="Station pulse">
     <div class="pulse-state">
@@ -65,11 +62,14 @@
     <a href="https://www.aishub.net/" target="_blank" rel="noopener noreferrer" id="marine-credit" hidden>Data: AISHub contributors</a>
     <div class="ship-controls">
       <input type="search" id="ships-search" aria-label="Search vessels" placeholder="Name, MMSI or destination">
-      <select id="ships-filter" aria-label="Vessel filter"><option>All targets</option><option>With position</option><option>Beacons</option><option>Local AIS</option><option>AISHub</option></select>
+      <select id="ships-filter" aria-label="Vessel filter"><option>All targets</option><option>With position</option><option>No current fix</option><option>Beacons</option><option>Local AIS</option><option>AISHub</option></select>
+      <select id="ships-sort" aria-label="Sort vessels by"><option value="">Most recent first</option></select>
+      <button id="ships-order" class="secondary" type="button" hidden>Ascending</button>
       <label><input type="checkbox" id="ships-pause"> Pause list</label>
     </div>
     <div id="ships-list" class="shipping-list" role="region" aria-label="Vessels and marine aids" tabindex="0"></div>
     <button id="ship-locate" class="secondary" disabled>Show vessel on map</button>
+    <button id="ship-watch" class="secondary" disabled>Watch ship…</button>
     <pre id="ships-report" role="region" aria-label="Selected vessel details" tabindex="0"></pre>
   </article>
   <article id="marine-messages-widget" class="card shipping" hidden>
@@ -93,18 +93,38 @@
     <div id="acars-messages" class="acars-message-list" role="list" aria-label="Recent received ACARS messages"></div>
   </article>
 </section>
+<section id="page-receiver-views" class="page" hidden><div id="receiver-views"></div></section>
+<dialog id="station-settings" aria-labelledby="settings-title">
+  <header class="settings-header">
+    <div class="settings-titlebar"><h2 id="settings-title">Settings</h2><button id="close-settings" class="secondary" type="button">Close</button></div>
+    <nav id="settings-sections" aria-label="Settings sections">
+      <button data-page="receiver">Receiver</button>
+      <button data-page="airframes">USB &amp; radio decoders</button>
+      <button data-page="sharing">Data sharing</button>
+      <button data-page="ship-alerts">Ship alerts</button>
+      <button data-page="api-data">API Data</button>
+      <button data-page="advanced">Data streams</button>
+    </nav>
+    <select id="settings-select" aria-label="Settings section"></select>
+  </header>
+  <div id="settings-feedback"></div>
+  <div id="settings-content">
 <section id="page-receiver" class="page" hidden>
   <div class="intro"><h2>Connect your receiver</h2><p>Use a supported RTL2832U USB radio with an R820T/R820T2 tuner, or connect to an existing Beast or AVR stream.</p></div>
   <form id="receiver-form"><div class="form-grid"><article class="card"><h2>Input</h2><div id="receiver-fields"></div><div class="actions"><button type="button" id="scan" class="secondary">Find USB devices</button></div><div id="devices" class="note">Device names will appear here after a scan. Use the decoder index to choose between multiple radios.</div><p class="muted">USB reception requires a compatible WinUSB driver. The Windows installer configures supported composite (MI_00) and single-interface 0BDA:2832 RTL2832U receivers automatically; manual setup is also possible with <a href="https://zadig.akeo.ie/" target="_blank" rel="noreferrer">Zadig ↗</a>.</p></article><article class="card"><h2>Tuning</h2><div id="tuning-fields"></div><p class="muted">Gain −10 selects automatic gain. Bias tee supplies power to compatible antenna hardware; enable it only when your setup requires it.</p></article><article class="card"><h2>Antenna location</h2><p class="muted">Used for local plotting and position checks. Enter the same antenna position during official Flightradar24 registration.</p><div id="location-fields"></div></article></div><div class="savebar"><p>Stop reception before changing settings.</p><button type="submit" class="primary">Save receiver settings</button></div></form>
-  <article class="card" id="flarm-card"><h2>Secondary FLARM receiver</h2><p>Use a second supported RTL-SDR tuner to receive nearby FLARM traffic while the primary radio remains tuned for 1090 MHz ADS-B. Australia uses frequency hopping across FLARM channel centres from 917.0 to 926.2 MHz. Only supported FLARM frame versions are decoded; aircraft visibility depends on local reception, antenna and coverage.</p><label for="flarm-device">Second USB tuner</label><select id="flarm-device" aria-describedby="flarm-device-help flarm-status"><option value="">Scan for a second tuner</option></select><p id="flarm-device-help" class="muted">Choose a tuner different from the primary receiver. The selection is saved by stable USB device identity, including radios without a serial number.</p><div class="actions"><button type="button" id="flarm-scan" class="secondary">Find USB tuners</button><label class="check"><input id="flarm-enabled" type="checkbox"> Receive and show nearby FLARM aircraft</label><button type="button" id="flarm-save" class="primary">Save FLARM settings</button></div><p id="flarm-status" class="note" role="status" aria-live="polite">Checking secondary FLARM receiver…</p></article>
+  <article class="card"><h2>Additional USB receivers · air, land and sea</h2><p>Add up to eight sources. Use a separate receiver per decoder or connect a USB serial or network source. Sharing is optional.</p><button class="primary" id="manage-radios">Manage receivers and decoders</button></article>
+  <details class="card" id="flarm-card"><summary>Optional FLARM decoder</summary><p>Choose a free RTL-SDR tuner for the Australian FLARM channel plan with channel centres from 917.0 to 926.2 MHz.</p><label for="flarm-device">FLARM tuner</label><select id="flarm-device" aria-describedby="flarm-device-help flarm-status"><option value="">Scan for available tuners</option></select><p id="flarm-device-help" class="muted">Use stable USB device identity, including radios without a serial number where supported.</p><div class="actions"><button type="button" id="flarm-scan" class="secondary">Find USB tuners</button><label class="check"><input id="flarm-enabled" type="checkbox"> Receive and show nearby FLARM aircraft</label><button type="button" id="flarm-save" class="primary">Save FLARM settings</button></div><p id="flarm-status" class="note" role="status" aria-live="polite">Checking FLARM receiver…</p></details>
 </section>
 <section id="page-sharing" class="page" hidden>
+  <div class="site-tabs" id="provider-tabs" role="tablist" aria-label="Data sharing providers"></div>
+  <div id="fr24-sharing">
   <div class="intro"><h2>Feed Flightradar24 from this PC</h2><p>The Windows receiver passes live data to the unchanged official feeder, which connects to Flightradar24 using its own upload protocol.</p></div>
   <div class="note important">Check feeder connection and aircraft sent in Station health, then confirm recent activity in your Flightradar24 account. MLAT has its own status and requires service approval. The bundled Windows compatibility runtime remains experimental.</div>
   <div class="form-grid"><article class="card"><h2>Sharing key</h2><p id="key-status">Checking key storage…</p><form id="key-form"><label for="sharing-key">Flightradar24 sharing key</label><input id="sharing-key" type="password" maxlength="16" autocomplete="off" spellcheck="false" placeholder="16 hexadecimal characters"><p class="muted">Stored with Windows user encryption. The official feeder requires a temporary local configuration containing the key while it runs. It is removed on normal shutdown.</p><div class="actions"><button type="submit" class="primary">Save key</button><button type="button" id="clear-key" class="secondary">Remove key</button></div></form><p class="muted">Use each sharing key on only one receiver at a time.</p><a href="https://www.flightradar24.com/account/data-sharing" target="_blank" rel="noreferrer">Open your Flightradar24 account ↗</a></article>
   <article class="card"><h2>Upload &amp; MLAT</h2><form id="sharing-form"><div id="sharing-fields"></div><p class="muted">The USB decoder sends a private timestamped Beast stream to the official feeder. MLAT requires accurate station coordinates, Flightradar24 approval and overlapping receiver coverage. When also sharing with Plane Finder or another network, Flightradar24 asks T-feed operators to turn off both FR24 MLAT options. <a href="https://support.fr24.com/support/solutions/articles/3000115339-how-to-disable-mlat-on-t-feeds-" target="_blank" rel="noreferrer">Flightradar24 guidance</a></p><button type="submit" class="primary">Save sharing settings</button></form></article></div>
   <article class="card"><h2>Register a receiver</h2><p>The official signup wizard runs locally below. Your answers are sent only when you submit them to the vendor’s wizard. Registration may contact Flightradar24 using your email and antenna location.</p><div class="actions"><button id="register" class="secondary">Start official registration</button><button id="cancel-register" class="secondary">Cancel registration</button></div><div id="signup-panel" hidden><pre id="signup-text" tabindex="0" aria-label="Official registration output"></pre><form id="signup-form"><label for="signup-answer">Answer the latest question above</label><div class="answer-row"><input id="signup-answer" autocomplete="off" spellcheck="false" maxlength="512"><button class="primary" type="submit">Send answer</button></div></form><p class="muted">For the receiver type, choose a Beast TCP input. The app manages its local address when reception starts.</p></div></article>
-  <article class="card" id="planefinder-card">
+  </div>
+  <article class="card" id="planefinder-card" hidden>
     <h2>Share with Plane Finder</h2>
     <p>Create a receiver code using the Plane Finder client’s email-and-location setup. Selecting the button sends this email address and saved antenna coordinates over HTTPS. A website password is not required. Creating a code does not turn sharing on.</p>
     <p><a href="https://planefinder.net/account/receivers" target="_blank" rel="noreferrer">Open Plane Finder receiver account ↗</a></p>
@@ -150,6 +170,31 @@
     <p id="planefinder-mlat-status" class="note" role="status" aria-live="polite">Plane Finder MLAT status is not available.</p>
   </article>
   <article class="card"><h2>Official feeder status</h2><p>The values below come from the feeder’s own monitor file. A blank monitor does not establish upload success.</p><pre id="feeder-monitor" tabindex="0">The feeder is stopped.</pre></article>
+  <form id="shared-output" hidden><div class="intro"><h2 id="network-title"></h2><p id="network-guidance"></p></div><button class="primary" type="submit">Save shared feeder output</button></form>
+  <div id="airframes-sharing" hidden></div>
+</section>
+<section id="page-ship-alerts" class="page" hidden>
+  <div class="intro"><h2>Local ship alerts</h2><p>Live AIS only, even with ships hidden. Each condition works independently. Zero turns a threshold off. Beacon identities do not confirm distress. Not for navigation.</p></div>
+  <form id="ship-alert-form" class="card station-form">
+    <fieldset disabled id="watch-fields"><legend>Watch conditions</legend>
+      <label><input name="enabled" type="checkbox"> Enable ship alerts</label>
+      <label>Vessel watchlist<input name="mmsi" placeholder="Nine-digit MMSIs, separated by commas" maxlength="1200"></label>
+      <label>Within receiver range (NM)<input name="radius_nm" type="number" min="0" max="1000" required></label>
+      <label>Speed at or above (kt)<input name="speed_knots" type="number" min="0" max="102" required></label>
+      <label>Cooldown per MMSI and condition (seconds)<input name="cooldown" type="number" min="30" max="86400" required></label>
+      <label><input name="beacons" type="checkbox"> Beacon identities</label>
+      <label><input name="safety" type="checkbox"> Safety messages</label>
+      <label><input name="weather" type="checkbox"> Weather and tide messages</label>
+      <label><input name="notices" type="checkbox"> Waterway notices</label>
+      <label><input name="desktop" type="checkbox"> Desktop notification in the native app</label>
+      <label><input name="sound" type="checkbox"> System chime in the native app</label>
+      <button class="primary" type="submit">Save ship alerts</button>
+    </fieldset>
+    <button id="watch-reload" class="secondary" type="button">Reload saved settings</button>
+    <button id="watch-test" class="secondary" type="button">Test locally</button>
+    <p id="watch-feedback" role="status"></p>
+  </form>
+  <article class="card"><h2 id="watch-history">Recent ship alerts</h2><p id="watch-summary"></p><button class="secondary" id="watch-ack" disabled>Acknowledge displayed alerts</button><pre id="watch-events" role="region" tabindex="0" aria-labelledby="watch-history"></pre></article>
 </section>
 <section id="page-advanced" class="page" hidden>
   <div class="intro"><h2>Data streams &amp; configuration</h2><p>Share received messages with other software and transfer supported Pi feeder settings.</p></div>
@@ -157,7 +202,6 @@
   <article class="card"><h2>Import a Pi fr24feed.ini</h2><p>Preview the conversion before applying it. Unsupported options remain in the original settings for reference and export; they are listed explicitly and are not silently executed.</p><label for="ini-file">Read an INI file</label><input type="file" id="ini-file" accept=".ini,.txt"><label for="ini-text">Original INI content</label><textarea id="ini-text" rows="7" spellcheck="false"></textarea><div class="actions"><button id="preview-ini" class="secondary">Preview import</button><button id="apply-ini" class="primary" disabled>Apply import</button><button id="export-ini" class="secondary">Export INI without key</button></div><pre id="import-result" tabindex="0" hidden></pre></article>
   <article class="card"><h2>Compatibility boundaries</h2><ul><li>Local RTL-SDR reception is for 1090 MHz ADS-B and Mode S. A compatible tuner, driver and antenna are required.</li><li>Beast TCP/serial and AVR TCP/serial inputs are available. Decoded SBS TCP is available for local display and SBS output.</li><li>The Pi image also includes 978 MHz UAT and Kinetic SBS binary/MPX options. Those protocols are not implemented in this Windows build.</li><li>Pi Wi-Fi setup, Linux device paths, system updates and operating-system shutdown are replaced by Windows controls.</li><li>This independent app is not an official Windows release from Flightradar24.</li></ul></article>
 </section>
-<section id="page-receiver-views" class="page" hidden><div id="receiver-views"></div></section>
 <section id="page-api-data" class="page" hidden aria-labelledby="api-data-heading">
   <div class="intro"><h2 id="api-data-heading">API Data</h2><p>Request regional aircraft positions and look up a flight with the providers you enable. Request limits and usage shown here are local controls, not provider billing balances.</p></div>
   <article class="card"><h2>Request schedule</h2><div class="form-grid">
@@ -176,6 +220,8 @@
   <article class="card"><h2>Other incoming aircraft data</h2><p>Airframes supplies the existing aircraft identification lookup under <button type="button" class="text-button" data-page="airframes">Airframes &amp; radio decoders</button>. Flightradar24 API overlay settings are available in the Windows app.</p></article>
 </section>
 <section id="page-airframes" class="page" hidden><div id="airframes-root"></div></section>
+  </div>
+</dialog>
 <section id="page-logs" class="page" hidden>
   <div class="intro"><h2>See what the receiver is doing</h2><p>Decoder and official feeder messages are shown together. Sharing keys are redacted.</p></div>
   <article class="card"><div class="panel-heading"><h2>Session log</h2><div class="actions"><label class="check"><input id="follow-log" type="checkbox" checked> Follow latest</label><button id="diagnostics" class="secondary">Download diagnostics</button></div></div><pre id="log-output" tabindex="0" aria-label="Receiver session log">Waiting for events…</pre><p class="muted">The diagnostic ZIP includes settings and status with sensitive fields removed. It excludes logs and registration answers. Nothing is submitted automatically.</p></article>
@@ -207,12 +253,12 @@
   <pre id="journal-reading" role="region" aria-label="Station reading" tabindex="0"></pre>
   <button class="secondary" id="journal-next"></button> <button class="primary" data-dismiss>Close</button>
 </dialog>
-<dialog class="console-dialog" id="marine-dialog" aria-labelledby="marine-title">
+<section class="card station-form" id="marine-dialog" aria-labelledby="marine-title" hidden>
   <h2 id="marine-title">Shipping connections</h2>
+  <div class="site-tabs" id="partner-tabs" role="tablist" aria-label="Marine providers"></div>
   <p>Stop radio sources before editing. Use only a partner-assigned UDP endpoint. Sending is unencrypted and includes local AIVDM safety text. GPS, own-vessel reports and API results stay local.</p>
-  <form id="marine-form" autocomplete="off">
+  <div id="marine-options"><form id="marine-form" autocomplete="off">
     <fieldset id="partner-fields"><legend>Send local AIS</legend>
-      <label>Partner<select id="marine-partner"></select></label>
       <p id="marine-partner-note"></p>
       <label>Serial AIS source<select id="marine-source"></select></label>
       <label>Assigned host<input id="marine-host" maxlength="253"></label>
@@ -233,7 +279,7 @@
     <p id="marine-feedback" role="status"></p>
     <button class="primary" type="submit" id="marine-save">Save settings</button>
     <button class="secondary" type="button" id="marine-request">Request saved area</button>
-    <button class="secondary" type="button" data-dismiss>Close</button>
-  </form>
-</dialog>
+    <button class="secondary" type="button" id="marine-reload">Discard edits and reload</button>
+  </form></div>
+</section>
 </body></html>

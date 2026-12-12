@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog,
     QDialogButtonBox, QFileDialog, QFormLayout, QGridLayout, QGroupBox, QHBoxLayout,
     QLabel, QLineEdit, QListWidget, QPushButton, QScrollArea, QSpinBox, QDoubleSpinBox, QTabWidget, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget, QHeaderView, QToolTip)
 from .features import FEATURE_DEFAULT, FILTER_DEFAULT, validate_filter, validate_features
+from .native_settings import fit_dialog
 CHANNEL_NAMES={'in_app':'In-app','sound':'Sound','desktop':'Desktop','email':'Email','webhook':'Webhook / phone'}
 
 def label(text):
@@ -254,11 +255,13 @@ class FilterDialog(QDialog):
     def __init__(self, model, parent=None):
         super().__init__(parent)
         self.setWindowTitle('Airspace display filters')
-        self.resize(600,700)
         self.model=model
         layout=QVBoxLayout(self)
         self.editor=FilterEditor(model.value['filter'])
-        layout.addWidget(self.editor)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setWidget(self.editor)
+        layout.addWidget(scroll, 1)
         self.preset=QLineEdit()
         self.preset.setPlaceholderText('Optional preset name, e.g. Low aircraft nearby')
         self.preset.setAccessibleName('Save filter preset name')
@@ -274,6 +277,7 @@ class FilterDialog(QDialog):
         buttons.button(QDialogButtonBox.StandardButton.Apply).clicked.connect(self.apply)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
+        fit_dialog(self, 660, 780)
 
     def apply(self):
         try:
@@ -297,7 +301,6 @@ class RuleDialog(QDialog):
     def __init__(self, rule=None, icao='', parent=None):
         super().__init__(parent)
         self.setWindowTitle('Aircraft alert rule')
-        self.resize(640,860)
         self.rule=copy.deepcopy(rule or {'id':uuid.uuid4().hex,'name':'Aircraft watch','enabled':True,
             'filter':{**FILTER_DEFAULT,'icaos':icao},'channels':['in_app','sound','desktop'],
             'cooldown_seconds':900,'include_playback':False})
@@ -323,6 +326,7 @@ class RuleDialog(QDialog):
         self.error=label('');layout.addWidget(self.error)
         controls=QDialogButtonBox(QDialogButtonBox.StandardButton.Save|QDialogButtonBox.StandardButton.Cancel)
         controls.accepted.connect(self.save);controls.rejected.connect(self.reject);layout.addWidget(controls)
+        fit_dialog(self, 720, 860)
 
     def save(self):
         try:
@@ -333,11 +337,15 @@ class RuleDialog(QDialog):
             self.error.setText(str(error));return
         self.accept()
 
-class AlertsPage(QWidget):
+class AlertsPage(QScrollArea):
     def __init__(self,model,open_settings,parent=None):
         super().__init__(parent)
         self.model=model
-        layout=QVBoxLayout(self)
+        self.setWidgetResizable(True)
+        self.setFrameShape(QScrollArea.Shape.NoFrame)
+        body = QWidget()
+        self.setWidget(body)
+        layout = QVBoxLayout(body)
         header=QHBoxLayout()
         self.master=QCheckBox('Enable aircraft alerts')
         self.master.clicked.connect(lambda checked:model.save({'alerts_enabled':checked}))
@@ -628,7 +636,6 @@ class AirportDialog(QDialog):
     def __init__(self,airport=None,parent=None):
         super().__init__(parent)
         self.setWindowTitle('Airport proximity reference')
-        self.resize(580,430)
         layout=QVBoxLayout(self);self.fields={};form=QFormLayout()
         self.search=QLineEdit();self.search.setPlaceholderText('Search bundled worldwide airports by code, name or city')
         self.search.setAccessibleName('Search airport reference')
@@ -650,6 +657,7 @@ class AirportDialog(QDialog):
         controls=QDialogButtonBox(QDialogButtonBox.StandardButton.Save|QDialogButtonBox.StandardButton.Cancel)
         controls.accepted.connect(self.save);controls.rejected.connect(self.reject);layout.addWidget(controls)
         self.airport=None
+        fit_dialog(self, 620, 480)
 
     def search_airports(self,query):
         self.results.clear()
@@ -706,9 +714,6 @@ class FeaturePreferences(QScrollArea):
         self.display_units=QComboBox();self.display_units.setAccessibleName('Units')
         for title,key in [('Aviation — feet, knots, nautical miles','aviation'),('Metric — metres, km/h, kilometres','metric')]:self.display_units.addItem(title,key)
         displayform.addRow('Units',self.display_units)
-        self.display_map_style=QComboBox();self.display_map_style.setAccessibleName('Map layer')
-        for title,key in [('Road (OpenStreetMap)','road'),('Aerial (Satellite imagery)','aerial')]:self.display_map_style.addItem(title,key)
-        displayform.addRow('Map layer',self.display_map_style)
         self.display_labels=QComboBox();self.display_labels.setAccessibleName('Map labels')
         for title,key in [('Callsign only','callsign'),('Callsign, altitude and speed','detailed'),('No labels','none'),('Custom fields','custom')]:self.display_labels.addItem(title,key)
         displayform.addRow('Map labels',self.display_labels)
@@ -724,7 +729,7 @@ class FeaturePreferences(QScrollArea):
         self.display_conflict_flash=QCheckBox('Flash estimated conflicts');displayform.addRow(self.display_conflict_flash)
         displayform.addRow(label('Yellow/red estimates need fresh position, pressure altitude and motion data. They are not TCAS or navigation guidance. Height above terrain is unavailable.'))
         self.display_rings=QCheckBox('Show range rings around my antenna on the map');displayform.addRow(self.display_rings)
-        self.display_waypoints=QCheckBox('Show aviation waypoints (View → Aviation waypoint data selects the source)');displayform.addRow(self.display_waypoints)
+        self.display_waypoints=QCheckBox('Show aviation waypoints (Settings → Aviation waypoint data selects the source)');displayform.addRow(self.display_waypoints)
         self.display_airport_paths=QCheckBox('Show observed airport flight paths (per-airport runway & wind flows)');displayform.addRow(self.display_airport_paths)
         self.display_weather_card=QCheckBox('Show airport Weather card in bottom-right corner of map');displayform.addRow(self.display_weather_card)
         self.display_follow=QCheckBox('Keep the selected aircraft centred on the map');displayform.addRow(self.display_follow)
@@ -789,7 +794,6 @@ class FeaturePreferences(QScrollArea):
             control.setValue(value) if isinstance(control,QSpinBox) else control.setText(value)
         display=config.get('display') or {}
         self.display_units.setCurrentIndex(max(0,self.display_units.findData(display.get('units','aviation'))))
-        self.display_map_style.setCurrentIndex(max(0,self.display_map_style.findData(display.get('map_style','road'))))
         self.display_labels.setCurrentIndex(max(0,self.display_labels.findData(display.get('map_labels','callsign'))))
         selected=set(display.get('map_label_fields',['callsign','altitude','groundspeed']))
         for key, checkbox in self.label_fields.items():
@@ -798,7 +802,7 @@ class FeaturePreferences(QScrollArea):
         self.display_rings.setChecked(bool(display.get('range_rings',True)));self.display_follow.setChecked(bool(display.get('follow_selected',False)))
         self.display_waypoints.setChecked(bool(display.get('aviation_waypoints',False)))
         self.display_airport_paths.setChecked(bool(display.get('airport_paths',False)))
-        self.display_weather_card.setChecked(bool(display.get('weather_card',True)))
+        self.display_weather_card.setChecked(bool(display.get('weather_card',False)))
         self.display_cardinals.setChecked(bool(display.get('cardinals',True)));self.display_flash.setChecked(bool(display.get('emergency_flash',True)))
         self.display_north.setCurrentIndex(max(0,self.display_north.findData(display.get('north_reference','true'))))
         self.display_variation.setValue(float(display.get('magnetic_variation',0) or 0))
@@ -854,7 +858,7 @@ class FeaturePreferences(QScrollArea):
         self.model.save(changes,secrets or None,on_saved=saved)
 
     def current_display(self):
-        display={'units':self.display_units.currentData(),'map_style':self.display_map_style.currentData(),
+        display={'units':self.display_units.currentData(),'map_style':'road',
                  'map_labels':self.display_labels.currentData(),
                  'map_label_fields':[key for key,control in self.label_fields.items() if control.isChecked()],
                  'aircraft_hover':self.display_hover.isChecked(),'conflict_enabled':self.display_conflict.isChecked(),
@@ -876,7 +880,6 @@ class FeaturePreferences(QScrollArea):
         def saved():
             display=self.model.value['display']
             self.display_units.setCurrentIndex(max(0,self.display_units.findData(display.get('units','aviation'))))
-            self.display_map_style.setCurrentIndex(max(0,self.display_map_style.findData(display.get('map_style','road'))))
             self.display_labels.setCurrentIndex(max(0,self.display_labels.findData(display.get('map_labels','callsign'))))
             selected=set(display.get('map_label_fields',['callsign','altitude','groundspeed']))
             for key,control in self.label_fields.items():control.setChecked(key in selected)

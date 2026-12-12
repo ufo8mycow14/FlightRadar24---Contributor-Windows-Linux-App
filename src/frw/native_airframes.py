@@ -10,10 +10,12 @@ from PySide6.QtCore import Qt, QUrl, Signal, QTimer
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout, QHBoxLayout,
-    QLabel, QLineEdit, QMessageBox, QPushButton,
+    QLabel, QLineEdit, QMessageBox, QPushButton, QScrollArea,
     QSpinBox, QTabWidget, QTableWidget, QTableWidgetItem,
     QVBoxLayout, QWidget,
 )
+
+from .native_settings import fit_dialog
 
 
 _AIRFRAMES_HOME = "https://app.airframes.io/user/dashboard"
@@ -42,7 +44,14 @@ class RadioProfileDialog(QDialog):
         self._loading_catalog = True
         self._preferred_template_id = original.get("decoder_id")
         outer = QVBoxLayout(self)
+        area = QScrollArea()
+        area.setWidgetResizable(True)
+        body = QWidget()
+        area.setWidget(body)
+        outer.addWidget(area)
+        contents = QVBoxLayout(body)
         form = QFormLayout()
+        form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
         self.name = QLineEdit(str(original.get("name") or ""))
         self.name.setAccessibleName("Profile name")
@@ -169,8 +178,8 @@ class RadioProfileDialog(QDialog):
         self.share = QCheckBox("Share this source's live decoded data with Airframes")
         self.share.setChecked(bool(original.get("share", False)))
         form.addRow("", self.share)
-        outer.addLayout(form)
-        outer.addWidget(_label(
+        contents.addLayout(form)
+        contents.addWidget(_label(
             "A decoder profile controls a USB radio. Serial and TCP inputs read decoded reports from an independent receiver connected to this computer or network. Serial and TCP report lines use JSON, with NMEA sentences also accepted for AIS. A TCP listener accepts a receiver's outgoing connection. Each USB SDR can belong to only one running profile."
         ))
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save |
@@ -192,6 +201,7 @@ class RadioProfileDialog(QDialog):
         self.source.currentIndexChanged.connect(self._source_changed)
         self._set_devices(original.get("device_key") or original.get("device_index"))
         self._sync_source_controls()
+        fit_dialog(self, 740, 820)
 
     def _mark_custom_tuning(self, *_):
         if not self._applying_preset:
@@ -510,15 +520,22 @@ class AirframesDialog(QDialog):
         self._devices = []
         self._serial_ports = []
         self._visible = False
-        self.setWindowTitle("Airframes and radio sources")
-        self.setMinimumSize(780, 610)
+        self.setWindowTitle("OmniRadar · Receivers and decoders")
+        self.setMinimumSize(640, 440)
         layout = QVBoxLayout(self)
         self.tabs = QTabWidget()
         self.setAccessibleName("Airframes and radio source settings")
-        layout.addWidget(self.tabs)
+        area = QScrollArea()
+        area.setWidgetResizable(True)
+        area.setWidget(self.tabs)
+        layout.addWidget(area)
         self._make_airframes_tab()
         self._make_sources_tab()
         self._make_reports_tab()
+        controls = QHBoxLayout()
+        controls.addWidget(self.start_button)
+        controls.addWidget(self.stop_button)
+        layout.addLayout(controls)
         self.status = _label("")
         self.status.setAccessibleName("Airframes connection and source status")
         layout.addWidget(self.status)
@@ -575,14 +592,20 @@ class AirframesDialog(QDialog):
         self.stop_button = QPushButton("Stop radio sources")
         self.stop_button.clicked.connect(lambda: self._action("/api/airframes/stop", {}))
         buttons.addWidget(self.save_airframes)
-        buttons.addWidget(self.start_button)
-        buttons.addWidget(self.stop_button)
         layout.addLayout(buttons)
         self.tabs.addTab(page, "Airframes")
 
     def _make_sources_tab(self):
         page = QWidget()
         layout = QVBoxLayout(page)
+        layout.addWidget(_label('Additional receivers · Add up to eight sources. Air and sea can run together on separate devices. Local reception does not require an account.'))
+        presets = QHBoxLayout()
+        for title, protocol, source in (('Add air · ADS-B', 'adsb', 'decoder'), ('Add sea · AIS', 'ais', 'decoder'),
+                                        ('Add AIS serial', 'ais', 'serial')):
+            add = QPushButton(title)
+            add.clicked.connect(lambda checked=False, mode=protocol, transport=source: self._add_profile(mode, transport))
+            presets.addWidget(add)
+        layout.addLayout(presets)
         self.source_table = QTableWidget(0, 6)
         self.source_table.setHorizontalHeaderLabels(
             ["Profile", "Protocol", "Device / input", "Airframes station", "Sharing", "State"]
@@ -592,23 +615,25 @@ class AirframesDialog(QDialog):
         self.source_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.source_table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
         self.source_table.horizontalHeader().setStretchLastSection(True)
+        self.source_table.setColumnWidth(2, 128)
+        self.source_table.setColumnWidth(3, 142)
         layout.addWidget(self.source_table, 1)
         buttons = QHBoxLayout()
-        self.add_profile = QPushButton("Add source")
+        self.add_profile = QPushButton("Add any source…")
         self.edit_profile = QPushButton("Edit source")
         self.remove_profile = QPushButton("Remove source")
-        self.scan_devices = QPushButton("Scan receiver ports")
+        self.scan_devices = QPushButton("Scan USB radios")
         self.scan_serial_ports = QPushButton("Scan USB serial ports")
         for button in (self.add_profile, self.edit_profile, self.remove_profile,
                        self.scan_devices, self.scan_serial_ports):
             buttons.addWidget(button)
         layout.addLayout(buttons)
         layout.addWidget(_label(
-            "Use Add source to assign a supported SDR decoder, select a detected USB serial receiver, or connect an existing TCP or UDP output. "
+            "Use Add any source to assign a supported SDR decoder, select a detected USB serial receiver, or connect an existing TCP or UDP output. "
             "Each USB device can run one decoder profile at a time. xng requires a unique USB serial; devices "
             "with blank or duplicate serials cannot start an xng profile."
         ))
-        self.add_profile.clicked.connect(self._add_profile)
+        self.add_profile.clicked.connect(lambda: self._add_profile())
         self.edit_profile.clicked.connect(self._edit_profile)
         self.remove_profile.clicked.connect(self._remove_profile)
         self.scan_devices.clicked.connect(lambda: self._action("/api/airframes/devices", None, devices=True))
@@ -849,8 +874,13 @@ class AirframesDialog(QDialog):
         self.edit_profile.setEnabled(enabled)
         self.remove_profile.setEnabled(enabled)
 
-    def _add_profile(self):
-        editor = RadioProfileDialog(catalog=self._catalog, devices=self._devices, parent=self,
+    def _add_profile(self, protocol=None, source='decoder'):
+        if len(self._profiles) >= 8:
+            self.status.setText('All eight source slots are in use. Edit or remove a source first.')
+            return
+        preset = {'protocol': protocol, 'source': source, 'name': f'{protocol.upper()} {len(self._profiles) + 1}',
+                  'enabled': True, 'share': False} if protocol else None
+        editor = RadioProfileDialog(profile=preset, catalog=self._catalog, devices=self._devices, parent=self,
                                     stable_key_supported=self._stable_key_supported,
                                     serial_ports=self._serial_ports)
         if editor.exec() != QDialog.DialogCode.Accepted:

@@ -15,6 +15,8 @@ flowchart LR
     extra[Additional radio sources] --> parser
     extra --> acars[Aircraft message store]
     parser --> ships[Shipping display merge]
+    parser -->|Fresh local AIS only| watches[Ship watches and session events]
+    watches --> controller
     aishub[AISHub contributor API] -->|Expiring overlay| ships
     provider[Aircraft API adapters] -->|Display only| results[Cached results]
     local --> controller[Controller]
@@ -28,6 +30,9 @@ flowchart LR
 ```
 
 ## Data flow and failure boundaries
+
+- `native_settings.py` hosts a parent-owned, screen-bounded Qt dialog. Settings pages are distinct from `NativeWorkspacePages`; only monitoring panels participate in docking. The browser uses a native modal dialog with a narrow section selector. Neither client creates a new live receiver when opening settings.
+- `ship_panel.py` defines the 28 ship columns and optional per-MMSI detail. `ship_alerts.py` evaluates fresh local reports before the AISHub display merge, independent of the selected projection, filters and panel visibility. Watch preferences use a revision and atomic file replacement. Recent events, rate limits and acknowledgements are session-local. There is no marine forwarding to aircraft alert services.
 
 - `runtime.py` owns the receiver lifecycle. Adapters provide decoded reports or raw messages. A decoded position is not a timestamped raw frame. Display-only results cannot become contributions, statistics, alert evidence or new local reception.
 - `radio_sources.py` isolates radio profiles. `ais_reports.py` handles vessel state and multipart identity; `ais_messages.py` decodes AIS type-specific fields. Text, maritime weather and GPS are distinct from aircraft ACARS. Stale identity can remain readable without a marker. A fresh receiver position wins over a matching provider position.
