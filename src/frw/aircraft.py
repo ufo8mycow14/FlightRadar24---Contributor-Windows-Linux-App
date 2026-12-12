@@ -69,8 +69,10 @@ class MessageWindow:
     def record(self, timestamp: float) -> None:
         tick = math.floor(timestamp * self.TICKS_PER_SECOND)
         if len(self.counts) >= self.WINDOW_TICKS + self.BIN_TICKS and tick not in self.counts:
-            self.counts = {stamp: count for stamp, count in self.counts.items()
-                           if tick - self.WINDOW_TICKS < stamp <= tick}
+            cutoff = max(tick, max(self.counts)) - self.WINDOW_TICKS
+            self.counts = {stamp: count for stamp, count in self.counts.items() if stamp > cutoff}
+            if tick <= cutoff:
+                return
         self.counts[tick] = self.counts.get(tick, 0) + 1
 
     def intervals(self, now: float) -> list[int]:

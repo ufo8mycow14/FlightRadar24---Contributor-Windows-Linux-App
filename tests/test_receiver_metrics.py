@@ -33,6 +33,19 @@ class ReceiverMetricTests(unittest.TestCase):
         window.record(1555)
         self.assertEqual(window.intervals(1560), [0] * 10 + [1, 1])
 
+    def test_delayed_report_at_capacity_keeps_newer_intervals(self):
+        for delayed in (0, 50, 51, 420, 620, 649):
+            with self.subTest(delayed=delayed):
+                window = MessageWindow()
+                for tick in range(651):
+                    if tick != delayed:
+                        window.record(tick / 10)
+                window.record(delayed / 10)
+                self.assertEqual(window.intervals(65), [50] * 12)
+                self.assertLessEqual(len(window.counts), 650)
+                window.record(65.1)
+                self.assertEqual(window.intervals(65.1), [50] * 12)
+
     def test_pulse_distinguishes_transport_from_last_accepted_report(self):
         status = dict(input='usb', state='receiving', started=1000, message_intervals=[0] * 12)
         early = station_pulse(status, 1002)
