@@ -1,15 +1,17 @@
 from datetime import datetime, timezone
 import json
+import os
 from pathlib import Path
 import tempfile
 import threading
 import unittest
 from unittest.mock import MagicMock, patch
 
-from frw.config import ConfigError, Settings
+from frw.config import ConfigError, Settings, protect
 from frw.control import Controller
 from frw.marine_exchange import MarineExchange, _position, fetch_aishub
 from frw.runtime import Receiver
+from frw.ship_panel import describe_tracks
 from test_ais_reports import _class_a
 
 
@@ -131,6 +133,204 @@ class ExchangeTests(unittest.TestCase):
         receiver.settings.value['receiver'] = 'iq-file'
         self.assertEqual(controller.execute('/api/marine/refresh', 'POST').status, 409)
         self.assertFalse(controller.execute('/api/marine').data['messages'])
+
+    def test_aishub_dimensions_status_and_voyage_reach_the_ship_panel(self):
+        record = dict(self.position, A=67, B=44, C=10, D=8, NAVSTAT=5, TYPE=80,
+                      IMO=9876543, DRAUGHT=5.6, ETA='12-17 05:21', CALLSIGN='TEST@@',
+                      ROT=0, SOURCE='private station', USERNAME='private')
+        row = _position(record, self.now, True)
+        feed = {'tracks': [row], 'profiles': [], 'messages': []}
+        describe_tracks(feed, (None, None), row['mmsi'])
+        self.assertEqual((row['length_m'], row['beam_m'], row['draught_metres']), (111, 18, 5.6))
+        self.assertEqual((row['callsign'], row['ship_type'], row['navigation_status_name']), ('TEST', 80, 'Moored'))
+        self.assertEqual((row['imo'], row['eta']), ('9876543', '12-17 05:21'))
+        self.assertIn('Length (m): 111', feed['selected_details'])
+        self.assertNotIn('private', json.dumps(feed))
+        self.assertNotIn('to_bow', _position(record, self.now, False))
+        self.assertNotIn('imo', _position(record, self.now, False))
+
+    def test_aishub_ignores_bad_metadata_without_losing_a_valid_position(self):
+        record = dict(self.position, A=512, B=-2, C=64, D=True, NAVSTAT=0.5, IMO='invalid',
+                      DRAUGHT=float('nan'), HEADING=358.2, TYPE=300, ETA='00-00 24:60', NAME='@@@',
+                      CALLSIGN='TEST\nFORGED', SOG=0, COG=0, DEST='   ')
+        row = _position(record, self.now, True)
+        self.assertEqual((row['speed_over_ground_knots'], row['course_over_ground_deg']), (0, 0))
+        for field in ('name', 'imo', 'to_bow', 'to_stern', 'to_port', 'to_starboard', 'eta_utc',
+                      'draught_metres', 'ship_type', 'navigation_status', 'heading_deg', 'callsign', 'destination'):
+            self.assertNotIn(field, row)
+        json.dumps(row, allow_nan=False)
+
+    def test_latest_position_wins_and_age_filter_removes_even_cached_rows(self):
+        fresh = _position(self.position, self.now, True)
+        older = dict(fresh, position_received_at=self.now-50, name='Old')
+        exchange = MarineExchange(self.directory, clock=lambda: self.now, fetch=lambda settings, now: [fresh, older])
+        exchange.configure({'api_key': 'test', 'imo': '9876543', 'max_age_minutes': 1}, set())
+        exchange.request()
+        exchange._reader.join(3)
+        self.assertEqual(exchange.overlay({'tracks': []})['tracks'], [fresh])
+        current = dict(fresh, name='Local', data_source='AIS')
+        self.assertEqual(exchange.overlay({'tracks': [current]})['tracks'], [current])
+        self.now += 60
+        self.assertEqual(exchange.overlay({'tracks': []})['remote'], 1)
+        self.now += 1
+        self.assertEqual(exchange.overlay({'tracks': []})['remote'], 0)
+
+    def test_imo_request_and_configurable_data_age(self):
+        service = MarineExchange(self.directory)
+        for update in ({'max_age_minutes': True}, {'max_age_minutes': 0}, {'max_age_minutes': 11},
+                       {'imo': '0101010'}, {'imo': '1234567,'}, {'imo': '123456789'},
+                       {'imo': ','.join(['1234567'] * 21)}, {'imo': 1234567}):
+            with self.subTest(update=update), self.assertRaises(ConfigError):
+                service.configure(update, set())
+        service.configure({'api_key': 'test', 'imo': '1234567,9876543', 'max_age_minutes': 2,
+                           'automatic': True, 'interval_seconds': 400}, set())
+        response = MagicMock()
+        old = dict(self.position, TIME='2026-10-31 23:57:59 GMT')
+        response.read.return_value = json.dumps([{'ERROR': False}, [self.position,old]]).encode()
+        with patch('frw.marine_exchange.build_opener') as opener:
+            opener.return_value.open.return_value.__enter__.return_value = response
+            reloaded = MarineExchange(self.directory, clock=lambda: self.now)
+            reloaded.request(automatic=True)
+            reloaded._reader.join(3)
+            request = opener.return_value.open.call_args.args[0]
+            self.assertIn('imo=1234567%2C9876543', request.selector)
+            self.assertIn('interval=2', request.selector)
+            self.assertEqual(len(reloaded._rows), 1)
+            self.now += 61
+            restarted = MarineExchange(self.directory, clock=lambda: self.now)
+            restarted.request(automatic=True)
+            self.assertIsNone(restarted._reader)
+
+    def test_station_status_is_explicit_bounded_and_shares_the_request_limit(self):
+        service = MarineExchange(self.directory, clock=lambda: self.now)
+        service.configure({'api_key': 'test', 'bounds': '12,10,20,24'}, set())
+        sample = _position(self.position, self.now, True)
+        service._rows = [sample]
+        response = MagicMock()
+        station = dict(ID=42, LASTUPDATE='2026-10-31 23:56:30 GMT', SHIPS=55, DISTINCT=7,
+                       CONTRIBUTOR='private', COUNTRY='private', LOCATION='private')
+        response.read.return_value = json.dumps([{'ERROR': False}, [station]]).encode()
+        with patch('frw.marine_exchange.build_opener') as opener:
+            opener.return_value.open.return_value.__enter__.return_value = response
+            service.request(station_id='42')
+            service._reader.join(3)
+            request = opener.return_value.open.call_args.args[0]
+            self.assertEqual(request.host, 'data.aishub.net')
+            self.assertTrue(request.selector.startswith('/stations.php?'))
+            self.assertIn('id=42', request.selector)
+            self.assertNotIn('format=', request.selector)
+            self.assertNotIn('latmax=', request.selector)
+            self.assertNotIn('private', json.dumps(service.settings()))
+            self.assertIn('55', service.settings()['message'])
+            self.assertIn('7 heard only by this station', service.settings()['message'])
+            self.assertIn('23:56:30', service.settings()['message'])
+            self.assertFalse(service.settings()['request_pending'])
+            self.assertEqual(service.overlay({'tracks': []})['tracks'], [sample])
+            with self.assertRaises(ConfigError):
+                service.request()
+            self.now += 60
+            service.request(station_id='43')
+            service._reader.join(3)
+            self.assertNotIn('55', service.settings()['message'])
+            self.assertEqual(service.overlay({'tracks': []})['tracks'], [sample])
+
+    def test_station_lookup_via_controller_reserves_cooldown_and_redacts_errors(self):
+        receiver = Receiver(Settings(self.directory), self.directory / 'runtime')
+        self.addCleanup(receiver.log.close)
+        self.addCleanup(receiver.stop_radio_sources)
+        controller = Controller(receiver, lambda: None)
+        service = receiver.airframes_service().marine
+        self.addCleanup(service.close)
+        self.assertEqual(controller.execute('/api/marine/settings', 'POST', {'api_key': 'fixture'}).status, 200)
+        with patch('frw.marine_exchange.build_opener') as opener:
+            response = opener.return_value.open.return_value.__enter__.return_value
+            response.read.return_value = json.dumps([{'ERROR': True, 'ERROR_MESSAGE': 'private fixture'}]).encode()
+            result = controller.execute('/api/marine/refresh', 'POST', {'station_id': '42'})
+            self.assertEqual(result.status, 200)
+            service._reader.join(3)
+            status = controller.execute('/api/marine/settings').data
+            self.assertNotIn('fixture', json.dumps(status))
+            self.assertNotIn('station_id', status)
+            self.assertGreater(status['retry_seconds'], 60)
+            self.assertEqual(controller.execute('/api/marine/refresh', 'POST', {'station_id': '42'}).status, 400)
+            opener.return_value.open.assert_called_once()
+
+    def test_legacy_settings_migrate_without_losing_credentials_or_retry_time(self):
+        service = MarineExchange(self.directory, clock=lambda: self.now)
+        before = dict(service._settings, api_key='fixture', mmsi='123456789', automatic=True, interval_seconds=900)
+        del before['imo'], before['max_age_minutes']
+        encoded = json.dumps({'settings': before, 'retry': self.now + 54}).encode()
+        service._path.write_bytes(protect(encoded) if os.name == 'nt' else encoded)
+        restored = MarineExchange(self.directory, clock=lambda: self.now)
+        status = restored.settings()
+        self.assertFalse(status['blocked'])
+        self.assertTrue(status['has_key'])
+        self.assertEqual((status['imo'], status['max_age_minutes'], status['interval_seconds']), ('', 10, 900))
+        self.assertEqual(status['retry_seconds'], 54)
+        restored.request(automatic=True)
+        self.assertIsNone(restored._reader)
+
+    def test_provider_numbers_unavailable_codes_and_position_accuracy(self):
+        source = dict(self.position, ROT='-28', PAC=1, NAVSTAT='0', SOG='0.3', COG='39.8', DRAUGHT='2.6', HEADING='142')
+        row = _position(source, self.now, True)
+        self.assertTrue(row['position_accuracy'])
+        self.assertAlmostEqual(row['rate_of_turn_deg_per_min'], -(28 / 4.733) ** 2)
+        self.assertEqual((row['heading_deg'], row['course_over_ground_deg'], row['speed_over_ground_knots']), (142, 39.8, 0.3))
+        self.assertEqual(row['draught_metres'], 2.6)
+        for bad in (dict(ROT=128, PAC=2, SOG=102.3, COG=360, DRAUGHT=0, ETA='00-00 00:00'),
+                    dict(ROT=-127, PAC=True, SOG=True, COG='NaN', DRAUGHT='inf', ETA='02-30 23:01')):
+            row = _position(dict(source, **bad), self.now, True)
+            for field in ('rate_of_turn_deg_per_min', 'position_accuracy', 'speed_over_ground_knots',
+                          'course_over_ground_deg', 'draught_metres', 'eta_utc'):
+                self.assertNotIn(field, row)
+
+    def test_overlay_retains_local_identity_not_expired_movement_or_channel(self):
+        service = MarineExchange(self.directory, clock=lambda: self.now)
+        fix = _position(self.position, self.now, False)
+        service._rows = [fix]
+        local = dict(mmsi=fix['mmsi'], data_source='AIS', name='LOCAL', callsign='DEMO', channel='B',
+                     identity_received_at=self.now - 750, position_current=False, latitude=12.0, heading_deg=355,
+                     position_received_at=self.now - 700, to_bow=22, to_stern=36, source_id='local')
+        feed = service.overlay({'tracks': [local], 'messages': [], 'profiles': []})
+        describe_tracks(feed, (None, None), local['mmsi'])
+        row, = feed['tracks']
+        self.assertEqual((row['data_source'], row['vessel'], row['length_m'], row['latitude']), ('AISHub', 'LOCAL', 58, -34))
+        self.assertIn('Local AIS', feed['selected_details'])
+        self.assertNotIn('heading_deg', row)
+        self.assertNotIn('channel', row)
+        self.assertNotIn('source_id', row)
+        self.assertNotIn('name', fix)
+        self.assertEqual(local['latitude'], 12.0)
+        self.now += 601
+        self.assertEqual(service.overlay({'tracks': [local]})['tracks'], [local])
+
+    def test_failed_refresh_keeps_last_successful_positions_until_expiry(self):
+        service = MarineExchange(self.directory, clock=lambda: self.now, fetch=MagicMock(side_effect=OSError('fixture')))
+        service.configure({'api_key': 'test', 'mmsi': '987654321'}, set())
+        sample = _position(self.position, self.now, True)
+        service._rows = [sample]
+        service.request()
+        service._reader.join(3)
+        self.assertEqual(service.overlay({'tracks': []})['tracks'], [sample])
+        self.assertNotIn('fixture', service.settings()['message'])
+        self.now += 601
+        self.assertFalse(service.overlay({'tracks': []})['tracks'])
+
+    def test_station_lookup_rejects_invalid_payloads_and_replay(self):
+        receiver = Receiver(Settings(self.directory), self.directory / 'runtime')
+        self.addCleanup(receiver.log.close)
+        self.addCleanup(receiver.stop_radio_sources)
+        controller = Controller(receiver, lambda: None)
+        path = '/api/marine/refresh'
+        with patch('frw.marine_exchange.build_opener') as opener:
+            for value in ('', '0', '01', '1,2', '1&key=bad', '12345678901', True, None, 1, '42'):
+                self.assertEqual(controller.execute(path, 'POST', {'station_id':value}).status, 400)
+            self.assertEqual(controller.execute('/api/marine/settings', 'POST', {'api_key':'test'}).status, 200)
+            self.assertEqual(controller.execute(path, 'POST', {'station_id':'42', 'automatic': True}).status, 400)
+            self.assertEqual(controller.execute(path, 'POST', {'station_id':None}).status, 400)
+            receiver.settings.value['receiver'] = 'practice'
+            self.assertEqual(controller.execute(path, 'POST', {'station_id':'42'}).status, 409)
+            opener.assert_not_called()
 
     def test_assigned_source_cannot_be_silently_replaced(self):
         receiver = Receiver(Settings(self.directory), self.directory / 'runtime')

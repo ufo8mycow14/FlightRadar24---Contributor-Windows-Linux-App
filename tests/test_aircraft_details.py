@@ -229,6 +229,20 @@ class AircraftDetailTests(unittest.TestCase):
         self.assertEqual(row['seen'],1)
         self.assertIn('callsign',row)
 
+    def test_alias_priority_and_expiry_use_unrounded_field_times(self):
+        self.aircraft._update(ICAO, {'df': 17, 'typecode': 11, 'altitude': 24000,
+                                    'baro_vertical_rate': 256, 'gnss_vertical_rate': 512}, EPOCH)
+        self.aircraft._update(ICAO, {'altitude': 24500, 'vertical_rate': -128}, EPOCH + 5)
+        row = self.row(EPOCH + 60)
+        self.assertEqual((row['altitude'], row['vertical_rate']), (24000, -128))
+        self.assertEqual((row['altitude_source'], row['vr_source']), ('BARO', 'SBS unspecified'))
+        self.assertEqual(row['field_ages']['altitude'], 60)
+        row = self.row(EPOCH + 60.01)
+        self.assertEqual(row['field_ages']['altitude_baro'], 60)
+        self.assertNotIn('altitude_baro', row)
+        self.assertEqual((row['altitude'], row['altitude_source']), (24500, 'SBS unspecified'))
+        self.assertNotIn('vertical_rate', self.row(EPOCH + 65.01))
+
     def test_sparse_history_is_bounded_and_identity_does_not_add_samples(self):
         for i in range(400):
             self.aircraft.frame(velocity(speed=100+i//4),EPOCH+i*2)

@@ -67,7 +67,7 @@ def detail_text(row: dict[str, Any], messages: list[dict[str, Any]]) -> str:
         ('Identity', 'vessel mmsi callsign imo ship_type target emergency own_vessel'),
         ('Position & movement', 'position latitude longitude range_nm bearing_deg speed_over_ground_knots course_over_ground_deg heading_deg rate_of_turn_deg_per_min navigation_status_name navigation_status position_utc'),
         ('Voyage & dimensions', 'destination eta length_m beam_m draught_metres to_bow to_stern to_port to_starboard'),
-        ('Reception', 'data_source receiver channel title message_type reports first_utc last_utc identity_utc'),
+        ('Reception', 'data_source receiver channel title message_type reports first_utc last_utc identity_source identity_utc'),
     )
     labels = dict(COLUMNS)
     lines: list[str] = []

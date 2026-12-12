@@ -9,7 +9,7 @@ const OmniConsole = (() => {
     try { localStorage.setItem('omni-' + key, value); } catch {}
   }
   function matches(row, query, filter) {
-    const fields = ['mmsi', 'name', 'callsign', 'destination', 'channel', 'text', 'title', 'target', 'emergency', 'imo', 'receiver', 'navigation_status_name', 'ship_type', 'data_source'];
+    const fields = ['mmsi', 'name', 'callsign', 'destination', 'channel', 'text', 'title', 'target', 'emergency', 'imo', 'receiver', 'navigation_status_name', 'ship_type', 'data_source', 'summary'];
     if (query && !fields.map(key => row[key]).join(' ').toLowerCase().includes(query)) return false;
     switch (filter) {
       case 'All messages': case 'All targets': return true;
@@ -24,7 +24,7 @@ const OmniConsole = (() => {
   function summary(row, messages) {
     if (messages) {
       const weather = row.weather;
-      const info = weather ? `Wind ${weather.wind_knots ?? '—'} kt · Waves ${weather.wave_metres ?? '—'} m` : row.text || row.title;
+      const info = row.summary || (weather ? `Wind ${weather.wind_knots ?? '—'} kt · Waves ${weather.wave_metres ?? '—'} m` : row.text || row.title);
       return `${row.utc.slice(11, 19)} UTC · ${row.category} · ${row.mmsi} · ${row.channel || '—'}\n${info}`;
     }
     const speed = row.position_current ? `${row.speed_over_ground_knots ?? '—'} kt · ${row.course_over_ground_deg ?? '—'}°` : 'No current position';
@@ -102,7 +102,7 @@ const OmniConsole = (() => {
         current ? JSON.stringify(current, null, 2) : 'Select a report for details.';
       if (field('report').textContent !== details) field('report').textContent = details;
       if (!messages) byId('ship-locate').disabled = pause.checked || !current?.position_current;
-      if (!messages) byId('ship-watch').disabled = !current;
+      if (!messages) byId('ship-watch').disabled = current?.data_source !== 'AIS' || Boolean(current?.own_vessel);
     }
     function update(feed) {
       latest = feed;
@@ -189,19 +189,30 @@ const OmniConsole = (() => {
       byId('aishub-fields').disabled = !enabled || current !== 'AISHub';
       byId('partner-tabs').inert = !enabled;
       field('reload').disabled = busy;
-      field('request').disabled = !enabled || !saved?.has_key;
+      field('check-station').disabled = !enabled || !saved?.has_key;
+      field('request').disabled = !enabled || !saved?.has_key || !(saved.bounds || saved.mmsi || saved.imo);
     }
     async function load(operation, mode) {
       if (busy) return;
       busy = true;
       enable(false); field('feedback').textContent = 'Working…';
       try {
-        const result = await operation();
+        let result = await operation();
         field('feedback').textContent = result.message;
-        if (mode === 'request') return;
+        if (mode === 'request') {
+          for (let poll = 0; result.request_pending && poll < 30; poll++) {
+            await new Promise(resolve => setTimeout(resolve, 500));
+            result = await api('marine/settings');
+            field('feedback').textContent = result.message;
+          }
+          if (result.blocked) saved.blocked = true;
+          if (result.request_pending) field('feedback').textContent = 'AISHub is still working. Check the Ships panel for the result.';
+          return;
+        }
         saved = result;
         if (mode === 'load') {
           drafts.clear(); current = '';
+          field('station-id').value = '';
           tabs(byId('partner-tabs'), Object.keys(saved.partners).map(name => [name, 'marine-options']), partner);
         } else {
           drafts.delete(current); partner(current);
@@ -211,6 +222,7 @@ const OmniConsole = (() => {
         field('key').placeholder = saved.has_key ? 'Saved · leave blank to keep' : 'No key saved';
         field('clear').checked = false;
         field('mmsi').value = saved.mmsi; field('bounds').value = saved.bounds;
+        field('imo').value = saved.imo || ''; field('max-age').value = saved.max_age_minutes ?? 10;
         field('interval').value = saved.interval_seconds;
         field('voyage').checked = saved.voyage; field('auto').checked = saved.automatic;
       } catch (error) {
@@ -221,6 +233,15 @@ const OmniConsole = (() => {
     }
     field('area').onclick = () => { field('bounds').value = map.bounds(); };
     field('request').onclick = () => load(() => api('marine/refresh', {}), 'request');
+    field('check-station').onclick = () => {
+      const station = field('station-id').value.trim();
+      if (!station) {
+        field('feedback').textContent = 'Enter your AISHub station ID first.';
+        field('station-id').focus();
+        return;
+      }
+      load(() => api('marine/refresh', {station_id:station}), 'request');
+    };
     field('form').onsubmit = event => {
       event.preventDefault();
       if (field('save').disabled) return;
@@ -230,6 +251,7 @@ const OmniConsole = (() => {
       const patch = {destinations, revision:saved.revision};
       if (current === 'AISHub') {
         Object.assign(patch, {bounds:field('bounds').value.trim(), mmsi:field('mmsi').value.trim(),
+          imo:field('imo').value.trim(), max_age_minutes:Number(field('max-age').value),
           interval_seconds:Number(field('interval').value), automatic:field('auto').checked, voyage:field('voyage').checked});
         if (field('clear').checked || field('key').value) patch.api_key = field('clear').checked ? '' : field('key').value;
       }

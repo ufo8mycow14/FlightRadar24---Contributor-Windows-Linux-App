@@ -536,12 +536,10 @@ def classify_live_flow(row: dict, airports: list[dict] | None = None) -> str:
         return ''
 
     lat, lon = row.get('latitude'), row.get('longitude')
-    has_pos = (isinstance(lat, (int, float)) and isinstance(lon, (int, float))
-               and not isinstance(lat, bool) and not isinstance(lon, bool)
-               and math.isfinite(lat) and math.isfinite(lon))
-
     near_airport = False
-    if has_pos and airports:
+    if (airports and isinstance(lat, (int, float)) and isinstance(lon, (int, float))
+            and not isinstance(lat, bool) and not isinstance(lon, bool)
+            and math.isfinite(lat) and math.isfinite(lon)):
         for apt in airports:
             try:
                 d = distance_nm(lat, lon, float(apt['latitude']), float(apt['longitude']))

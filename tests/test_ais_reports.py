@@ -76,6 +76,21 @@ def _frame(message_type, body, identity=123456789, **options):
     return _sentence(payload, fill=fill, **options)
 
 
+def _weather_frame(kind=8, *, unavailable=False):
+    header = _bits(25, 138 * 60000) + _bits(24, (1 << 24) - 34 * 60000) + '1'
+    header += _bits(5, 14) + _bits(5, 23) + _bits(6, 17)
+    if unavailable:
+        readings = [127, 127, 360, 511, 1024, 101, 501, 511, 3, 127, 4001, 3, 255, 360,
+                    252, 361, 31, 255, 360, 31, 255, 63, 360, 252, 62, 360, 13, 501, 7, 511, 3]
+    else:
+        readings = [18, 26, 247, 259, 2048 - 32, 74, 1024 - 57, 216, 1, 128 + 46, 1095, 2, 24, 123,
+                    35, 143, 7, 42, 167, 15, 16, 9, 137, 12, 11, 152, 5, 198, 1, 356, 0]
+    widths = [7, 7, 9, 9, 11, 7, 10, 9, 2, 8, 12, 2, 8, 9, 8, 9, 5, 8, 9, 5, 8, 6, 9, 8, 6, 9, 4, 10, 3, 9, 2]
+    data = header + ''.join(_bits(width, value) for width, value in zip(widths, readings, strict=True)) + '0' * 10
+    prefix = {6: '00' + _bits(30, 234567891) + '00', 8: '00', 26: '01'}[kind]
+    return _frame(kind, prefix + _bits(10, 1) + _bits(6, 31) + data + ('0' * 20 if kind == 26 else ''), channel='B')
+
+
 class AISReportTests(unittest.TestCase):
     def test_all_27_message_types_are_json_and_retain_wire_identity(self):
         sizes = [168, 168, 168, 168, 424, 104, 72, 72, 168, 72, 168, 78, 72, 46,
@@ -133,6 +148,57 @@ class AISReportTests(unittest.TestCase):
             body += _bits(10, 512) + _bits(6, 12) + '10111101' + ('0' * 20 if kind == 26 else '')
             event, = AISReceiver().feed_nmea(_frame(kind, body))
             self.assertEqual((event['dac'], event['fi'], event['binary_hex']), (512, 12, 'bd'))
+
+    def test_multipart_met_hydro_values_and_unavailable_codes(self):
+        for kind in (6, 8, 26):
+            with self.subTest(kind=kind):
+                single = _weather_frame(kind)
+                payload = single.split(',')[5]
+                first = _sentence(payload[:31], total=2, number=1, sequence='1', channel='B')
+                last = _sentence(payload[31:], total=2, number=2, sequence='1', channel='B', fill=int(single[-4]))
+                receiver = AISReceiver()
+                self.assertFalse(receiver.feed_nmea(first))
+                event, = receiver.feed_nmea(last)
+                self.assertEqual(event['binary_bits'], 304)
+                self.assertEqual(event['raw_nmea'], first + '\r\n' + last)
+                values = event['weather']
+                for field, value in {'air_celsius': -3.2, 'water_celsius': 19.8, 'dew_point_celsius': -5.7,
+                                     'pressure_hpa': 1015, 'wind_knots': 18, 'gust_deg': 259, 'visibility_nm': 4.6,
+                                     'visibility_exceeded': True, 'current_deg': 123, 'current_knots': 2.4,
+                                     'current_2_knots': 3.5, 'current_3_depth_metres': 15, 'level_metres': 0.95,
+                                     'wave_metres': 1.6, 'swell_deg': 152, 'swell_seconds': 11}.items():
+                    self.assertEqual(values[field], value, field)
+                self.assertIn('Wind 18 kt', event['summary'])
+                self.assertIn('Current 2.4 kt', event['summary'])
+                self.assertIn('Waves 1.6 m', event['summary'])
+                self.assertEqual(receiver.snapshot(), [])
+        missing, = AISReceiver().feed_nmea(_weather_frame(unavailable=True))
+        self.assertFalse(missing['weather'])
+        self.assertNotIn('0 kt', missing['summary'])
+
+    def test_short_weather_data_is_preserved_as_binary_not_default_readings(self):
+        for kind, prefix in ((8, '00'), (25, '01')):
+            with self.subTest(kind=kind):
+                body = prefix + _bits(10, 1) + _bits(6, 31) + '10101010'
+                event, = AISReceiver().feed_nmea(_frame(kind, body))
+                self.assertEqual((event['category'], event['binary_hex']), ('Binary', 'aa'))
+                self.assertNotIn('weather', event)
+
+    def test_ship_observation_and_area_notices_include_meaningful_summaries(self):
+        data = '0' + _sixbit('TEST SITE', 20) + '0' * 49 + _bits(5, 12) + _bits(5, 16) + _bits(6, 37)
+        data += _bits(4, 3) + _bits(8, 9) + _bits(7, 77) + _bits(7, 14) + _bits(9, 185)
+        data += _bits(9, 213) + _bits(4, 1) + _bits(11, 178) + _bits(10, 165)
+        data += _bits(6, 9) + _bits(8, 19) + _bits(9, 225) + _bits(8, 11) + _bits(9, 237) + _bits(6, 11) + '000'
+        event, = AISReceiver().feed_nmea(_frame(8, '00' + _bits(10, 1) + _bits(6, 21) + data))
+        self.assertEqual((event['weather']['conditions'], event['weather']['visibility_nm']), ('Fog', 0.9))
+        self.assertIn('Fog', event['summary'])
+        for kind, function, prefix in ((6, 23, '00' + _bits(30, 234567891) + '00'), (8, 22, '00')):
+            notice = _bits(10, 88) + _bits(7, 45) + '0' * 20 + _bits(18, 30) + '101' + _sixbit('TEST REPORT', 14)
+            event, = AISReceiver().feed_nmea(_frame(kind, prefix + _bits(10, 1) + _bits(6, function) + notice))
+            self.assertEqual((event['notice'], event['duration_minutes'], event['linkage']), (45, 30, 88))
+            self.assertIn('TEST REPORT', event['summary'])
+            if kind == 6:
+                self.assertEqual(event['addressed_to'], '234567891')
 
     def test_static_parts_beacons_and_age(self):
         receiver = AISReceiver()

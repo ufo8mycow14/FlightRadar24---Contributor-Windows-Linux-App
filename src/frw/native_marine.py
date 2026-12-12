@@ -35,9 +35,9 @@ class ShippingTable(QAbstractTableModel):
             return None
         row = self.rows[index.row()]
         if self.messages:
-            summary = row.get('text') or row['title']
+            summary = row.get('summary') or row.get('text') or row['title']
             weather = row.get('weather')
-            if weather:
+            if weather and not row.get('summary'):
                 summary = f"Wind {weather.get('wind_knots', '—')} kt · Waves {weather.get('wave_metres', '—')} m"
             return str((row['utc'][11:19], row['mmsi'], row['category'], summary, row['channel'] or '—')[index.column()])
         key = COLUMNS[index.column()][0]
@@ -164,6 +164,7 @@ class MarinePanel(QWidget):
         actions = QHBoxLayout()
         actions.addWidget(self.show_on_map)
         self.watch = QPushButton('Watch ship…')
+        self.watch.setToolTip('Watch incoming local AIS reports, not own-vessel or provider positions.')
         self.watch.setEnabled(False)
         self.watch.setVisible(not messages)
         self.watch.clicked.connect(lambda: self.watchRequested.emit(self._current()['mmsi']))
@@ -199,7 +200,7 @@ class MarinePanel(QWidget):
 
     def _match(self, row: dict[str, Any], query: str, category: str) -> bool:
         keys = ('mmsi', 'name', 'callsign', 'destination', 'channel', 'text', 'title', 'target', 'emergency', 'imo',
-                'ship_type', 'navigation_status_name', 'receiver', 'data_source')
+                'ship_type', 'navigation_status_name', 'receiver', 'data_source', 'summary')
         if query and query not in ' '.join(str(row.get(key, '')) for key in keys).casefold():
             return False
         if self.model.messages:
@@ -219,7 +220,7 @@ class MarinePanel(QWidget):
         rows = [row for row in self._records if self._match(row, query, category)]
         if not self.model.messages:
             field = self._sort_column
-            def order(row):
+            def order(row: dict[str, Any]) -> tuple[int, float | str]:
                 value = vessel_name(row) if field == 'vessel' else row.get(field)
                 return (0, value) if isinstance(value, (int, float)) else (1, str(value).casefold())
             rows.sort(key=order, reverse=self._descending)
@@ -245,7 +246,7 @@ class MarinePanel(QWidget):
             content = self._feed['selected_details']
         else:
             content = detail_text(row, [])
-        self.watch.setEnabled(bool(row and not self.model.messages))
+        self.watch.setEnabled(not self.model.messages and row.get('data_source') == 'AIS' and not row.get('own_vessel'))
         if self.details.toPlainText() != content.replace('\r\n', '\n'):
             offset = self.details.verticalScrollBar().value() if self.details.property('mmsi') == row.get('mmsi') else 0
             self.details.setPlainText(content)

@@ -479,8 +479,8 @@ class HistoryStore:
                 if isinstance(cb, int) and not isinstance(cb, bool) and cb > 0:
                     corr_count += 1
                 rlat, rlon = row.get('latitude'), row.get('longitude')
-                position = rlat is not None and rlon is not None
-                distance = distance_nm(st_lat, st_lon, rlat, rlon) if position and has_station else None
+                position = (rlat, rlon) if rlat is not None and rlon is not None else None
+                distance = distance_nm(st_lat, st_lon, *position) if position is not None and has_station else None
                 if distance is not None:
                     if min_dist is None or distance < min_dist:
                         min_dist = distance
@@ -489,10 +489,10 @@ class HistoryStore:
                 skey = (bucket, mode, icao)
                 prev_s = sightings_agg.get(skey)
                 if prev_s is None:
-                    sightings_agg[skey] = [1, int(position), alt, spd, distance, alt, distance]
+                    sightings_agg[skey] = [1, int(position is not None), alt, spd, distance, alt, distance]
                 else:
                     prev_s[0] += 1
-                    prev_s[1] += int(position)
+                    prev_s[1] += int(position is not None)
                     if alt is not None:
                         if prev_s[2] is None or alt > prev_s[2]:
                             prev_s[2] = alt
@@ -528,9 +528,9 @@ class HistoryStore:
                         row.get('data_source'), extra_text,
                     ))
                     last_sample = timestamp
-                if distance is not None and rlat is not None and site_key is not None:
-                    lat2 = math.radians(rlat)
-                    delta = math.radians(rlon - st_lon)
+                if distance is not None and position is not None and site_key is not None:
+                    lat2 = math.radians(position[0])
+                    delta = math.radians(position[1] - st_lon)
                     cos_lat2 = math.cos(lat2)
                     bearing = math.degrees(math.atan2(math.sin(delta) * cos_lat2, cos_lat1 * math.sin(lat2) - sin_lat1 * cos_lat2 * math.cos(delta))) % 360
                     sector = int((bearing + 22.5) // 45) % 8
@@ -543,9 +543,9 @@ class HistoryStore:
                         alt_bin = math.floor(float(alt) / 5000)
                         vkey = (bucket, mode, site_key, fine_bearing, alt_bin, icao)
                         volume_agg[vkey] = max(distance, volume_agg.get(vkey, 0.0))
-                if position and airports:
+                if position is not None and airports:
                     for airport in airports:
-                        away = distance_nm(airport['latitude'], airport['longitude'], rlat, rlon)
+                        away = distance_nm(airport['latitude'], airport['longitude'], *position)
                         if away <= airport['radius_nm']:
                             akey = (encounter_id, airport['code'])
                             prev_a = airport_agg.get(akey)

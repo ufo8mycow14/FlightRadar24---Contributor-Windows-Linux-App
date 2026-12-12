@@ -7,13 +7,15 @@ and decodes its original NMEA sentences.
 from __future__ import annotations
 
 from collections import OrderedDict
+from collections.abc import Hashable
 from copy import deepcopy
 from dataclasses import dataclass
 import math
 import re
 import time
+from typing import Any
 
-from .ais_messages import POSITION_TYPES, decode_message
+from .ais_messages import POSITION_TYPES, decode_message, turn_rate
 
 
 _MAX_SENTENCE_LENGTH = 1024
@@ -21,6 +23,8 @@ _MAX_ASSEMBLIES = 256
 _MAX_VESSELS = 20_000
 _FRAGMENT_TTL = 30.0
 _VESSEL_TTL = 6 * 60 * 60
+_AssemblyKey = tuple[str, Hashable | None, str, str, str, str, int]
+_Report = dict[str, Any]
 _SENTENCE = re.compile(
     r"^!(?P<talker>[A-Z0-9]{2})(?P<kind>VDM|VDO),"
     r"(?P<total>[1-9]),(?P<number>[1-9]),(?P<sequence>[0-9]?),"
@@ -95,12 +99,12 @@ def _signed(bits: str, start: int, width: int) -> int:
     return value - (1 << width) if value & (1 << (width - 1)) else value
 
 
-def _position(bits: str, report: dict, *, lon_at: int, lat_at: int,
+def _position(bits: str, report: _Report, *, lon_at: int, lat_at: int,
               sog_at: int | None, cog_at: int | None, heading_at: int | None,
-              accuracy_at: int | None, coordinate_widths=(28, 27), scale=600_000,
-              sog_width=10, sog_scale=0.1, sog_unavailable=1023,
-              cog_width=12, cog_scale=0.1, cog_unavailable=3600,
-              heading_width=9) -> None:
+              accuracy_at: int | None, coordinate_widths: tuple[int, int] = (28, 27), scale: int = 600_000,
+              sog_width: int = 10, sog_scale: float = 0.1, sog_unavailable: int = 1023,
+              cog_width: int = 12, cog_scale: float = 0.1, cog_unavailable: int = 3600,
+              heading_width: int = 9) -> None:
     if accuracy_at is not None:
         report["position_accuracy"] = bool(_unsigned(bits, accuracy_at, 1))
     lon_width, lat_width = coordinate_widths
@@ -123,13 +127,13 @@ def _position(bits: str, report: dict, *, lon_at: int, lat_at: int,
             report["heading_deg"] = heading
 
 
-def _decode_payload(bits: str, originals: tuple[str, ...], received_at: float, source_id: str) -> dict:
+def _decode_payload(bits: str, originals: tuple[str, ...], received_at: float, source_id: str) -> _Report:
     report = decode_message(bits, originals, received_at, source_id)
     kind, fields = report['message_type'], report['fields']
     if kind in (1, 2, 3):
-        turn = _signed(bits, 42, 8)
-        if abs(turn) < 127:
-            report['rate_of_turn_deg_per_min'] = math.copysign((abs(turn) / 4.733) ** 2, turn)
+        turn = turn_rate(_signed(bits, 42, 8))
+        if turn is not None:
+            report['rate_of_turn_deg_per_min'] = turn
         _position(bits, report, lon_at=61, lat_at=89, sog_at=50, cog_at=116, heading_at=128, accuracy_at=60)
     elif kind in (18, 19):
         _position(bits, report, lon_at=57, lat_at=85, sog_at=46, cog_at=112, heading_at=124, accuracy_at=56)
@@ -154,13 +158,13 @@ class AISReceiver:
 
     def __init__(self, *, fragment_ttl: float = _FRAGMENT_TTL,
                  vessel_ttl: float = _VESSEL_TTL, max_assemblies: int = _MAX_ASSEMBLIES,
-                 max_vessels: int = _MAX_VESSELS):
+                 max_vessels: int = _MAX_VESSELS) -> None:
         self.fragment_ttl = fragment_ttl
         self.vessel_ttl = vessel_ttl
         self.max_assemblies = max_assemblies
         self.max_vessels = max_vessels
-        self._assemblies: OrderedDict[tuple, _Assembly] = OrderedDict()
-        self._vessels: OrderedDict[str, dict] = OrderedDict()
+        self._assemblies: OrderedDict[_AssemblyKey, _Assembly] = OrderedDict()
+        self._vessels: OrderedDict[str, _Report] = OrderedDict()
         self._next_sweep = 0.0
 
     def reset_source(self, source_id: str) -> None:
@@ -174,12 +178,14 @@ class AISReceiver:
                     row.pop(field, None)
 
     def feed_nmea(self, sentence: str, source_id: str = "default",
-                  received_at: float | None = None) -> list[dict]:
+                  received_at: float | None = None) -> list[_Report]:
         """Accept one checksum-valid !AIVDM/!AIVDO line and return decoded vessels."""
         result = self.ingest_sentence(sentence, source_id, received_at)
         return [result[0]] if result and result[0] is not None else []
 
-    def ingest_sentence(self, sentence, source_id, received_at, *, stream=None, expected=None):
+    def ingest_sentence(self, sentence: str, source_id: str, received_at: float | None, *,
+                        stream: Hashable | None = None, expected: tuple[str, int] | None = None
+                        ) -> tuple[_Report | None, tuple[str, ...]] | None:
         """Return (vessel, original sentences), (None, ()) while pending, or None if invalid."""
         if not isinstance(sentence, str) or len(sentence) > _MAX_SENTENCE_LENGTH:
             return None
@@ -234,8 +240,8 @@ class AISReceiver:
             return report, originals
         return self._merge(report, now), originals
 
-    def feed_json(self, payload, source_id: str = "default",
-                  received_at: float | None = None, *, stream=None) -> list[dict]:
+    def feed_json(self, payload: object, source_id: str = "default", received_at: float | None = None,
+                  *, stream: Hashable | None = None) -> list[_Report]:
         """Decode AIS-catcher and xng JSON using their original NMEA.
 
         AIS-catcher JSON has class ``AIS``, device ``AIS-catcher``, and an
@@ -333,12 +339,12 @@ class AISReceiver:
                         stored.update(row)
         return results
 
-    def snapshot(self, now: float | None = None) -> list[dict]:
+    def snapshot(self, now: float | None = None) -> list[_Report]:
         self._next_sweep = 0
         self._purge(time.time() if now is None else now)
         return [deepcopy(row) for row in self._vessels.values()]
 
-    def tracks(self, now: float, limit: int = _MAX_VESSELS, *, selected: str = '') -> list[dict]:
+    def tracks(self, now: float, limit: int = _MAX_VESSELS, *, selected: str = '') -> list[_Report]:
         self._purge(now)
         tracks = []
         for row in reversed(self._vessels.values()):
@@ -357,7 +363,7 @@ class AISReceiver:
                 break
         return tracks
 
-    def _merge(self, report: dict, now: float) -> dict:
+    def _merge(self, report: _Report, now: float) -> _Report:
         mmsi = report["mmsi"]
         previous = self._vessels.get(mmsi, {}).copy()
         previous.pop('xng_details', None)

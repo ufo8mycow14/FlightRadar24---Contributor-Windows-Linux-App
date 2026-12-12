@@ -6,7 +6,7 @@ missing or non-finite values render as an explicit placeholder.
 """
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, TypeGuard
 
 from .aircraft_symbols import FIREFIGHTING_ROLES, firefighting_role, symbol_label
 import math
@@ -77,7 +77,7 @@ def validate_display(value):
     return c
 
 
-def _number(value):
+def _number(value: object) -> TypeGuard[int | float]:
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
 
@@ -153,7 +153,7 @@ def format_seen(seconds):
     return f'{int(seconds) // 60} m {int(seconds) % 60} s'
 
 
-def bearing_deg(lat1, lon1, lat2, lon2):
+def bearing_deg(lat1: float, lon1: float, lat2: float, lon2: float) -> int:
     """Initial great-circle bearing from point 1 to point 2, 0–359."""
     a, b = math.radians(lat1), math.radians(lat2)
     dlon = math.radians(lon2 - lon1)

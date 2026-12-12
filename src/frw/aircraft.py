@@ -1,7 +1,10 @@
 from __future__ import annotations
 import datetime, math, re, threading, time
+from collections.abc import Callable
 from typing import Any
 from pyModeS import PipeDecoder
+
+from .streams import Frame
 
 # Only decoded observations are retained. In particular, no registration, aircraft
 # model, route, or airline is inferred from an address or callsign.
@@ -47,12 +50,18 @@ IDENTITY_TTL = 300
 HISTORY_TTL = 600
 HISTORY_LIMIT = 300
 _ICAO_RE = re.compile(r'[A-Fa-f0-9]{6}')
+_Row = dict[str, Any]
+_ALTITUDES = ('altitude_baro', 'altitude_gnss', 'altitude_unspecified')
+_RATES = ('baro_vertical_rate', 'gnss_vertical_rate', 'inertial_vertical_rate', 'vertical_rate_unspecified')
+_SOURCE_LABELS = {'altitude_baro': 'BARO', 'altitude_gnss': 'GNSS', 'altitude_unspecified': 'SBS unspecified',
+                  'baro_vertical_rate': 'BARO', 'gnss_vertical_rate': 'GNSS', 'inertial_vertical_rate': 'INERTIAL',
+                  'vertical_rate_unspecified': 'SBS unspecified'}
 
-def _fresh(row,key,now):
+def _fresh(row: _Row, key: str, now: float) -> bool:
     ttl=IDENTITY_TTL if key in IDENTITY_FIELDS else FIELD_TTL
-    return key in row and now-row['field_times'].get(key,0)<=ttl
+    return key in row and bool(now-row['field_times'].get(key,0)<=ttl)
 
-def distance_nm(lat1,lon1,lat2,lon2):
+def distance_nm(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
     a,b=math.radians(lat1),math.radians(lat2);dl=math.radians(lon2-lon1)
     h=math.sin((b-a)/2)**2+math.cos(a)*math.cos(b)*math.sin(dl/2)**2
     return 3440.065*2*math.asin(math.sqrt(min(1,max(0,h))))
@@ -87,21 +96,26 @@ class MessageWindow:
 
 
 class Aircraft:
-    def __init__(self,config,observer=None):
-        self.observer=observer
-        self.config=config;self.lock=threading.RLock();self.rows={};self.total=0;self.rejected=0;self.last=None
-        self.events=MessageWindow();self.trusted={}
+    def __init__(self, config: dict[str, Any], observer: Callable[[_Row, float], None] | None = None) -> None:
+        self.observer = observer
+        self.config = config
+        self.lock = threading.RLock()
+        self.rows: dict[str, _Row] = {}
+        self.total = self.rejected = 0
+        self.last: float | None = None
+        self.events = MessageWindow()
+        self.trusted: dict[str, float] = {}
         self.next_capacity_check = 0.0
         self.app_stats={'decode_error':0,'crc_invalid':0,'untrusted_icao':0,'position_out_of_range':0,
                         'ambiguous_commb':0,'reserved_adsb':0}
         ref=None if config['latitude'] is None else (config['latitude'],config['longitude'])
         self.decoder=PipeDecoder(surface_ref=ref,include_meteo=config.get('meteo',False),eviction_ttl=max(300,config['aircraft_ttl']))
-    def diagnostics(self):
+    def diagnostics(self) -> dict[str, Any]:
         with self.lock:
             stats=dict(getattr(self.decoder,'stats',{}) or {})
             stats.update(self.app_stats)
             return stats
-    def frame(self,frame,now=None):
+    def frame(self, frame: Frame, now: float | None = None) -> bytes | None:
         now=time.time() if now is None else now
         if len(frame.data) not in (7,14):return None
         raw_hex=frame.data.hex().upper()
@@ -147,7 +161,7 @@ class Aircraft:
                 if d['subtype']==0:
                     d['gva'] = (frame.data[10]>>6)&3
             return self._update(icao,d,now)
-    def _update(self,icao,d,now):
+    def _update(self, icao: str, d: _Row, now: float) -> bytes | None:
         if not _ICAO_RE.fullmatch(icao):return None
         if len(self.rows) >= 10000 and icao not in self.rows:
             if now >= self.next_capacity_check:
@@ -158,8 +172,10 @@ class Aircraft:
         self.total += 1
         self.last = now if self.last is None else max(self.last, now)
         self.events.record(now)
-        r=self.rows.setdefault(icao,{'icao':icao,'messages':0,'first_seen':now,'trail':[],
-                                     'field_times':{},'field_sources':{},'_field_updates':{},'_history':[]})
+        if icao not in self.rows:
+            self.rows[icao] = {'icao': icao, 'messages': 0, 'first_seen': now, 'trail': [],
+                               'field_times': {}, 'field_sources': {}, '_field_updates': {}, '_history': []}
+        r = self.rows[icao]
         r.update(last_seen=max(now,r.get('last_seen',now)),messages=r['messages']+1)
         df,tc=d.get('df'),d.get('typecode',0)
         source=('ADS-B' if df==17 else 'Extended squitter (DF18)' if df==18 else
@@ -167,8 +183,8 @@ class Aircraft:
         provenance=source+(f' TC{tc}' if df in (17,18) else f' DF{df}' if df is not None else '')
         if d.get('bds') and df in (20,21):provenance+=f" BDS {d['bds']}"
         if df in (20,21) and d.get('bds') in ('4,4','4,5'):provenance+=' (inferred weather)'
-        updates={}
-        def put(key,value,origin=None):
+        updates: _Row = {}
+        def put(key: str, value: object, origin: str | None = None) -> None:
             if origin is None:origin=provenance
             if now<r['_field_updates'].get(key,-math.inf):return
             if value is None:
@@ -215,7 +231,7 @@ class Aircraft:
         if 'airspeed' in d and d.get('airspeed_type') in ('IAS','TAS'):
             put('indicated_airspeed' if d['airspeed_type']=='IAS' else 'true_airspeed',d['airspeed'])
         if 'vertical_rate' in d:
-            key={'BARO':'baro_vertical_rate','GNSS':'gnss_vertical_rate'}.get(d.get('vr_source'),'vertical_rate_unspecified')
+            key={'BARO':'baro_vertical_rate','GNSS':'gnss_vertical_rate'}.get(d.get('vr_source', ''),'vertical_rate_unspecified')
             put(key,d['vertical_rate'])
         if df in (17,18) and d:
             if 5<=tc<=8:put('on_ground',True)
@@ -244,7 +260,7 @@ class Aircraft:
         if self.observer:
             # Copy fresh decoded observations only; disk and network work belongs
             # to the bounded activity worker, never the radio decoder thread.
-            observed={}
+            observed: _Row = {}
             for key,val in r.items():
                 if key in ('icao','altitude_source','vr_source'):
                     observed[key]=val
@@ -258,40 +274,38 @@ class Aircraft:
             if updates.get('callsign'):
                 observed['callsign_received'] = now
             self.observer(observed,now)
-        sbs_row={'icao':icao}
+        sbs_row: _Row = {'icao':icao}
         for key in ('callsign','groundspeed','track','squawk','on_ground','latitude','longitude'):
             if key in updates:sbs_row[key]=updates[key]
-        for key in ('altitude_baro','altitude_gnss','altitude_unspecified'):
+        for key in _ALTITUDES:
             if key in updates:sbs_row['altitude']=updates[key];break
-        for key in ('baro_vertical_rate','gnss_vertical_rate','inertial_vertical_rate','vertical_rate_unspecified'):
+        for key in _RATES:
             if key in updates:sbs_row['vertical_rate']=updates[key];break
         return self.sbs(sbs_row,kind,now)
 
     @staticmethod
-    def _aliases(r,now):
-        def alias(target,candidates,source_key=None):
-            selected=next((key for key in candidates if _fresh(r,key,now)),None)
+    def _aliases(row: _Row, now: float) -> None:
+        stamps: dict[str, float] = row['field_times']
+        sources: dict[str, str] = row['field_sources']
+        for target, source_key, candidates in (('altitude', 'altitude_source', _ALTITUDES),
+                                               ('vertical_rate', 'vr_source', _RATES)):
+            selected = None
+            for key in candidates:
+                if key in row and now - stamps[key] <= FIELD_TTL and (selected is None or stamps[key] > stamps[selected]):
+                    selected = key
+                    if target == 'altitude':
+                        break
             if selected is None:
-                r.pop(target,None)
-                if source_key:r.pop(source_key,None)
-                return
-            r[target]=r[selected]
-            r['field_times'][target]=r['field_times'][selected]
-            r['field_sources'][target]=r['field_sources'][selected]
-            if source_key:
-                r[source_key]={'altitude_baro':'BARO','altitude_gnss':'GNSS',
-                    'altitude_unspecified':'SBS unspecified','baro_vertical_rate':'BARO',
-                    'gnss_vertical_rate':'GNSS','inertial_vertical_rate':'INERTIAL',
-                    'vertical_rate_unspecified':'SBS unspecified'}[selected]
-                r['field_times'][source_key]=r['field_times'][selected]
-                r['field_sources'][source_key]=r['field_sources'][selected]
-        alias('altitude',('altitude_baro','altitude_gnss','altitude_unspecified'),'altitude_source')
-        rates=sorted(('baro_vertical_rate','gnss_vertical_rate','inertial_vertical_rate','vertical_rate_unspecified'),
-                     key=lambda key:r['field_times'].get(key,-math.inf),reverse=True)
-        alias('vertical_rate',rates,'vr_source')
+                row.pop(target, None)
+                row.pop(source_key, None)
+                continue
+            row[target] = row[selected]
+            row[source_key] = _SOURCE_LABELS[selected]
+            stamps[target] = stamps[source_key] = stamps[selected]
+            sources[target] = sources[source_key] = sources[selected]
 
     @staticmethod
-    def _history(r,updates,now):
+    def _history(r: _Row, updates: _Row, now: float) -> None:
         values={key:value for key,value in updates.items() if key in HISTORY_FIELDS}
         history=r['_history']
         if values:
@@ -327,15 +341,24 @@ class Aircraft:
         if history and (history[0]['time']<cutoff or len(history)>HISTORY_LIMIT):
             r['_history']=[point for point in history if point['time']>=cutoff][-HISTORY_LIMIT:]
 
-    def _view(self,value,now,history=False):
+    def _view(self, value: _Row, now: float, history: bool = False) -> _Row:
         self._aliases(value,now)
         r={key:val for key,val in value.items() if not key.startswith('_')}
         r['field_times']=dict(value['field_times']);r['field_sources']=dict(value['field_sources'])
-        r['field_ages']={key:round(max(0,now-stamp),1) for key,stamp in value['field_times'].items()}
-        for key in value['field_times']:
-            if not _fresh(value,key,now):r.pop(key,None)
-            elif isinstance(r.get(key),list):r[key]=list(r[key])
-        r['seen']=round(max(0,now-r['last_seen']),1)
+        seen = round(max(0.0, now - value['last_seen']), 1)
+        ages = {value['last_seen']: seen}
+        field_ages: dict[str, float] = {}
+        for key, stamp in value['field_times'].items():
+            elapsed = now - stamp
+            if stamp not in ages:
+                ages[stamp] = round(max(0.0, elapsed), 1)
+            field_ages[key] = ages[stamp]
+            if elapsed > (IDENTITY_TTL if key in IDENTITY_FIELDS else FIELD_TTL):
+                r.pop(key, None)
+            elif isinstance(r.get(key), list):
+                r[key] = list(r[key])
+        r['field_ages'] = field_ages
+        r['seen'] = seen
         r['trail']=[list(point) for point in value['trail'] if now-point[2]<=HISTORY_TTL]
         if history:
             r['history']=[{**point,'field_times':dict(point['field_times'])}
@@ -353,10 +376,11 @@ class Aircraft:
                 del self.rows[address]
                 return None
             return self._view(value, now, history=True)
-    def ingest_sbs(self,line,now=None):
+    def ingest_sbs(self, line: str, now: float | None = None) -> None:
         fields=line.strip().split(',')
         if len(fields)<22 or fields[0]!='MSG' or not _ICAO_RE.fullmatch(fields[4]):return
-        d={};mapping={10:'callsign',11:'altitude',12:'groundspeed',13:'track',14:'latitude',15:'longitude',16:'vertical_rate',17:'squawk'}
+        d: _Row = {}
+        mapping={10:'callsign',11:'altitude',12:'groundspeed',13:'track',14:'latitude',15:'longitude',16:'vertical_rate',17:'squawk'}
         try:
             for i,k in mapping.items():
                 if fields[i]:d[k]=fields[i] if k in ('callsign','squawk') else float(fields[i])
@@ -376,9 +400,9 @@ class Aircraft:
         except ValueError:return
         with self.lock:self._update(fields[4].upper(),d,time.time() if now is None else now)
     @staticmethod
-    def sbs(r,kind,now):
+    def sbs(r: _Row, kind: int, now: float) -> bytes:
         dt=datetime.datetime.fromtimestamp(now);date=dt.strftime('%Y/%m/%d');clock=dt.strftime('%H:%M:%S.%f')[:12]
-        def field(key):
+        def field(key: str) -> str:
             v=r.get(key)
             if v is None:return ''
             if isinstance(v,float):return str(round(v,6))
@@ -390,7 +414,7 @@ class Aircraft:
                 field('vertical_rate') if kind==4 else '',field('squawk') if kind==6 else '',
                 '', '', '', ('-1' if r['on_ground'] else '0') if 'on_ground' in r else '']
         return (','.join(values)+'\r\n').encode('ascii',errors='replace')
-    def prune(self,now):
+    def prune(self, now: float) -> None:
         self.rows={k:v for k,v in self.rows.items() if now-v['last_seen']<self.config['aircraft_ttl']}
         self.trusted={k:v for k,v in self.trusted.items() if now-v<120}
         for value in self.rows.values():
@@ -401,7 +425,7 @@ class Aircraft:
             history = value['_history']
             if history and now - history[0]['time'] > HISTORY_TTL:
                 value['_history'] = [point for point in history if now - point['time'] <= HISTORY_TTL]
-    def snapshot(self):
+    def snapshot(self) -> dict[str, Any]:
         with self.lock:
             now=time.time()
             self.prune(now)

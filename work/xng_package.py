@@ -7,7 +7,7 @@ import os
 import shutil
 from pathlib import Path
 
-FULL_XNG_WINDOWS_VERSIONS = ('0.19.0', '0.19.1', '0.20.0', '0.20.1', '0.21.0', '0.21.1', '0.22.0', '0.22.1', '0.22.2', '1.0.0', '1.1.0', '2.0.0', '2.1.0', '2.2.0', '2.2.1')
+FULL_XNG_WINDOWS_VERSIONS = ('0.19.0', '0.19.1', '0.20.0', '0.20.1', '0.21.0', '0.21.1', '0.22.0', '0.22.1', '0.22.2', '1.0.0', '1.1.0', '2.0.0', '2.1.0', '2.2.0', '2.2.1', '2.3.0')
 FLARM_WINDOWS_VERSIONS = ('0.16.0', '0.17.0', '0.18.0', '0.18.1', *FULL_XNG_WINDOWS_VERSIONS)
 XNG_VERSION = '0.35.1'
 XNG_ARCHIVE_SHA256 = 'f1fe72a75e13fe606bb387d4c033ecb73a09e27784763dd674251f25c3fff35c'

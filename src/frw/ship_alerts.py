@@ -123,7 +123,7 @@ class ShipAlerts:
                 self._match(identity, 'Watchlist', 'Watched MMSI received', now)
             category = row['category']
             if category in ('Safety', 'Notices', 'Weather') and settings[category.lower()]:
-                self._match(identity, category, str(row.get('text') or row['title']), now, repeat=True)
+                self._match(identity, category, str(row.get('summary') or row.get('text') or row['title']), now, repeat=True)
             if row['message_type'] not in (1, 2, 3, 18, 19, 27) or row.get('position_received_at') != row['received_at']:
                 return
             if settings['radius_nm']:

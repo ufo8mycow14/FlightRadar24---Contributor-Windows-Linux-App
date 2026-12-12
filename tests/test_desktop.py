@@ -642,6 +642,12 @@ class DesktopIntegrationTests(unittest.TestCase):
         self.assertTrue(window.messages_dock.isFloating())
         window.ships.table.selectRow(0)
         self.assertTrue(window.ships.show_on_map.isEnabled())
+        self.assertTrue(window.ships.watch.isEnabled())
+        for imported in (dict(vessel, data_source='AISHub'), dict(vessel, own_vessel=True)):
+            window.ships.set_feed(dict(feed, tracks=[imported]))
+            self.assertFalse(window.ships.watch.isEnabled())
+            self.assertTrue(window.ships.show_on_map.isEnabled())
+        window.ships.set_feed(feed)
         aircraft = window.selected
         window.ships.show_on_map.click()
         window.map.canvas.grab()

@@ -18,6 +18,7 @@ flowchart LR
     parser -->|Fresh local AIS only| watches[Ship watches and session events]
     watches --> controller
     aishub[AISHub contributor API] -->|Expiring overlay| ships
+    aishub -->|Manual station summary only| controller
     provider[Aircraft API adapters] -->|Display only| results[Cached results]
     local --> controller[Controller]
     receiver --> controller
@@ -36,7 +37,8 @@ flowchart LR
 
 - `runtime.py` owns the receiver lifecycle. Adapters provide decoded reports or raw messages. A decoded position is not a timestamped raw frame. Display-only results cannot become contributions, statistics, alert evidence or new local reception.
 - `radio_sources.py` isolates radio profiles. `ais_reports.py` handles vessel state and multipart identity; `ais_messages.py` decodes AIS type-specific fields. Text, maritime weather and GPS are distinct from aircraft ACARS. Stale identity can remain readable without a marker. A fresh receiver position wins over a matching provider position.
-- `marine_exchange.py` separates a bounded outbound queue from the inbound API worker. Endpoints are explicit. An accepted socket write is not a delivery receipt. API requests reserve a cooldown before network I/O; configuration changes use a revision and require stopped sources. API rows expire and never enter the outbound queue.
+- `marine_exchange.py` separates a bounded outbound queue from the inbound API worker. Endpoints are explicit. An accepted socket write is not a delivery receipt. The station and vessel requests share one worker and reserve a persisted cooldown before network I/O. Only vessel requests advance the automatic schedule. Station checks never replace vessel rows. Configuration changes use a revision and require stopped sources. The overlay retains only unexpired fixes, identifies local identity fields and never enters the outbound queue or local alert engine.
+- `server.py` authenticates every browser request before sharing an in-progress `/api/status` read. Concurrent callers receive the same encoded snapshot. The server detaches that read on completion or after a POST, so new polls do not reuse a completed or pre-write response. No response cache is written to disk.
 - `api_data.py` selects eligible aviation adapters by operation, configured caps, spacing and cooldown. A named operation cannot silently incur a charge on another service. The separate Flightradar24 catalogue and map subscription are not part of this rotation.
 - `control.py` serialises mutations. Read-only snapshots and long lookups have separate paths. `server.py` checks the host, origin when supplied, bearer token, request framing and JSON shape before dispatch. The native client does not send controller requests over the network.
 - `reception.py` keeps the status trend and a session-only change journal. The widgets can lose contact independently. A missing receiver snapshot clears stale traffic; a failed side panel must not imply receiver failure. Pausing a reading view is not a command to stop reception.

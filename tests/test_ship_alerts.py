@@ -15,7 +15,7 @@ from frw.control import Controller
 from frw.radio_sources import _ProfileWorker, validate_profile
 from frw.runtime import Receiver
 from frw.ship_alerts import ShipAlerts
-from test_ais_reports import _class_a, _frame, _sixbit, _type5
+from test_ais_reports import _class_a, _frame, _sixbit, _type5, _weather_frame
 
 
 class ShipAlertTests(unittest.TestCase):
@@ -100,6 +100,15 @@ class ShipAlertTests(unittest.TestCase):
         self.assertEqual(self.controller.execute(path, 'POST', {'through':'unknown'}).status, 400)
         value = self.controller.execute(path, 'POST', {'through':events[1]['id']}).data
         self.assertEqual([item['acknowledged'] for item in value['events']], [True, True, False])
+
+    def test_weather_notification_includes_observed_wind_wave_and_current(self):
+        self.configure(enabled=True, weather=True)
+        self.send(_weather_frame())
+        alert, = self.events()
+        self.assertEqual(alert['rule'], 'Weather')
+        self.assertIn('Wind 18 kt', alert['body'])
+        self.assertIn('Waves 1.6 m', alert['body'])
+        self.assertIn('Current 2.4 kt', alert['body'])
 
     def test_validation_bounds_quiet_and_rate_limit(self):
         for change in (dict(radius_nm=True), dict(cooldown=1), dict(mmsi='123'), dict(speed_knots=-1),

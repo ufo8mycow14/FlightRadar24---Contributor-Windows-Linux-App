@@ -396,6 +396,7 @@
         "paragraphs": [
           "Blue marks local AIS; purple marks an AISHub position. Unknown headings use squares. Beacon identities beginning with 970, 972 or 974 are flagged, not confirmed distress incidents. This display is not a navigation, distress monitoring or rescue service.",
           "Open Shipping messages and weather independently of ACARS. Filter by safety text, weather, notices, binary data, network traffic, position or identity. Select a report for UTC, channel, raw NMEA and decoded fields. Unrecognised binary applications retain a hex payload. GPS is local and is not an AIS message.",
+          "Search summaries for wind, gusts, waves, current, water level, visibility, tidal windows and waterway notices. A ≥ or > sign marks a lower bound, not an exact reading. A missing reading is not zero. Select an entry for reported current depths, temperatures and other available measurements.",
           "Pause a list to keep reading while the map updates. Unpause to locate a current position. Use Panels to move, float or close either list. Desktop columns can be resized and reordered; browser panels can be moved in Customise layout or opened in a window."
         ]
       },
@@ -411,7 +412,9 @@
         "heading": "Use a partner connection",
         "paragraphs": [
           "Sharing is off by default. Get an agreement, host and UDP port from the partner first. Stop radio sources, open Settings → Data sharing → Marine, select the partner tab, choose an enabled serial AIS source and enter that partner's assigned details. Enable only the intended partner, save, then restart sources. This sends unencrypted AIVDM, including safety messages. A sent count is not proof of delivery. Before changing a port or removing a source, disable and save every partner using it. Airframes sharing is a separate setting.",
-          "Only eligible AISHub contributors can use the marine API here. Obtain a key from the provider. Enter a small area or up to 20 nine-digit MMSIs separated by commas, then save. Use Request saved area or explicitly enable automatic requests. One request per minute at most. Imported traffic is display-only and never fed back. Review the provider's station location and data terms before joining."
+          "Eligible AISHub contributors can save a key and choose a small area, nine-digit MMSIs or seven-digit IMO numbers. Enter up to 20 numbers per list separated by commas. Choose a maximum position age of 1–10 minutes. Save, then choose Get positions or enable automatic requests. The refresh interval is separate from the age limit.",
+          "Choose Check station with the numeric ID from the AISHub station page for its last update, ship count and the number heard only by that station. The ID is not saved. Both actions use the saved key and share a one-minute wait. The Ships panel shows the latest result. A station update is not proof of delivery from this computer.",
+          "A fresh local position takes priority. An imported fix can retain local identity fields, labelled in vessel details. Only incoming local reports can trigger alerts. Imported positions are display-only and are never shared back. Review station location and data terms before joining."
         ]
       }
     ],

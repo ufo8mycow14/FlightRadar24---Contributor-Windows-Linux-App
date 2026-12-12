@@ -844,9 +844,12 @@ class Controller:
             service = receiver.airframes_service()
             if path == '/api/marine/settings':
                 return ControlResult(200, service.configure_marine(data))
-            if data:
-                raise ConfigError('Marine refresh uses saved settings only.')
-            service.marine.request()
+            if not data:
+                service.marine.request()
+            elif set(data) == {'station_id'} and isinstance(data['station_id'], str):
+                service.marine.request(station_id=data['station_id'])
+            else:
+                raise ConfigError('Request saved marine filters or supply one AISHub station ID.')
             return ControlResult(200, service.marine.settings())
         if path == '/api/airframes/start':
             if data:

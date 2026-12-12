@@ -1,6 +1,6 @@
 # Windows download and source files
 
-OmniRadar 2.2.1 is a source update. The following files describe the earlier published build under its original name. They do not contain the new radar, Map 3D or shipping workspace.
+OmniRadar 2.3.0 is a source update. The following files describe the earlier published build under its original name. They do not contain the new radar, Map 3D or shipping workspace.
 
 [Download the latest verified Windows x64 installer, version 0.21.1](https://github.com/ufo8mycow14/FlightRadar24---Contributor-Windows-Linux-App/releases/download/v0.21.1/FlightRadar24-0.21.1-Windows-x64-Setup.exe)
 

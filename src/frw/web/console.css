@@ -38,6 +38,7 @@ html:has(#station-settings[open]) { overflow: hidden; }
 #settings-content { overflow: auto; padding: clamp(12px, 2vw, 24px); scroll-padding: 12px; overscroll-behavior: contain; }
 #settings-content .intro { border-left: 4px solid #00736a; padding-left: 1rem; }
 #settings-content .savebar { position: static; }
+#page-api-data .table-scroll:has(tbody:empty) { display: none; }
 #settings-content .form-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); }
 @media (max-width: 940px), (max-height: 560px) {
   #settings-sections { display: none; }
@@ -70,9 +71,12 @@ html:has(#station-settings[open]) { overflow: hidden; }
 .shell :is(.ship-grid button,.ship-titles) span:first-child { position: sticky; left: 0; background: inherit; flex-basis: 168px; }
 .shell #page-sharing [hidden], .shell #page-ship-alerts [hidden] { display: none !important; }
 body { line-height: 1.5; }
-.sidebar .brand { align-items: center; font-size: 1.35rem; gap: 9px; }
+.sidebar .brand { align-items: center; font-size: 1.35rem; gap: 9px; padding-inline: 2px; }
+.sidebar .brand svg { width: 35px; }
 .sidebar .brand small { font-size: .70rem; color: var(--ice); letter-spacing: 0; text-transform: none; font-weight: 500; }
 .sidebar .nav { color: #e4eff9; min-height: 44px; }
+.sidebar .nav svg { width: 22px; height: 22px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+@media (max-width: 900px) { .sidebar .nav svg { display: none; } }
 .sidebar .nav.active { color: var(--foam); background: #153b42; box-shadow: inset 3px 0 var(--foam); }
 .shell .topbar .actions { flex-wrap: wrap; gap: 8px; }
 #page-api-data th { color: #253d4b; background: #eaf1f5; }
@@ -102,6 +106,19 @@ body:has(#page-overview:not([hidden])) #acars-widget :is(#acars-protocol-filter,
 body:has(#page-overview:not([hidden])) .workspace-grid .map-panel > footer { font-size: .79rem; flex-wrap: wrap; gap: 5px; }
 body:has(#page-overview:not([hidden])) #acars-widget > .panel-heading .workspace-widget-tools button { min-height: 44px; }
 .map-wrap .leaflet-bar a { min-height: 44px; min-width: 44px; line-height: 44px; }
+.map-wrap .leaflet-control-zoom a { position: relative; color: #003e3d; }
+.map-wrap .leaflet-control-zoom a > span[aria-hidden] { display: none; }
+.map-wrap .leaflet-control-zoom a::before, .map-wrap .leaflet-control-zoom-in::after {
+  content: ''; position: absolute; inset: 50% auto auto 50%; width: 14px; border-top: 2px solid; transform: translate(-50%, -50%);
+}
+.map-wrap .leaflet-control-zoom-in::after { transform: translate(-50%, -50%) rotate(90deg); }
+.map-wrap .leaflet-control-zoom a:focus-visible { outline: 3px solid #004541; outline-offset: -4px; }
+.map-wrap .leaflet-control-scale-line, .map-wrap .leaflet-control-attribution {
+  background: var(--deep); color: var(--ice); text-shadow: none; border-color: #acd5de;
+}
+.map-wrap .leaflet-container .leaflet-control-attribution { font-size: 11px; line-height: 1.55; }
+.map-wrap .leaflet-control-attribution a { color: var(--foam); text-decoration: underline; text-underline-offset: 2px; }
+.map-wrap .leaflet-control-attribution a:focus-visible { outline: 2px solid var(--sun); outline-offset: -1px; }
 .map-wrap .airspace-view { left: 68px; }
 .map-wrap { container-type: inline-size; }
 .map-wrap .airspace-view { max-width: calc(100% - 76px); }
@@ -116,7 +133,7 @@ body:has(#page-overview:not([hidden])) .workspace-grid .map-panel .aircraft-map-
 .shell .app-footer { color: var(--ink); background: var(--paper); }
 .shell .card a, .shell .card .text-button { color: #004541; text-decoration: underline; }
 .shell #page-overview .station .text-button { color: #8af3dd; min-height: 44px; }
-.map-wrap #map-tile-status { color: #583609; background: #fff4df; }
+.map-wrap #map-tile-status { left: 64px; color: #583609; background: #fff4df; }
 .shell .topbar .pill { background: #d7f5ee; color: #003b38; }
 .shell .topbar .pill.error { background: #ffe4e5; color: #62001e; }
 .shell .page button.primary, .shell .savebar .primary, .shell .topbar button.primary {
@@ -229,6 +246,10 @@ body:has(#page-overview:not([hidden])) #airspace-map[data-view="marine"] { backg
   html { scroll-padding-top: 14px; }
 }
 @media (max-width: 520px) {
+  .sidebar nav { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; }
+  .sidebar .nav { justify-content: center; white-space: normal; padding: 6px; font-size: .8rem; text-align: center; }
+  body .shell .topbar .actions button { flex: 0 0 auto; max-width: 100%; white-space: normal; }
+  body .shell .workspace-widget-tools button { font-size: .8rem; padding-inline: 9px; }
   body .shell .airspace-view { left: 62px; padding: 2px; }
   body:not(.workspace-detached) #page-overview { display: flex; flex-direction: column; }
   body:not(.workspace-detached) #page-overview[hidden] { display: none; }

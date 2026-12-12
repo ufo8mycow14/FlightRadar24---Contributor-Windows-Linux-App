@@ -1,5 +1,14 @@
 # Changes
 
+## 2.3.0 — Ship reports and contributor controls · 12 December 2026
+
+- **feat(shipping):** Show observed wind, waves, current, tidal windows and waterway notices in searchable marine messages and local alerts. Keep raw binary payloads and distinguish unavailable values from zero.
+- **feat(providers):** Add AISHub IMO filters, maximum position age and an explicit station check to desktop and browser settings. Use the saved key, preserve unsaved drafts and keep the station ID out of saved settings.
+- **fix(ships):** Select the newest provider fix, retain fresh local positions and label locally supplied identity details. Keep measurements numeric, discard unavailable codes and retain unexpired results if a refresh fails. Do not offer Watch ship for imported or own-vessel positions.
+- **perf(receiver):** Share simultaneous authenticated status reads without caching completed results. Reuse field ages within a snapshot and avoid sorting vertical rates on every aircraft update.
+- **fix(accessibility):** Improve map controls, attribution and scale contrast. Hide empty API tables until results arrive.
+- **test(contracts):** Exercise multipart marine observations, provider filters and cooldowns, older profiles, station errors, overlapping status requests and precise aircraft field expiry.
+
 ## 2.2.1 — Accessible settings and map guidance · 12 December 2026
 
 - **fix(settings):** Give Plane Finder, FlightAware and OpenSky Network valid tab panels while keeping their existing settings and shared output form. Correct the aircraft details dialog, receiver summaries, session log and empty ACARS list for assistive technology.

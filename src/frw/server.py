@@ -1,6 +1,7 @@
 """Optional loopback HTTP adapter; the desktop uses Controller directly."""
 from __future__ import annotations
 import hmac, json, math, mimetypes, secrets, threading
+from concurrent.futures import Future
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -9,6 +10,16 @@ from .control import Controller, ControlResult
 from .runtime import Receiver
 
 MAX_BODY = 131072
+
+
+def _encode_body(data: object) -> bytes:
+    if isinstance(data, (dict, list)):
+        return json.dumps(data, allow_nan=False, separators=(',', ':')).encode('utf-8')
+    if isinstance(data, str):
+        return data.encode('utf-8')
+    if isinstance(data, bytes):
+        return data
+    raise TypeError('Unexpected response type')
 
 
 def _finite_number(text: str) -> float:
@@ -38,6 +49,35 @@ class ControlServer(ThreadingHTTPServer):
         self.token = secrets.token_urlsafe(32)
         self.controller = Controller(receiver, self.schedule_shutdown)
         self.operation_lock = self.controller.operation_lock
+        self._status_lock = threading.Lock()
+        self._reading: Future[ControlResult] | None = None
+
+    def read_status(self) -> ControlResult:
+        """Share overlapping browser polls only; never retain a completed snapshot."""
+        with self._status_lock:
+            pending = self._reading
+            if pending is None:
+                self._reading = reading = Future[ControlResult]()
+        if pending is not None:
+            try:
+                return pending.result(timeout=10)
+            except TimeoutError:
+                return ControlResult(503, {'error': 'Receiver status is taking too long.'})
+        try:
+            response = self.controller.execute('/api/status', 'GET')
+            result = ControlResult(response.status, _encode_body(response.data), response.mime, response.filename)
+        except Exception:
+            result = ControlResult(500, b'{"error":"Receiver status unavailable."}')
+        with self._status_lock:
+            if self._reading is reading:
+                self._reading = None
+        reading.set_result(result)
+        return result
+
+    def after_write(self) -> None:
+        with self._status_lock:
+            self._reading = None
+
     def schedule_shutdown(self) -> None:
         threading.Thread(target=self.shutdown,daemon=True).start()
     @property
@@ -60,12 +100,7 @@ class Handler(BaseHTTPRequestHandler):
     def send_body(self, status: int, data: object, mime: str = 'application/json; charset=utf-8',
                   filename: str | None = None) -> None:
         try:
-            if isinstance(data, (dict, list)):
-                data = json.dumps(data, allow_nan=False, separators=(',', ':')).encode('utf-8')
-            if isinstance(data, str):
-                data = data.encode('utf-8')
-            if not isinstance(data, bytes):
-                raise TypeError('Unexpected response type')
+            data = _encode_body(data)
         except (TypeError, ValueError, RecursionError, OverflowError):
             status, mime, filename = 500, 'application/json; charset=utf-8', None
             data = b'{"error":"The local response could not be encoded."}'
@@ -114,7 +149,10 @@ class Handler(BaseHTTPRequestHandler):
             if path == '/':
                 content = content.replace(b'{{app_version}}', __version__.encode('ascii'))
             return self.send_body(200,content,mimetypes.guess_type(target.name)[0] or 'application/octet-stream')
-        if self.allowed(): return self.send_result(self.server.controller.execute(self.path,'GET'))
+        if self.allowed():
+            if self.path == '/api/status':
+                return self.send_result(self.server.read_status())
+            return self.send_result(self.server.controller.execute(self.path,'GET'))
     def _finish_rejected_post(self) -> None:
         """Drain bounded in-flight bytes so a Windows close preserves the error response."""
         self.close_connection = True
@@ -154,4 +192,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_body(408, {'error': 'Request timed out.'})
         except (ValueError, RecursionError):
             return self.send_body(400, {'error': 'Use valid UTF-8 JSON with unique fields and finite numbers.'})
-        return self.send_result(self.server.controller.execute(urlsplit(self.path).path,'POST',data))
+        try:
+            result = self.server.controller.execute(urlsplit(self.path).path, 'POST', data)
+        finally:
+            self.server.after_write()
+        return self.send_result(result)

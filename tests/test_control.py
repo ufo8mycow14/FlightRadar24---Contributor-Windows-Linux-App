@@ -1,3 +1,4 @@
+from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import ExitStack
 from http.client import HTTPConnection
 from pathlib import Path
@@ -117,6 +118,60 @@ class ControllerTests(unittest.TestCase):
                 with urllib.request.urlopen(request, timeout=3) as response:
                     self.assertIn('reception', json.load(response))
             finally:
+                server.shutdown()
+                worker.join(3)
+
+    def test_overlapping_status_shares_only_authenticated_reads_before_a_write(self):
+        started, joined, release = threading.Event(), threading.Event(), threading.Event()
+        samples = []
+
+        class TracedRead(Future):
+            def result(self, timeout=None):
+                if not self.done():
+                    joined.set()
+                return super().result(timeout)
+
+        def dispatch(path, method, data=None):
+            if method == 'POST':
+                return ControlResult(200, {'ok': True})
+            sample = len(samples) + 1
+            samples.append(sample)
+            if sample == 1:
+                started.set()
+                release.wait(6)
+            return ControlResult(200, {'sample': sample})
+
+        with ControlServer(('127.0.0.1', 0), self.receiver, ROOT/'src/frw/web') as server, \
+                patch('frw.server.Future', TracedRead), patch.object(server.controller, 'execute', side_effect=dispatch), \
+                ThreadPoolExecutor(max_workers=2) as pool:
+            def get_status():
+                request = urllib.request.Request(server.url + 'api/status', headers=headers)
+                with urllib.request.urlopen(request, timeout=6) as response:
+                    self.assertEqual(response.headers['Cache-Control'], 'no-store')
+                    return json.load(response)['sample']
+
+            headers = {'Authorization': 'Bearer ' + server.token, 'Content-Type': 'application/json'}
+            worker = threading.Thread(target=server.serve_forever, kwargs={'poll_interval': .05}, daemon=True)
+            worker.start()
+            try:
+                first = pool.submit(get_status)
+                self.assertTrue(started.wait(2))
+                with self.assertRaises(urllib.error.HTTPError) as blocked:
+                    urllib.request.urlopen(server.url + 'api/status', timeout=2)
+                with blocked.exception as response:
+                    self.assertEqual(response.code, 401)
+                second = pool.submit(get_status)
+                self.assertTrue(joined.wait(2))
+                self.assertEqual(samples, [1])
+                write = urllib.request.Request(server.url + 'api/settings', data=b'{}', headers=headers)
+                with urllib.request.urlopen(write, timeout=2) as response:
+                    self.assertTrue(json.load(response)['ok'])
+                self.assertEqual(get_status(), 2)
+                release.set()
+                self.assertEqual((first.result(), second.result()), (1, 1))
+                self.assertEqual(get_status(), 3)
+            finally:
+                release.set()
                 server.shutdown()
                 worker.join(3)
 

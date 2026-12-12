@@ -22,7 +22,7 @@ from urllib.parse import urlencode
 from urllib.request import Request, build_opener
 
 from .api_data_providers import _NoRedirectHandler
-from .ais_messages import BEACONS
+from .ais_messages import BEACONS, NAVIGATION, turn_rate
 from .config import ConfigError, protect
 from .fr24_api import validate_api_settings
 
@@ -42,7 +42,8 @@ PARTNERS = {
     'Spire Maritime': 'Confirm current arrangements with Kpler.',
     'Kpler': 'Contact the partner network for station provisioning.',
 }
-DEFAULTS: dict[str, Any] = {'destinations': {}, 'bounds': '', 'mmsi': '', 'interval_seconds': 300,
+DEFAULTS: dict[str, Any] = {'destinations': {}, 'bounds': '', 'mmsi': '', 'imo': '', 'max_age_minutes': 10,
+                            'interval_seconds': 300,
                             'automatic': False, 'voyage': True, 'api_key': ''}
 MAX_RESPONSE = 4 * 1024 * 1024
 MAX_TRACKS = 2000
@@ -75,7 +76,12 @@ def _validated(settings: dict[str, Any]) -> dict[str, Any]:
     settings['bounds'] = validate_api_settings({'bounds': settings['bounds']})['bounds']
     if not isinstance(settings['mmsi'], str) or not re.fullmatch(r'(?:[0-9]{9}(?:,[0-9]{9}){0,19})?', settings['mmsi']):
         raise ConfigError('Use up to 20 comma-separated nine-digit MMSIs.')
-    if settings['automatic'] and not (key and (settings['bounds'] or settings['mmsi'])):
+    if not isinstance(settings['imo'], str) or not re.fullmatch(r'(?:[1-9][0-9]{6}(?:,[1-9][0-9]{6}){0,19})?', settings['imo']):
+        raise ConfigError('Use up to 20 comma-separated seven-digit IMO numbers.')
+    age = settings['max_age_minutes']
+    if type(age) is not int or not 1 <= age <= 10:
+        raise ConfigError('Choose a maximum position age of 1 to 10 minutes.')
+    if settings['automatic'] and not (key and (settings['bounds'] or settings['mmsi'] or settings['imo'])):
         raise ConfigError('AISHub requires a key and geographical bounds or a vessel list.')
     targets = settings['destinations']
     if not isinstance(targets, dict) or set(targets) - PARTNERS.keys():
@@ -108,45 +114,89 @@ def _send(host: str, port: int, lines: tuple[str, ...]) -> None:
             transport.sendto((line + '\r\n').encode('ascii'), endpoint)
 
 
-def _position(record: dict[str, Any], now: float, voyage: bool) -> dict[str, Any] | None:
+def _utc(value: str) -> datetime:
+    return datetime.strptime(value, '%Y-%m-%d %H:%M:%S GMT').replace(tzinfo=timezone.utc)
+
+
+def _whole(value: object, lower: int, upper: int) -> int | None:
+    if isinstance(value, str) and re.fullmatch(r'-?[0-9]{1,10}', value):
+        value = int(value)
+    if isinstance(value, float) and value.is_integer():
+        value = int(value)
+    return value if type(value) is int and lower <= value <= upper else None
+
+
+def _measurement(value: object) -> float | None:
+    if isinstance(value, str) and re.fullmatch(r'-?[0-9]{1,5}(?:\.[0-9]{1,12})?', value):
+        return float(value)
+    if isinstance(value, (int, float)) and not isinstance(value, bool) and -100000 < value < 100000:
+        return float(value)
+    return None
+
+
+def _position(record: dict[str, Any], now: float, voyage: bool, max_age_minutes: int = 10) -> dict[str, Any] | None:
     try:
-        if any(isinstance(record[key], bool) for key in ('MMSI', 'LATITUDE', 'LONGITUDE')):
-            return None
         identity = str(record['MMSI']).zfill(9)
-        latitude, longitude = float(record['LATITUDE']), float(record['LONGITUDE'])
-        observed = datetime.strptime(record['TIME'], '%Y-%m-%d %H:%M:%S GMT').replace(tzinfo=timezone.utc).timestamp()
+        latitude = _measurement(record['LATITUDE'])
+        longitude = _measurement(record['LONGITUDE'])
+        observed = _utc(record['TIME']).timestamp()
     except (KeyError, ValueError, TypeError, OverflowError, OSError):
         return None
-    if (not re.fullmatch(r'[0-9]{9}', identity) or not int(identity) or not -90 <= latitude <= 90
-            or not -180 <= longitude <= 180 or not 0 <= now - observed <= 600):
+    if (latitude is None or longitude is None or not re.fullmatch(r'[0-9]{9}', identity)
+            or not int(identity) or not -90 <= latitude <= 90
+            or not -180 <= longitude <= 180 or not 0 <= now - observed <= max_age_minutes * 60):
         return None
     result: dict[str, Any] = {'mmsi': identity, 'data_source': 'AISHub', 'latitude': latitude,
                               'longitude': longitude, 'position_received_at': observed,
                               'last_seen': observed, 'position_current': True}
     if identity[:3] in BEACONS:
         result['emergency'] = BEACONS[identity[:3]]
-    for name, field, upper in (('SOG', 'speed_over_ground_knots', 102.3), ('COG', 'course_over_ground_deg', 360),
-                               ('HEADING', 'heading_deg', 360), ('NAVSTAT', 'navigation_status', 16)):
-        value = record.get(name)
-        if isinstance(value, (float, int)) and not isinstance(value, bool) and 0 <= value < upper:
-            result[field] = value
+    for name, field, upper in (('SOG', 'speed_over_ground_knots', 102.3), ('COG', 'course_over_ground_deg', 360)):
+        reading = _measurement(record.get(name))
+        if reading is not None and 0 <= reading < upper:
+            result[field] = reading
+    accuracy = _whole(record.get('PAC'), 0, 1)
+    if accuracy is not None:
+        result['position_accuracy'] = bool(accuracy)
+    turn = _whole(record.get('ROT'), -126, 126)
+    if turn is not None:
+        result['rate_of_turn_deg_per_min'] = turn_rate(turn)
+    heading = _whole(record.get('HEADING'), 0, 359)
+    if heading is not None:
+        result['heading_deg'] = heading
+    status = _whole(record.get('NAVSTAT'), 0, 15)
+    if status is not None:
+        result.update(navigation_status=status, navigation_status_name=NAVIGATION[status])
     if voyage:
-        for name, field in (('NAME', 'name'), ('CALLSIGN', 'callsign'), ('IMO', 'imo'), ('TYPE', 'ship_type'),
-                            ('DEST', 'destination'), ('ETA', 'eta_utc'), ('DRAUGHT', 'draught_metres'),
-                            ('A', 'to_bow'), ('B', 'to_stern'), ('C', 'to_port'), ('D', 'to_starboard')):
+        for name, field in (('NAME', 'name'), ('CALLSIGN', 'callsign'), ('DEST', 'destination')):
             value = record.get(name)
-            if type(value) in (str, int, float) and value and (type(value) is not float or math.isfinite(value)):
-                result[field] = str(value)[:80]
+            if isinstance(value, str) and value.isprintable() and value.strip(' @'):
+                result[field] = value.strip(' @')[:80]
+        for name, field, limit in (('A', 'to_bow', 511), ('B', 'to_stern', 511), ('C', 'to_port', 63),
+                                   ('D', 'to_starboard', 63), ('TYPE', 'ship_type', 255)):
+            number = _whole(record.get(name), 1, limit)
+            if number is not None:
+                result[field] = number
+        imo = _whole(record.get('IMO'), 1000000, 9999999)
+        if imo is not None:
+            result['imo'] = str(imo)
+        draught = _measurement(record.get('DRAUGHT'))
+        if draught is not None and 0 < draught <= 25.5:
+            result['draught_metres'] = draught
+        eta = record.get('ETA')
+        if isinstance(eta, str) and re.fullmatch(r'[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}', eta):
+            try:
+                datetime.strptime('2000-' + eta, '%Y-%m-%d %H:%M')
+            except ValueError:
+                pass
+            else:
+                result['eta_utc'] = eta
     return result
 
 
-def fetch_aishub(settings: dict[str, Any], now: float) -> list[dict[str, Any]]:
-    params = {'username': settings['api_key'], 'format': '1', 'output': 'json', 'interval': '10'}
-    if settings['bounds']:
-        params.update(zip(('latmax', 'latmin', 'lonmin', 'lonmax'), settings['bounds'].split(',')))
-    if settings['mmsi']:
-        params['mmsi'] = settings['mmsi']
-    request = Request('https://data.aishub.net/ws.php?' + urlencode(params), headers={'Accept': 'application/json'})
+def _aishub_rows(endpoint: str, key: str, filters: dict[str, str]) -> list[Any]:
+    params = {'username': key, 'output': 'json', 'compress': '0', **filters}
+    request = Request('https://data.aishub.net/' + endpoint + '?' + urlencode(params), headers={'Accept': 'application/json'})
     with build_opener(_NoRedirectHandler()).open(request, timeout=12) as response:
         body = response.read(MAX_RESPONSE + 1)
     if len(body) > MAX_RESPONSE:
@@ -154,9 +204,54 @@ def fetch_aishub(settings: dict[str, Any], now: float) -> list[dict[str, Any]]:
     value = json.loads(body)
     if (not isinstance(value, list) or len(value) != 2 or not isinstance(value[0], dict)
             or value[0].get('ERROR') is not False or not isinstance(value[1], list)):
-        raise ValueError('AISHub did not return vessel positions.')
-    return [row for item in value[1][:MAX_TRACKS] if isinstance(item, dict)
-            and (row := _position(item, now, settings['voyage']))]
+        raise ValueError('AISHub did not return a valid response.')
+    return value[1]
+
+
+def fetch_aishub(settings: dict[str, Any], now: float) -> list[dict[str, Any]]:
+    age = settings.get('max_age_minutes', 10)
+    params = {'format': '1', 'interval': str(age)}
+    if settings['bounds']:
+        params.update(zip(('latmax', 'latmin', 'lonmin', 'lonmax'), settings['bounds'].split(',')))
+    for field in ('mmsi', 'imo'):
+        if settings.get(field):
+            params[field] = settings[field]
+    records = _aishub_rows('ws.php', settings['api_key'], params)
+    return [row for item in records[:MAX_TRACKS] if isinstance(item, dict)
+            and (row := _position(item, now, settings['voyage'], age))]
+
+
+def _station_summary(key: str, station_id: str) -> str:
+    records = _aishub_rows('stations.php', key, {'id': station_id})
+    if len(records) != 1 or not isinstance(records[0], dict) or str(records[0].get('ID')) != station_id:
+        raise ValueError('AISHub did not return the requested station.')
+    record = records[0]
+    latest = _utc(record.get('LASTUPDATE', ''))
+    ships = _whole(record.get('SHIPS'), 0, 999999999)
+    distinct = _whole(record.get('DISTINCT'), 0, ships if ships is not None else 999999999)
+    parts = [f'AISHub station · last update {latest:%Y-%m-%d %H:%M:%S} UTC']
+    if ships is not None:
+        parts.append(f'{ships} ships')
+    if distinct is not None:
+        parts.append(f'{distinct} heard only by this station')
+    return ' · '.join(parts) + '. This does not confirm delivery from this device.'
+
+
+def _with_local_identity(position: dict[str, Any], local: dict[str, Any]) -> dict[str, Any]:
+    combined = position.copy()
+    inherited = []
+    for fields in (('name',), ('callsign',), ('imo',), ('ship_type',), ('to_bow', 'to_stern'),
+                   ('to_port', 'to_starboard'), ('destination',), ('eta_utc',), ('draught_metres',)):
+        if not any(field in position for field in fields):
+            for field in fields:
+                if field in local:
+                    combined[field] = deepcopy(local[field])
+                    inherited.append(field.replace('_', ' '))
+    if inherited:
+        combined['identity_source'] = 'Local AIS: ' + ', '.join(inherited)
+        if 'identity_received_at' in local:
+            combined['identity_received_at'] = local['identity_received_at']
+    return combined
 
 
 class MarineExchange:
@@ -173,7 +268,8 @@ class MarineExchange:
         self._worker: threading.Thread | None = None
         self._reader: threading.Thread | None = None
         self._rows: list[dict[str, Any]] = []
-        self._due = self._retry = 0.0
+        self._retry = 0.0
+        self._last_positions: float | None = None
         self._message = 'No API request yet.'
         self._blocked = False
         self._closed = False
@@ -185,13 +281,21 @@ class MarineExchange:
                 self._retry = float(data['retry'])
                 if not math.isfinite(self._retry):
                     raise ValueError
-                self._settings = _validated(data['settings'])
+                if data.get('last_positions') is not None:
+                    self._last_positions = float(data['last_positions'])
+                    if not math.isfinite(self._last_positions):
+                        raise ValueError
+                saved = data['settings']
+                if not isinstance(saved, dict):
+                    raise ValueError
+                self._settings = _validated({'imo': '', 'max_age_minutes': 10, **saved})
             except (OSError, ValueError, TypeError, KeyError, RecursionError, OverflowError):
                 self._blocked = True
                 self._message = 'Marine settings could not be unlocked. Nothing will be sent.'
 
     def _save(self, settings: dict[str, Any]) -> None:
-        raw = json.dumps({'settings': settings, 'retry': self._retry}, allow_nan=False).encode()
+        raw = json.dumps({'settings': settings, 'retry': self._retry, 'last_positions': self._last_positions},
+                         allow_nan=False).encode()
         if os.name == 'nt':
             raw = protect(raw)
         descriptor, name = tempfile.mkstemp(dir=self._path.parent)
@@ -209,6 +313,7 @@ class MarineExchange:
             result = deepcopy(self._settings)
             result['has_key'] = bool(result.pop('api_key'))
             result.update(partners=dict(PARTNERS), blocked=self._blocked, message=self._message, revision=self._revision,
+                          request_pending=bool(self._reader and self._reader.is_alive()),
                           counts=deepcopy(self._counters), retry_seconds=max(0, math.ceil(self._retry - self._clock())))
             return result
 
@@ -233,7 +338,6 @@ class MarineExchange:
             self._rows.clear()
             self._counters.clear()
             self._message = 'Saved. No provider response yet.'
-            self._due = 0
             return self.settings()
 
     def start(self) -> None:
@@ -300,25 +404,36 @@ class MarineExchange:
             else:
                 self._count(name, 'sent')
 
-    def request(self, automatic: bool = False) -> None:
+    def request(self, automatic: bool = False, *, station_id: str | None = None) -> None:
         with self._lock:
             now = self._clock()
             settings = self._settings
-            if self._closed or self._blocked or automatic and (not settings['automatic'] or now < self._due):
+            if self._closed or self._blocked:
+                if not automatic:
+                    raise ConfigError('Marine requests are unavailable.')
                 return
-            if not settings['api_key'] or not (settings['bounds'] or settings['mmsi']):
-                raise ConfigError('Save an AISHub key and bounds or MMSIs before requesting data.')
+            if station_id is not None:
+                if automatic or not isinstance(station_id, str) or not re.fullmatch(r'[1-9][0-9]{0,9}', station_id):
+                    raise ConfigError('Enter one numeric AISHub station ID.')
+            elif automatic and (not settings['automatic'] or self._last_positions is not None and
+                                now < self._last_positions + settings['interval_seconds']):
+                return
+            if not settings['api_key']:
+                raise ConfigError('Save an AISHub contributor key before requesting data.')
+            if station_id is None and not (settings['bounds'] or settings['mmsi'] or settings['imo']):
+                raise ConfigError('Save an area, MMSIs or IMO numbers before requesting positions.')
             if now < self._retry or self._reader and self._reader.is_alive():
                 if not automatic:
                     raise ConfigError('AISHub is busy or cooling down. Wait before requesting again.')
                 return
             self._retry = now + 60
-            self._due = now + settings['interval_seconds']
-            self._message = 'Requesting AISHub data…'
-            self._reader = threading.Thread(target=self._read, daemon=True, name='marine-api')
+            if station_id is None:
+                self._last_positions = now
+            self._message = 'Checking AISHub station…' if station_id else 'Requesting AISHub data…'
+            self._reader = threading.Thread(target=self._read, args=(station_id,), daemon=True, name='marine-api')
             self._reader.start()
 
-    def _read(self) -> None:
+    def _read(self, station_id: str | None) -> None:
         delay = 0
         try:
             self._save(self._settings)
@@ -330,9 +445,18 @@ class MarineExchange:
         with self._lock:
             if self._closed:
                 return
+        rows: list[dict[str, Any]] | None = None
         try:
-            rows = self._fetch(self._settings, self._clock())
-            message = f'AISHub · {len(rows)} recent positions. Data: AISHub contributors.'
+            if station_id is not None:
+                message = _station_summary(self._settings['api_key'], station_id)
+            else:
+                latest: dict[str, dict[str, Any]] = {}
+                for row in self._fetch(self._settings, self._clock()):
+                    previous = latest.get(row['mmsi'])
+                    if previous is None or row['position_received_at'] > previous['position_received_at']:
+                        latest[row['mmsi']] = row
+                rows = list(latest.values())
+                message = f'AISHub · {len(rows)} recent positions. Data: AISHub contributors.'
         except HTTPError as error:
             with closing(error):
                 header = str(error.headers.get('Retry-After', '')) if error.headers else ''
@@ -340,12 +464,14 @@ class MarineExchange:
                 if error.code in (401, 403):
                     delay = 86400
                 message = f'AISHub HTTP {error.code}. Check access and request limits.'
-            rows = []
         except (ValueError, OSError, TypeError, RecursionError, OverflowError):
-            rows, message = [], 'No usable AISHub response. Check the connection, key and area.'
+            message = ('No matching station update from AISHub. Check the ID and access.' if station_id else
+                       'No usable AISHub response. Check the connection, key and vessel filters.')
             delay = 300
         with self._lock:
-            self._rows, self._message = ([] if self._closed else rows), message
+            self._message = message
+            if rows is not None and not self._closed:
+                self._rows = rows
             if delay:
                 self._retry = max(self._retry, self._clock() + delay)
         if delay:
@@ -358,10 +484,19 @@ class MarineExchange:
 
     def overlay(self, local: dict[str, Any]) -> dict[str, Any]:
         with self._lock:
+            now = self._clock()
+            max_age = self._settings['max_age_minutes'] * 60
             tracks = local['tracks']
-            current = {row['mmsi'] for row in tracks if row['position_current']}
-            available = {row['mmsi']: row for row in self._rows if row['mmsi'] not in current and
-                         0 <= self._clock() - row['position_received_at'] <= 600}
-            local['tracks'] = [row for row in tracks if row['mmsi'] not in available] + deepcopy(list(available.values()))
-            local.update(provider=self._message, remote=len(available), counts=deepcopy(self._counters))
+            available = {row['mmsi']: row for row in self._rows if 0 <= now - row['position_received_at'] <= max_age}
+            remote = len(available)
+            for index, row in enumerate(tracks):
+                position = available.pop(row['mmsi'], None)
+                if position is None:
+                    continue
+                if row['position_current'] or row.get('own_vessel'):
+                    remote -= 1
+                else:
+                    tracks[index] = _with_local_identity(position, row)
+            tracks.extend(row.copy() for row in available.values())
+            local.update(provider=self._message, remote=remote, counts=deepcopy(self._counters))
             return local
